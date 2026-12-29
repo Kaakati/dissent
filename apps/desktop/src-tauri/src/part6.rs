@@ -349,11 +349,8 @@ pub async fn subscribe_encoded_video(state: State<'_, AppState>, channel: Channe
 /// window takes frames it decodes itself. Anything left over returns false, and the engine makes a JPEG preview.
 fn install_encoded_sink(engine: &dissent_core::Engine) {
     let sink: EncodedSink = Arc::new(move |frame: EncodedVideo| {
-        let framed = || {
-            let mut bytes = video_header(&frame);
-            bytes.extend_from_slice(&frame.payload);
-            InvokeResponseBody::Raw(bytes)
-        };
+        // `video_header` already ends with the payload: the window reads everything after the header as the frame.
+        let framed = || InvokeResponseBody::Raw(video_header(&frame));
         // A channel is cloned out of its lock before it is used. Sending can wait on the window's main thread, and
         // when a window closes that thread takes these locks, so sending under one froze the whole app.
         if frame.screen {
@@ -765,4 +762,29 @@ pub async fn ignored_users(state: State<'_, AppState>) -> Result<Vec<String>, St
         .iter()
         .map(|u| u.to_string())
         .collect())
+}
+
+#[cfg(test)]
+mod video_frame_tests {
+    use super::*;
+
+    /// The window reads the header (version, flags, frame id, root length, root) and takes every byte after it as the
+    /// frame. The payload must be there exactly once: a second copy made each chunk two frames' worth of bytes.
+    #[test]
+    fn a_framed_video_packet_carries_its_payload_once() {
+        let frame = EncodedVideo {
+            root_id: "root".into(),
+            screen: true,
+            av1: false,
+            keyframe: true,
+            frame_id: 7,
+            payload: vec![0xAA, 0xBB, 0xCC],
+        };
+        let bytes = video_header(&frame);
+        let root_len = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
+        assert_eq!(&bytes[8..8 + root_len], b"root");
+        assert_eq!(&bytes[8 + root_len..], &[0xAA, 0xBB, 0xCC], "the payload follows the header once");
+        assert_eq!(u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]), 7);
+        assert_eq!(bytes[1], 0b011, "keyframe and screen flags");
+    }
 }
