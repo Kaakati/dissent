@@ -90,7 +90,9 @@ dirs = "6"
 # Release version comparison in dissent-app's update checks.
 semver = "1"
 # File dialogs. On Linux through the XDG desktop portal (no GTK dialogs), driven by tokio.
-rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+# async-std, not tokio: rfd's tokio feature turns on zbus/tokio for the whole workspace, and the keyring's blocking
+# D-Bus calls then panic inside any tokio runtime on Linux ("Cannot start a runtime from within a runtime").
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 # Opening files and web links with the system's default app (the Iced app's files and dialogs areas).
 open = "5"
 # prctl for the built-in Tor's death signal (Linux), and the pid checks before it starts (Linux, macOS).
