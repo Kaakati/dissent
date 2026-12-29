@@ -1,4 +1,4 @@
-/* The app's dark theme, from apps/desktop/ui-next/src/index.css. */
+/* The app's dark theme, from the old web UI's stylesheet (the native app's kit has the same colours). */
 :root {
   --background: #1a1a1e;
   --card: #202024;

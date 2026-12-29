@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The MSI's strings: Tauri's default locale strings (tauri-bundler 2.10.4, MIT OR Apache-2.0) for Dissent. -->
+<WixLocalization Culture="en-US" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+    <String Id="TauriLanguage">1033</String>
+    <String Id="TauriCodepage">1252</String>
+    <String Id="LaunchApp">Launch Dissent</String>
+    <String Id="DowngradeErrorMessage">A newer version of Dissent is already installed.</String>
+    <String Id="PathEnvVarFeature">Add the install location of the Dissent executable to the PATH system environment variable. This allows the Dissent executable to be called from any location.</String>
+    <String Id="InstallAppFeature">Installs Dissent.</String>
+</WixLocalization>

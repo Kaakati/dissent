@@ -34,8 +34,8 @@ as it is, and follows arti's SOCKS port instead of a fixed one.
   `arti.pid`, and the next start first kills a process with that pid, but only when its executable (`/proc/<pid>/exe`,
   `proc_pidpath` on macOS) is this same arti program. On macOS, with no death signal, that is what ends an arti a crash
   left behind, at the next start.
-- **Program.** `arti` beside the app's executable, where the bundle's `externalBin` puts it, or `DISSENT_ARTI` for
-  development.
+- **Program.** `arti` beside the app's executable, where every installer puts it (`scripts/package-*.sh`), or
+  `DISSENT_ARTI` for development.
 
 ## Settings
 
@@ -48,8 +48,8 @@ Network shows "Which Tor" under "Hide through Tor": Built into Dissent, or My ow
 `scripts/build-arti.sh [<target>]` downloads `arti-<ARTI_VERSION>.crate` from crates.io, checks its sha256, fetches its
 locked dependencies, checks that arti-client's source still contains `ARTI_MARKER`, and builds it with
 `--no-default-features --features tokio,rustls-ring,compression,static-sqlite,harden` into
-`apps/desktop/src-tauri/binaries/arti-<target>[.exe]`. The release workflow runs it in each desktop job and adds
-`externalBin: ["binaries/arti"]` to the bundle config, so every installer and the portable zip carry it. A test in
+`target/arti/arti-<target>[.exe]`. The release workflow runs it in each desktop job, and the packaging scripts put it
+beside the app's exe as `arti[.exe]`, so every installer and the portable zip carry it. A test in
 dissent-net keeps the script's `ARTI_VERSION` and `ARTI_MARKER` equal to the constants the supervisor uses.
 
 **Monthly bump.** The Tor network stops accepting old arti versions, so arti is updated each month: set

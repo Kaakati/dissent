@@ -1,6 +1,6 @@
 # Dissent
 
-Open-source, decentralized Discord alternative. Rust + Tauri 2. Spec: `docs/Decentralized Discord Alternative — Architecture Spec.md`.
+Open-source, decentralized Discord alternative. Rust, native desktop app on Iced 0.14. Spec: `docs/Decentralized Discord Alternative — Architecture Spec.md`.
 
 ## Layout
 
@@ -9,7 +9,7 @@ crates/dissent-identity   Ed25519 root/device/community keys, DeviceCert, seed p
 crates/dissent-events     signed hash-linked event DAG, HLC, permission state replay
 crates/dissent-net        iroh endpoint wrapper: dial by DeviceId, ping ALPN, gossip per channel; Tor bridge and built-in Tor (arti sidecar)
 crates/dissent-discovery  pkarr community records on Mainline DHT, invite links
-crates/dissent-core       Engine: multi-community state, gossip, sync, DMs, persistence (no tauri)
+crates/dissent-core       Engine: multi-community state, gossip, sync, DMs, persistence (no UI)
 crates/dissent-mls        OpenMLS group encryption; core seals message text per community (see docs/design/05-encrypted-servers.md)
 crates/dissent-media      voice/video spike: str0m (sans-IO WebRTC) sessions with SFrame end-to-end media encryption
 crates/dissent-files      encrypted file sharing: encrypt-then-chunk, content-addressed transfer via iroh-blobs
@@ -19,24 +19,28 @@ apps/seeder               headless always-on member: keeps community history ava
 apps/relay                open-source iroh relay server binary anyone can run
 apps/probe                connectivity probe: measures direct vs relayed paths, RTT and time-to-direct between two devices
 apps/push-relay           content-blind wake-up relay prototype for mobile push (UnifiedPush / APNs bridge)
-apps/desktop/src-tauri    Tauri 2 app (commands + state); apps/desktop/ui-next = React + shadcn/ui frontend (Vite)
+crates/dissent-ui-model   the desktop UI's pure logic (formatting, chat rules), no window
+crates/dissent-app        frontend-agnostic app services: profile, vault, engine lifecycle, network/Tor, settings, update check
+apps/desktop-iced         the desktop app (Iced; bin dissent-iced, installed as dissent-desktop); packaging/ = installer
+                          templates, icons, updater public key; src/areas/updates = the in-app updater
+scripts/update-signer     signs release files for the updater (Tauri's minisign .sig format)
 ```
 
-Dependency direction: identity ← events, net, discovery ← core ← desktop. Crates never depend on tauri.
+Dependency direction: identity ← events, net, discovery ← core ← app ← desktop-iced. Crates never depend on a UI toolkit.
 Current feature design: `docs/design/02-communities-and-dms.md`.
 
 ## Conventions
 
 - Edition 2021, workspace deps only (`x.workspace = true`); add new deps to root `Cargo.toml` `[workspace.dependencies]` first.
 - Errors: per-crate `thiserror` enum + `pub type Result<T>`. `anyhow` only in the app crate and tests.
-- Wire/disk encoding: `postcard` (binary) for anything hashed, signed or stored; `serde_json` only across the Tauri boundary.
+- Wire/disk encoding: `postcard` (binary) for anything hashed, signed or stored; `serde_json` only for JSON formats (feeds, exports).
 - Hashing: `blake3`. IDs are `[u8; 32]` newtypes with lowercase base32 (no pad) `Display`/`FromStr` (see `dissent-identity`).
 - Domain-separate every signature/hash: prefix bytes with `b"dissent/<thing>/v1"`.
 - Async: tokio. Keep crate APIs `Send + Sync`, no global state.
 - Tests live beside code (`#[cfg(test)]`) or in `crates/*/tests/`. Anything needing network/DHT is `#[ignore]`.
 - Verify with `cargo test -p <crate>` and `cargo clippy -p <crate> -- -D warnings` before finishing.
 - Crate sources for API lookup (do not guess APIs, read these):
-  `C:/Users/Kaaka/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/{iroh-1.4.1,iroh-gossip-0.101.0,pkarr-8.1.0,tauri-2.12.5,bip39-3.0.0,ed25519-dalek-3.0.0}`
+  `C:/Users/Kaaka/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/{iroh-1.4.1,iroh-gossip-0.101.0,pkarr-8.1.0,iced-0.14.0,bip39-3.0.0,ed25519-dalek-3.0.0}`
   (`examples/` dirs in iroh, iroh-gossip, pkarr are the fastest reference).
 
 ## Shared identity contract (`dissent-identity`, already implemented)
@@ -72,7 +76,6 @@ Time is `u64` milliseconds since Unix epoch everywhere.
 
 - Every push to `main` (except docs-only) that passes clippy and tests is released automatically as the next patch version; a running build always finishes and a newer push waits behind it. Never push to main while a release run is in progress. For a specific version push a tag `vX.Y.Z`. `.github/workflows/release.yml` tests, builds installers (Windows, macOS arm64/x64, Linux) and tool archives, and publishes a release whose notes come from `cliff.toml` (git-cliff, grouped by the commit subject's first verb: Add, Fix, Harden, Remove, ...). Keep commit subjects imperative and descriptive.
 - The built-in Tor (arti, a sidecar; `docs/design/19-built-in-tor.md`) is bumped every month, since the Tor network stops accepting old versions: set `ARTI_VERSION` and `ARTI_SHA256` in `scripts/build-arti.sh`, read arti's changelog (config, CLI, `port_info.json`), check its obsolete-version line, update `ARTI_VERSION` in `crates/dissent-net/src/tor_sidecar.rs`, and run its real-network test once.
-- In-app updates use `tauri-plugin-updater` and the release's signed `latest.json`. The signing key lives outside the repo (`~/.tauri/dissent-updater.key`); CI reads it from the `TAURI_SIGNING_PRIVATE_KEY` secret. Never commit or print the private key.
-- CI releases run clippy `-D warnings` on Linux, so platform-gated code must be clean on every OS: put imports used only under `#[cfg(windows)]` (or unix/macos) behind the same cfg. Check other platforms before a stable checkpoint with `cargo clippy --target x86_64-unknown-linux-gnu -p <crate> --all-targets -- -D warnings` (pure-Rust crates) or, for crates with C deps, in Docker: `docker run --rm -e CARGO_TARGET_DIR=/w/target/linux -e CARGO_BUILD_JOBS=12 -v "$PWD":/w -w /w rust:1 bash -c "apt-get update -qq && apt-get install -y -qq libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev >/dev/null && rustup component add clippy && cargo clippy -p <crate> --all-targets -- -D warnings"` (the same package list as `release.yml`). Docker on this machine also runs other projects' containers: never `docker desktop stop`.
-- `Cargo.lock` pins `rust-ini` to 0.21.1: `tauri-plugin-deep-link` 2.6.2 fails to compile on Linux against 0.21.3 (new `ParseOption` fields). Keep the pin through `cargo update` until the plugin is fixed upstream.
+- In-app updates: the release's signed `latest.json` in Tauri's updater format (11 platform keys), read by old Tauri installs and by the native app (`apps/desktop-iced/src/areas/updates`). The installers (`scripts/package-{windows,macos,linux}.sh`, templates in `apps/desktop-iced/packaging`) keep the Tauri app's install paths, exe name `dissent-desktop`, registry keys, MSI UpgradeCode and package names, so Tauri installs update in place; never change those. See `docs/design/20-native-ui-iced.md`, "Packaging and updates". The signing key lives outside the repo (`~/.tauri/dissent-updater.key`); CI reads it from the `TAURI_SIGNING_PRIVATE_KEY` secret and signs with `scripts/update-signer`. Never commit or print the private key.
+- CI releases run clippy `-D warnings` on Linux, so platform-gated code must be clean on every OS: put imports used only under `#[cfg(windows)]` (or unix/macos) behind the same cfg. Check other platforms before a stable checkpoint with `cargo clippy --target x86_64-unknown-linux-gnu -p <crate> --all-targets -- -D warnings` (pure-Rust crates) or, for crates with C deps, in Docker: `docker run --rm -e CARGO_TARGET_DIR=/w/target/linux -e CARGO_BUILD_JOBS=12 -v "$PWD":/w -w /w rust:1 bash -c "apt-get update -qq && apt-get install -y -qq libgtk-3-dev libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev >/dev/null && rustup component add clippy && cargo clippy -p <crate> --all-targets -- -D warnings"` (the same package list as `release.yml`). Docker on this machine also runs other projects' containers: never `docker desktop stop`.
 - Tests that use the OS credential store are `#[ignore]` (CI's Linux runner has none), and tests that compare `\` and `/` path spellings are `#[cfg(windows)]`.

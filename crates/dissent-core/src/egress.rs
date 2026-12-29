@@ -60,6 +60,16 @@ pub(crate) fn http_client(
     configure(builder).build().ok()
 }
 
+/// An HTTP client for the update check, which the app routes itself (`dissent_app::updates::route`): through `proxy`
+/// (the Tor bridge, which resolves the name) when given, else direct and never through an environment proxy.
+pub fn update_client(proxy: Option<&url::Url>, timeout: std::time::Duration) -> Option<reqwest::Client> {
+    let builder = match proxy {
+        Some(url) => reqwest::Client::builder().proxy(reqwest::Proxy::all(url.as_str()).ok()?),
+        None => reqwest::Client::builder().no_proxy(),
+    };
+    builder.timeout(timeout).build().ok()
+}
+
 /// The addresses `host` resolves to, for a check before connecting to it. `None` when it does not resolve, and
 /// always for a proxied device: the proxy resolves the names, and a query from here would show the resolver which
 /// hosts this device connects to.
@@ -81,7 +91,9 @@ mod tests {
         assert!(!allows(&Egress::Relayed, Purpose::LinkPreview), "the site would see the IP the relay hides");
         assert!(allows(&Egress::Proxied(proxy.clone()), Purpose::LinkPreview), "through the proxy, it sees the exit");
         assert!(http_client(&Egress::Relayed, Purpose::LinkPreview, |b| b).is_none());
-        assert!(http_client(&Egress::Proxied(proxy), Purpose::LinkPreview, |b| b).is_some());
+        assert!(http_client(&Egress::Proxied(proxy.clone()), Purpose::LinkPreview, |b| b).is_some());
+        assert!(update_client(Some(&proxy), std::time::Duration::from_secs(1)).is_some());
+        assert!(update_client(None, std::time::Duration::from_secs(1)).is_some());
     }
 
     #[tokio::test]

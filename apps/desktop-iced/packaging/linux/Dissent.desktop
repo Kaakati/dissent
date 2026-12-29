@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dissent
+Comment=Decentralized chat: communities, direct messages and calls without a server
+Exec=dissent-desktop %u
+Icon=dissent-desktop
+StartupWMClass=dissent-desktop
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+MimeType=x-scheme-handler/dissent;

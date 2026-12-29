@@ -59,6 +59,7 @@ mod dm;
 mod dm_mentions;
 mod engine;
 mod egress;
+pub use egress::update_client;
 mod identity_watch;
 mod error;
 mod groups;

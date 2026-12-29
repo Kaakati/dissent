@@ -103,7 +103,7 @@ jobs:
         run: |
           apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
           for attempt in 1 2 3; do
-            if sudo apt-get $apt update && sudo apt-get $apt install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev; then
+            if sudo apt-get $apt update && sudo apt-get $apt install -y libgtk-3-dev libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev; then
               exit 0
             fi
             echo "::warning::apt-get failed on attempt $attempt of 3"
@@ -139,18 +139,6 @@ jobs:
           DISSENT_TEST_SCALE: "2"
         # A test that fails once and then passes on its own is reported as flaky rather than failing the release.
         run: bash scripts/ci-networked.sh
-      # The React UI's driver: the app built and served against the mock, through headless Chrome (the Ubuntu runners ship
-      # google-chrome). Needs Node 24 for the driver's .ts import.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/ui-next/package-lock.json
-      - name: React UI driver
-        working-directory: apps/desktop/ui-next
-        env:
-          CHROME_PATH: google-chrome
-        run: npm ci && npm run test:ui
 
   # ===== BEGIN video codecs (dissent-video) =====
   # SVT-AV1 is behind the dissent-video `svt-av1` feature, off by default, so the test job and
@@ -261,6 +249,11 @@ jobs:
           [ -n "$id" ] || { echo "::error::no release id for $TAG"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
+  # The native app (apps/desktop-iced), packaged so the Tauri installs it replaces update into it in place: the same
+  # installers, file names, install paths, registry keys and package names, and the same signed latest.json, which
+  # the old Tauri updater and the native updater both read. See docs/design/20-native-ui-iced.md, "Packaging and
+  # updates". Each job uploads its files to the draft release and its part of latest.json as a workflow artifact;
+  # the publish job joins the parts.
   desktop:
     name: Desktop (${{ matrix.name }})
     needs: [version, changelog]
@@ -270,19 +263,25 @@ jobs:
         include:
           - name: Windows x64
             os: windows-latest
-            args: ""
+            target: x86_64-pc-windows-msvc
+            part: windows-x64
           - name: macOS Apple Silicon
             os: macos-latest
-            args: "--target aarch64-apple-darwin"
-            rust_targets: aarch64-apple-darwin
+            target: aarch64-apple-darwin
+            part: macos-arm64
           - name: macOS Intel
             os: macos-latest
-            args: "--target x86_64-apple-darwin"
-            rust_targets: x86_64-apple-darwin
+            target: x86_64-apple-darwin
+            part: macos-x64
           - name: Linux x64
             os: ubuntu-24.04
-            args: ""
+            target: x86_64-unknown-linux-gnu
+            part: linux-x64
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -298,20 +297,16 @@ jobs:
       - name: Install NASM (macOS)
         if: runner.os == 'macOS'
         run: brew install nasm
-      - name: Install NASM and libclang (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nasm libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev
       - name: Linux dependencies
         if: runner.os == 'Linux'
         # A stuck mirror once hung this step for half an hour. Each request now gives up after 30 s and is retried, the
-        # whole install is tried up to three times, and the step stops after 10 minutes.
+        # whole install is tried up to three times, and the step stops after 10 minutes. rpm and file are for the
+        # packages (scripts/package-linux.sh).
         timeout-minutes: 10
         run: |
           apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
           for attempt in 1 2 3; do
-            if sudo apt-get $apt update && sudo apt-get $apt install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev; then
+            if sudo apt-get $apt update && sudo apt-get $apt install -y nasm libgtk-3-dev libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev rpm file; then
               exit 0
             fi
             echo "::warning::apt-get failed on attempt $attempt of 3"
@@ -320,62 +315,127 @@ jobs:
           exit 1
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_targets }}
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-${{ matrix.name }}
       - name: Set version
         shell: bash
-        run: |
-          v='${{ needs.version.outputs.version }}'
-          perl -0pi -e "s/^version = \"[^\"]*\"/version = \"$v\"/m" Cargo.toml
-      # The installers embed the React UI in apps/desktop/ui-next/dist. tauri.conf.json's beforeBuildCommand builds it too;
-      # this step builds it first, so a UI error shows here on every OS.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/ui-next/package-lock.json
-      - name: Build the React UI
-        working-directory: apps/desktop/ui-next
-        run: npm ci && npm run build
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: perl -0pi -e "s/^version = \"[^\"]*\"/version = \"$VERSION\"/m" Cargo.toml
       # The Tor built into the app: arti from its published source at the version and hash pinned in the script, which
-      # also checks that arti still prints the obsolete-version line the app watches for. The bundle ships it next to
-      # the app (externalBin below).
+      # also checks that arti still prints the obsolete-version line the app watches for. The packages put it beside
+      # the app.
       - name: Build the built-in Tor
         shell: bash
-        run: bash scripts/build-arti.sh ${{ matrix.rust_targets }}
-      # Bundling is off for local development; enable it only for releases. Signed
-      # updater artifacts (and latest.json for in-app updates) are produced only
-      # when the TAURI_SIGNING_PRIVATE_KEY secret is set.
-      - name: Bundle config
-        id: bundle
+        run: bash scripts/build-arti.sh ${{ matrix.target }}
+      # On Windows the exe is a GUI program (no console window), as the Tauri app was. With --target, these flags reach
+      # only the target's artifacts, not build scripts.
+      - name: Build the app
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup"
+          fi
+          cargo build --release -p dissent-desktop-iced --features svt-av1 --target ${{ matrix.target }}
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bash scripts/package-windows.sh "$VERSION" target/${{ matrix.target }}/release/dissent-iced.exe \
+            target/arti/arti-${{ matrix.target }}.exe target/dist
+          echo "UPDATES=Dissent_${VERSION}_x64-setup.exe Dissent_${VERSION}_x64_en-US.msi" >> "$GITHUB_ENV"
+      # Signed and notarized when the Apple secrets are set (see the script); ad hoc otherwise, as before.
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
         shell: bash
         env:
-          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ "$HAS_KEY" = "true" ]; then
-            echo 'config={"bundle":{"active":true,"targets":"all","createUpdaterArtifacts":true,"externalBin":["binaries/arti"]}}' >> "$GITHUB_OUTPUT"
-            echo "updater=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            # The Developer ID certificate (base64 .p12) into a keychain of this run's own.
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            security create-keychain -p "" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "" "$keychain"
+            echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm "$RUNNER_TEMP/cert.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           else
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building without in-app update artifacts"
-            echo 'config={"bundle":{"active":true,"targets":"all","externalBin":["binaries/arti"]}}' >> "$GITHUB_OUTPUT"
-            echo "updater=false" >> "$GITHUB_OUTPUT"
+            unset APPLE_SIGNING_IDENTITY
           fi
-      - name: Build and upload installers
-        uses: tauri-apps/tauri-action@v0
+          bash scripts/package-macos.sh "$VERSION" ${{ matrix.target }} target/${{ matrix.target }}/release/dissent-iced \
+            target/arti/arti-${{ matrix.target }} target/dist
+          arch=$([ "${{ matrix.target }}" = aarch64-apple-darwin ] && echo aarch64 || echo x64)
+          echo "UPDATES=Dissent_${arch}.app.tar.gz" >> "$GITHUB_ENV"
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash scripts/package-linux.sh "$VERSION" target/${{ matrix.target }}/release/dissent-iced \
+            target/arti/arti-${{ matrix.target }} target/dist
+          echo "UPDATES=Dissent_${VERSION}_amd64.AppImage Dissent_${VERSION}_amd64.deb Dissent-${VERSION}-1.x86_64.rpm" >> "$GITHUB_ENV"
+      # The files the updaters install are signed with the updater key (the minisign key Tauri's updater was set up
+      # with), and each file's entries in latest.json go into this job's part of it. Without the key the release has
+      # no updates for this platform, and the publish job stops.
+      - name: Sign the updates
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building without in-app update artifacts"
+            exit 0
+          fi
+          cargo build --release -p dissent-update-signer
+          signer=target/release/dissent-update-signer
+          base="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          entry() { jq -n --arg url "$base/$1" --rawfile sig "target/dist/$1.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}'; }
+          for f in $UPDATES; do "$signer" sign "target/dist/$f" "$VERSION"; done
+          # The platform keys of Tauri's updater: <os>-<arch>-<bundle type>, and <os>-<arch> for apps that know no
+          # bundle type (the MSI on Windows, the AppImage on Linux, as Tauri's own latest.json had them).
+          case "${{ matrix.part }}" in
+            windows-x64)
+              nsis=$(entry "Dissent_${VERSION}_x64-setup.exe"); msi=$(entry "Dissent_${VERSION}_x64_en-US.msi")
+              jq -n --argjson nsis "$nsis" --argjson msi "$msi" \
+                '{"windows-x86_64": $msi, "windows-x86_64-msi": $msi, "windows-x86_64-nsis": $nsis}' ;;
+            macos-arm64)
+              app=$(entry Dissent_aarch64.app.tar.gz)
+              jq -n --argjson app "$app" '{"darwin-aarch64": $app, "darwin-aarch64-app": $app}' ;;
+            macos-x64)
+              app=$(entry Dissent_x64.app.tar.gz)
+              jq -n --argjson app "$app" '{"darwin-x86_64": $app, "darwin-x86_64-app": $app}' ;;
+            linux-x64)
+              image=$(entry "Dissent_${VERSION}_amd64.AppImage"); deb=$(entry "Dissent_${VERSION}_amd64.deb")
+              rpm=$(entry "Dissent-${VERSION}-1.x86_64.rpm")
+              jq -n --argjson image "$image" --argjson deb "$deb" --argjson rpm "$rpm" \
+                '{"linux-x86_64": $image, "linux-x86_64-appimage": $image, "linux-x86_64-deb": $deb, "linux-x86_64-rpm": $rpm}' ;;
+          esac > "latest-${{ matrix.part }}.json"
+          cat "latest-${{ matrix.part }}.json"
+      - name: Keep this platform's part of latest.json
+        if: env.HAS_KEY == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          projectPath: apps/desktop/src-tauri
-          tauriScript: cargo tauri
-          releaseId: ${{ needs.changelog.outputs.release_id }}
-          includeUpdaterJson: ${{ steps.bundle.outputs.updater }}
-          args: ${{ matrix.args }} --features svt-av1 --config '${{ steps.bundle.outputs.config }}'
+          name: latest-${{ matrix.part }}
+          path: latest-${{ matrix.part }}.json
+          if-no-files-found: error
+      - name: Upload installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(target/dist/*.exe target/dist/*.msi target/dist/*.dmg target/dist/*.app.tar.gz target/dist/*.AppImage \
+            target/dist/*.deb target/dist/*.rpm target/dist/*.sig)
+          ls -la "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
       # A Windows build that runs without installing. The zip holds Dissent.exe, an empty `portable` marker
       # (the exe then keeps its data in DissentData beside it) and a README. DissentData is never shipped.
       - name: Upload portable zip
@@ -384,13 +444,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver="${{ needs.version.outputs.version }}"
+          ver="$VERSION"
           name="Dissent_${ver}_x64_portable.zip"
           stage="portable"
           rm -rf "$stage" && mkdir "$stage"
-          cp target/release/dissent-desktop.exe "$stage/Dissent.exe"
-          # The built-in Tor, which the build put next to the app.
-          cp target/release/arti.exe "$stage/arti.exe"
+          cp target/${{ matrix.target }}/release/dissent-iced.exe "$stage/Dissent.exe"
+          # The built-in Tor, beside the app as in the installers.
+          cp target/arti/arti-${{ matrix.target }}.exe "$stage/arti.exe"
           : > "$stage/portable"
           cat > "$stage/README.txt" <<EOF
           Dissent ${ver} (portable)
@@ -407,7 +467,7 @@ jobs:
           page and unpack it over this folder. Your data stays in DissentData.
           EOF
           (cd "$stage" && 7z a -tzip "../$name" . >/dev/null)
-          gh release upload "${{ needs.version.outputs.tag }}" "$name" --clobber
+          gh release upload "$TAG" "$name" --clobber
 
   tools:
     name: Tools (${{ matrix.name }})
@@ -490,33 +550,47 @@ jobs:
     name: Publish release
     needs: [version, desktop, tools]
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
-      # Never publish a release that is missing its installers or the updater manifest: an app
-      # that updates to it would fail with "could not fetch a valid release JSON".
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: latest-*
+          merge-multiple: true
+      # latest.json in the format of Tauri's updater, which the installed Tauri apps and the native app both read:
+      # the version, this release's notes (the update dialog shows them), the date and the desktop jobs' platform
+      # entries. Never publish a release without every entry: an app that updates to it would fail with "could not
+      # fetch a valid release JSON", or not update at all.
+      - name: Make the updater manifest
+        run: |
+          ls -la latest-*.json
+          gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body > notes.md
+          jq -s add latest-*.json > platforms.json
+          for want in windows-x86_64 windows-x86_64-msi windows-x86_64-nsis darwin-aarch64 darwin-aarch64-app \
+            darwin-x86_64 darwin-x86_64-app linux-x86_64 linux-x86_64-appimage linux-x86_64-deb linux-x86_64-rpm; do
+            jq -e --arg k "$want" '.[$k].url and .[$k].signature' platforms.json >/dev/null \
+              || { echo "::error::latest.json would have no $want entry"; exit 1; }
+          done
+          jq -n --arg version "$VERSION" --rawfile notes notes.md --arg date "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+            --slurpfile platforms platforms.json \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: $platforms[0]}' > latest.json
+          jq '.platforms | map_values(.url)' latest.json
+          gh release upload "$TAG" --repo "${{ github.repository }}" latest.json --clobber
       - name: Check the release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
         run: |
           names=$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
           echo "$names"
-          for want in 'latest.json' '_x64-setup.exe' '_x64_en-US.msi' '_aarch64.dmg' '_x64.dmg' '_amd64.AppImage' '_amd64.deb'; do
-            echo "$names" | grep -qF -- "$want" || { echo "::error::$TAG has no asset matching $want"; exit 1; }
+          for want in latest.json "Dissent_${VERSION}_x64-setup.exe" "Dissent_${VERSION}_x64_en-US.msi" \
+            "Dissent_${VERSION}_aarch64.dmg" "Dissent_${VERSION}_x64.dmg" Dissent_aarch64.app.tar.gz Dissent_x64.app.tar.gz \
+            "Dissent_${VERSION}_amd64.AppImage" "Dissent_${VERSION}_amd64.deb" "Dissent-${VERSION}-1.x86_64.rpm" \
+            "Dissent_${VERSION}_x64_portable.zip"; do
+            echo "$names" | grep -qxF -- "$want" || { echo "::error::$TAG has no asset $want"; exit 1; }
           done
-      # The app's update dialog shows latest.json's notes. tauri-action leaves them empty when it
-      # uploads to an existing release, so copy in this release's notes. The per-platform signatures
-      # sign the installers, not this file, so editing it is safe.
-      - name: Put the release notes in the updater manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          gh release download "$TAG" --repo "${{ github.repository }}" --pattern latest.json --clobber
-          gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body > notes.md
-          jq --rawfile notes notes.md '.notes = $notes' latest.json > latest.new.json
-          mv latest.new.json latest.json
-          gh release upload "$TAG" --repo "${{ github.repository }}" latest.json --clobber
+          for want in $(jq -r '.platforms[].url' latest.json | sort -u); do
+            name="${want##*/}"
+            echo "$names" | grep -qxF -- "$name.sig" || { echo "::error::$TAG has no $name.sig"; exit 1; }
+          done
       - name: Undraft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "${{ needs.version.outputs.tag }}" --repo "${{ github.repository }}" --draft=false --latest
+        run: gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest

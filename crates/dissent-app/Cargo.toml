@@ -1,0 +1,40 @@
+[package]
+name = "dissent-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Frontend-agnostic desktop app services: profile, vault, identity, engine lifecycle, settings stores"
+
+[features]
+# A test picture for the camera and screen from DISSENT_FAKE_CAPTURE=1, in release builds too. Never in installers.
+fake-capture = []
+# AV1 encoding through SVT-AV1, passed through to the engine.
+svt-av1 = ["dissent-core/svt-av1"]
+
+[dependencies]
+dissent-identity.workspace = true
+dissent-core.workspace = true
+dissent-discovery.workspace = true
+dissent-events.workspace = true
+dissent-audio = { workspace = true, features = ["sonora"] }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+blake3.workspace = true
+rand.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+mime_guess.workspace = true
+arboard.workspace = true
+dirs.workspace = true
+global-hotkey.workspace = true
+semver.workspace = true
+# The update check reads the release feed (latest.json).
+reqwest.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+image.workspace = true

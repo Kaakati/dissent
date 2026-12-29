@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Tor built into the app: arti, from its published source at an exact version, checked against a pinned
-# hash, into apps/desktop/src-tauri/binaries/arti-<target>[.exe], where the app's bundle picks it up (externalBin in
-# tauri.sidecar.conf.json).
+# hash, into target/arti/arti-<target>[.exe], where the packaging scripts (scripts/package-*.sh) pick it up and put it
+# beside the app's exe as arti[.exe] (see dissent_app::tor::arti_program).
 #
 #   scripts/build-arti.sh [<rust target triple>]     (default: this machine's)
 #
@@ -29,7 +29,7 @@ work="${ARTI_WORK:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/dissent-arti}"
 if command -v cygpath >/dev/null; then
   work=$(cygpath -u "$work")
 fi
-out="$PWD/apps/desktop/src-tauri/binaries"
+out="$PWD/target/arti"
 src="$work/arti-$ARTI_VERSION"
 mkdir -p "$work" "$out"
 

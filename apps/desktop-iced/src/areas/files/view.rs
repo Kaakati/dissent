@@ -1,0 +1,484 @@
+//! Drawing the files area's pages. Pure functions of the state.
+
+use dissent_core::tracker::catalog::{FilesView, ListingView};
+use dissent_core::TransferView;
+use dissent_ui_model::format::{format_bytes, limit_label, DEFAULT_LIMIT, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
+use iced::widget::{button, checkbox, column, container, progress_bar, radio, row, text, text_input, Space};
+use iced::{Alignment, Element, Length};
+
+use super::tracker::{self, Change, Health, SortKey};
+use super::transfers;
+use super::{saved, Msg, Page, State};
+use crate::ui::{self, fonts, modal, style, tokens};
+
+fn small<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+    button(text(label).size(tokens::FS_SM).font(fonts::MEDIUM)).on_press_maybe(msg).padding([6.0, tokens::S3]).style(style::button::secondary).into()
+}
+
+fn ghost<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+    button(text(label).size(tokens::FS_SM).font(fonts::MEDIUM)).on_press_maybe(msg).padding([6.0, tokens::S3]).style(style::button::ghost).into()
+}
+
+fn primary<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+    button(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(msg).padding([10.0, tokens::S5]).style(style::button::primary).into()
+}
+
+fn head<'a>(label: &'a str) -> Element<'a, Msg> {
+    text(label.to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted).into()
+}
+
+fn muted<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
+    text(label).size(tokens::FS_SM).style(style::text::muted).into()
+}
+
+fn tab<'a>(label: &'a str, count: usize, on: bool, msg: Msg) -> Element<'a, Msg> {
+    button(row![text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD), ui::pill(count.to_string(), ui::Pill::Neutral)].spacing(tokens::S2).align_y(Alignment::Center))
+        .on_press(msg)
+        .padding([6.0, tokens::S3])
+        .style(style::button::tab(on))
+        .into()
+}
+
+pub fn view(state: &State) -> Element<'_, Msg> {
+    let page: Element<'_, Msg> = match &state.page {
+        None => Space::new().into(),
+        Some(Page::Transfers) => transfers_page(state),
+        Some(Page::Saved) => saved_page(state),
+        Some(Page::Tracker { community }) => tracker_page(state, community),
+    };
+    let mut body = column![].height(Length::Fill);
+    if let Some(e) = state.error() {
+        body = body.push(
+            container(row![text(e).size(tokens::FS_SM).style(style::text::danger).width(Length::Fill), ghost("Dismiss", Some(Msg::DismissError))].align_y(Alignment::Center))
+                .padding([tokens::S2, tokens::S4]),
+        );
+    }
+    body = body.push(page);
+    let layers = state.ask.as_ref().map(|c| vec![c.layer(|_| Msg::Confirm, Msg::Dismiss)]).unwrap_or_default();
+    modal::host(body, layers)
+}
+
+// ---- Transfers ----
+
+fn transfers_page(state: &State) -> Element<'_, Msg> {
+    let all = state.transfers();
+    let tabs = row(transfers::Tab::ALL.map(|t| tab(t.label(), transfers::of_tab(all, t).len(), t == state.transfer_tab, Msg::TransferTab(t)))).spacing(tokens::S2);
+    let list = transfers::of_tab(all, state.transfer_tab);
+    let mut rows = column![row![
+        container(head("File")).width(Length::FillPortion(22)),
+        container(head("Direction")).width(Length::FillPortion(10)),
+        container(head("Progress")).width(Length::FillPortion(16)),
+        container(head("Actions")).width(Length::FillPortion(12)),
+    ]
+    .spacing(tokens::S4)
+    .padding([tokens::S2, tokens::S3])]
+    .spacing(tokens::S1);
+    if list.is_empty() {
+        rows = rows.push(container(muted(state.transfer_tab.empty())).center_x(Length::Fill).padding(tokens::S12));
+    }
+    for t in list {
+        rows = rows.push(transfer_row(state, t));
+    }
+    let main = column![tabs, ui::scroll(rows).height(Length::Fill)].spacing(tokens::S4).padding([tokens::S4, tokens::S6]).width(Length::Fill);
+    row![main, storage(state)].height(Length::Fill).into()
+}
+
+fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
+    let tile = container(text(transfers::ext_label(&t.name)).size(9).font(fonts::BOLD)).width(36).height(44).center_x(36).center_y(44).style(ui::style::container::pill_of(ui::Pill::AccentTint));
+    let file = row![
+        tile,
+        column![text(&t.name).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong), muted(format_bytes(t.size as f64))]
+    ]
+    .spacing(tokens::S2)
+    .align_y(Alignment::Center);
+    let p = state.progress_of(t);
+    let mut progress = column![].spacing(tokens::S1);
+    if matches!(t.state.as_str(), "active" | "paused") {
+        progress = progress.push(progress_bar(0.0..=1.0, p as f32).girth(4));
+    }
+    let shown = TransferView { progress: p, ..t.clone() };
+    progress = progress.push(text(transfers::status_text(&shown)).size(tokens::FS_CAPTION));
+    let actions = row(transfers::actions(t).into_iter().map(|a| small(a.label(), Some(Msg::Transfer(t.id.clone(), a))))).spacing(tokens::S1);
+    row![
+        container(file).width(Length::FillPortion(22)),
+        container(text(transfers::direction(t)).size(tokens::FS_SM)).width(Length::FillPortion(10)),
+        container(progress).width(Length::FillPortion(16)),
+        container(actions).width(Length::FillPortion(12)),
+    ]
+    .spacing(tokens::S4)
+    .padding([10.0, tokens::S3])
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn storage(state: &State) -> Element<'_, Msg> {
+    let mut col = column![
+        text("Storage").size(17).font(fonts::BOLD).style(style::text::strong),
+        muted("Partial and cancelled downloads are kept for 24 hours so they can resume, then cleared."),
+    ]
+    .spacing(tokens::S4)
+    .padding(tokens::S4)
+    .width(tokens::RIGHT_W);
+    if let Some(s) = state.stats() {
+        let mut meter = column![row![text("Encrypted file store").size(tokens::FS_UI).width(Length::Fill), text(transfers::used_label(s)).size(tokens::FS_UI)]].spacing(tokens::S2);
+        let used = if s.budget_bytes == 0 { 0.0 } else { (s.used_bytes as f64 / s.budget_bytes as f64).min(1.0) as f32 };
+        meter = meter.push(progress_bar(0.0..=1.0, used).girth(6));
+        for seg in transfers::segments(s) {
+            meter = meter.push(row![text(seg.label).size(tokens::FS_META).style(style::text::muted).width(Length::Fill), text(format_bytes(seg.bytes as f64)).size(tokens::FS_META)]);
+        }
+        col = col.push(meter);
+    }
+    let max = state.max_download().unwrap_or(DEFAULT_LIMIT);
+    col = col.push(
+        container(column![
+            text("Largest file you’ll accept").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+            muted(format!("{}. Larger files never download on their own; you can still choose to download one.", limit_label(max))),
+        ]
+        .spacing(tokens::S1))
+        .padding(tokens::S4)
+        .style(style::container::card),
+    );
+    if let Some(settings) = state.settings() {
+        let opts = transfers::AUTO_ACCEPT.map(|(bytes, label)| {
+            let on = settings.auto_accept_bytes == bytes;
+            button(text(label).size(tokens::FS_SM)).on_press(Msg::AutoAccept(bytes)).padding([6.0, tokens::S3]).style(style::button::tab(on)).into()
+        });
+        col = col.push(column![text("Auto-accept files up to").size(tokens::FS_SM).font(fonts::SEMIBOLD), row(opts).spacing(tokens::S2)].spacing(tokens::S2));
+        let mut folder = column![
+            text("Save downloads to").size(tokens::FS_SM).font(fonts::SEMIBOLD),
+            text(&settings.download_dir).size(tokens::FS_META).style(style::text::muted),
+        ]
+        .spacing(tokens::S2);
+        if let Some(problem) = state.dir_error().or(settings.download_dir_problem.as_deref()) {
+            folder = folder.push(text(problem).size(tokens::FS_SM).style(style::text::danger));
+        }
+        folder = folder.push(small("Change", Some(Msg::ChangeDownloadDir)));
+        if !settings.download_dir_is_default {
+            folder = folder.push(ghost("Reset to default", Some(Msg::ResetDownloadDir)));
+        }
+        folder = folder.push(muted("Downloads already running finish in the folder they started in. New ones and retries use this one."));
+        col = col.push(folder);
+    }
+    ui::scroll(col).height(Length::Fill).into()
+}
+
+// ---- Saved ----
+
+fn saved_page(state: &State) -> Element<'_, Msg> {
+    let Some(saved) = state.saved() else { return Space::new().into() };
+    let bookmarks: Vec<&saved::Row> = saved.bookmarks.iter().filter(|b| state.shows_bookmark(&b.id)).collect();
+    let mut col = column![].spacing(tokens::S2).padding(tokens::S4);
+    if bookmarks.is_empty() {
+        col = col.push(
+            container(column![
+                text("No saved messages").size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
+                muted("Use Bookmark Message in a message's menu to keep it here."),
+            ]
+            .spacing(tokens::S2)
+            .align_x(Alignment::Center))
+            .center_x(Length::Fill)
+            .padding(tokens::S12),
+        );
+    }
+    for b in bookmarks {
+        let jump = b.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: b.message_id.clone() }));
+        col = col.push(saved_row(b, row![small("Jump", jump), ghost("Remove", Some(Msg::Unsave(b.id.clone())))].spacing(tokens::S2).into()));
+    }
+    if !saved.reminders.is_empty() {
+        col = col.push(container(head("Reminders")).padding([tokens::S3, 0.0]));
+        for r in &saved.reminders {
+            let jump = r.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: r.message_id.clone() }));
+            let due = text(format!("Due {}", saved::when(r.when_ms))).size(tokens::FS_META).style(style::text::accent);
+            col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into()));
+        }
+    }
+    ui::scroll(col).height(Length::Fill).into()
+}
+
+fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>) -> Element<'a, Msg> {
+    let meta = row![
+        text(&r.author).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+        text(saved::when(r.ms)).size(tokens::FS_META).style(style::text::muted),
+        text(&r.where_label).size(tokens::FS_META).style(style::text::muted),
+    ]
+    .spacing(tokens::S2)
+    .align_y(Alignment::Center);
+    // The saved text, as text: it is never formatted outside the markdown parser.
+    let body = column![meta, text(&r.text).size(tokens::FS_BODY)].spacing(tokens::S1).width(Length::Fill);
+    container(row![body, actions].spacing(tokens::S3).align_y(Alignment::Start)).padding([tokens::S2, tokens::S3]).style(style::container::card).into()
+}
+
+// ---- Tracker ----
+
+fn tracker_page<'a>(state: &'a State, community: &'a str) -> Element<'a, Msg> {
+    let Some(view) = state.catalog() else { return container(muted("Loading files…")).padding(tokens::S6).into() };
+    let f = &state.filters;
+    let tabs = row(tracker::Tab::ALL.map(|t| tab(t.label(), tracker::tab_count(view, t), t == f.tab, Msg::Filter(Change::Tab(t))))).spacing(tokens::S2);
+    let body: Element<'a, Msg> = match f.open.as_ref().and_then(|id| view.listings.iter().find(|l| &l.id == id)) {
+        Some(l) => file_page(state, view, l, community),
+        None => row![filters(view, f), listings(view, f), standing(view)].height(Length::Fill).into(),
+    };
+    column![container(tabs).padding([tokens::S3, tokens::S4]), body].height(Length::Fill).into()
+}
+
+fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg> {
+    let pick = |label: String, count: Option<usize>, on: bool, msg: Msg| -> Element<'a, Msg> {
+        let mut r = row![text(label).size(tokens::FS_UI).width(Length::Fill)];
+        if let Some(c) = count {
+            r = r.push(text(c.to_string()).size(tokens::FS_META));
+        }
+        button(r).on_press(msg).width(Length::Fill).padding([6.0, tokens::S2]).style(style::button::row(on)).into()
+    };
+    let mut col = column![head("Categories"), pick("All files".into(), Some(view.listings.len()), f.category.is_none(), Msg::Filter(Change::Category(None)))].spacing(tokens::S1);
+    for c in &view.categories {
+        let name = if c.readable { c.name.clone() } else { "Locked category".into() };
+        col = col.push(pick(name, Some(c.files as usize), f.category.as_deref() == Some(&c.id), Msg::Filter(Change::Category(Some(c.id.clone())))));
+    }
+    col = col.push(container(head("Type")).padding([tokens::S2, 0.0]));
+    for t in &view.all_types {
+        col = col.push(checkbox(!f.hidden_types.contains(t)).label(t.as_str()).size(16).text_size(tokens::FS_UI).on_toggle(move |_| Msg::Filter(Change::ToggleType(t.clone()))).style(style::checkbox::default));
+    }
+    let tags = tracker::top_tags(view);
+    if !tags.is_empty() {
+        col = col.push(container(head("Tags")).padding([tokens::S2, 0.0]));
+        let chips = tags.into_iter().map(|t| {
+            let on = f.tag.as_deref() == Some(t.as_str());
+            button(text(format!("#{t}")).size(tokens::FS_SM)).on_press(Msg::Filter(Change::Tag(t))).padding([2.0, tokens::S2]).style(style::button::tab(on)).into()
+        });
+        col = col.push(row(chips).spacing(tokens::S1).wrap());
+    }
+    col = col.push(container(head("Health")).padding([tokens::S2, 0.0]));
+    for (h, label, hint) in Health::ALL {
+        col = col.push(row![
+            radio(label, h, Some(f.health), |h| Msg::Filter(Change::Health(h))).size(16).text_size(tokens::FS_UI).style(style::radio::default).width(Length::Fill),
+            text(hint).size(tokens::FS_META).style(style::text::muted)
+        ]);
+    }
+    ui::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
+}
+
+fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg> {
+    let rows = f.rows(view);
+    let total = rows.len();
+    let pages = tracker::pages(total, f.page_size);
+    let page = f.page.min(pages);
+    let range = tracker::page_range(total, page, f.page_size);
+    let cats: std::collections::HashMap<&str, &str> = view.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    let line = [
+        f.category.as_deref().map_or("All categories".to_string(), |c| cats.get(c).copied().unwrap_or("").to_string()),
+        f.tag.as_ref().map(|t| format!("#{t}")).unwrap_or_default(),
+        format!("sorted by {}", f.sort.label().to_lowercase()),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let top = row![
+        text_input("Search files", &f.query).on_input(|q| Msg::Filter(Change::Query(q))).width(280).padding(8).style(style::input::default),
+        text(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" })).size(tokens::FS_SM).style(style::text::muted),
+    ]
+    .spacing(tokens::S3)
+    .align_y(Alignment::Center);
+    let portion = |k: SortKey| match k {
+        SortKey::Name => 30,
+        SortKey::Category | SortKey::Uploader => 12,
+        SortKey::Size | SortKey::Completed => 8,
+        _ => 6,
+    };
+    let header = row(SortKey::ALL.map(|k| {
+        let mark = if f.sort == k { if f.desc { " ▼" } else { " ▲" } } else { "" };
+        button(text(format!("{}{mark}", k.label().to_uppercase())).size(tokens::FS_META).font(fonts::SEMIBOLD))
+            .on_press(Msg::Filter(Change::Sort(k)))
+            .padding(0)
+            .style(style::button::ghost)
+            .width(Length::FillPortion(portion(k)))
+            .into()
+    }))
+    .spacing(tokens::S2);
+    let mut table = column![header].spacing(tokens::S1);
+    for l in &rows[range.clone()] {
+        let cells = [
+            column![text(&l.name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong), text(l.tags.iter().take(3).map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")).size(tokens::FS_META).style(style::text::muted)].into(),
+            text(cats.get(l.category.as_str()).copied().unwrap_or("")).size(tokens::FS_UI).style(style::text::muted).into(),
+            text(format_bytes(l.size as f64)).size(tokens::FS_UI).into(),
+            text(l.seeders.to_string()).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(match Health::of(l) {
+                Health::Well => style::text::success,
+                Health::Needs => style::text::accent,
+                _ => style::text::danger,
+            })
+            .into(),
+            text(l.leechers.to_string()).size(tokens::FS_UI).into(),
+            text(l.completed.to_string()).size(tokens::FS_UI).into(),
+            text(date(l.added_ms)).size(tokens::FS_UI).style(style::text::muted).into(),
+            text(&l.lister_name).size(tokens::FS_UI).into(),
+        ];
+        let cells: Vec<Element<'a, Msg>> = cells.into_iter().zip(SortKey::ALL).map(|(c, k): (Element<'a, Msg>, SortKey)| container(c).width(Length::FillPortion(portion(k))).into()).collect();
+        table = table.push(button(row(cells).spacing(tokens::S2).align_y(Alignment::Center)).on_press(Msg::Filter(Change::Open(Some(l.id.clone())))).padding([tokens::S2, 0.0]).style(style::button::row(false)));
+    }
+    if rows.is_empty() {
+        let note = if !view.listings.is_empty() {
+            "No files match these filters."
+        } else if !view.categories.is_empty() || !view.can_manage {
+            "No files listed yet."
+        } else {
+            "Create the first category in Server Settings › Files."
+        };
+        table = table.push(container(muted(note)).center_x(Length::Fill).padding(tokens::S8));
+    }
+    if view.locked > 0 {
+        table = table.push(muted(format!("{} more are locked until a member shares this server’s files key.", view.locked)));
+    }
+    let showing = if total == 0 { "Nothing to show".to_string() } else { format!("Showing {}–{} of {total}", range.start + 1, range.end) };
+    let mut pager = row![text(showing).size(tokens::FS_SM).style(style::text::muted).width(Length::Fill), muted("Per page")].spacing(tokens::S2).align_y(Alignment::Center);
+    for n in tracker::PAGE_SIZES {
+        pager = pager.push(button(text(n.to_string()).size(tokens::FS_SM)).on_press(Msg::Filter(Change::PageSize(n))).padding([4.0, tokens::S2]).style(style::button::tab(n == f.page_size)));
+    }
+    pager = pager.push(ghost("Previous", (page > 1).then(|| Msg::Filter(Change::Page(page - 1)))));
+    for n in tracker::page_numbers(page, pages) {
+        pager = pager.push(match n {
+            Some(n) => Element::from(button(text(n.to_string()).size(tokens::FS_SM)).on_press(Msg::Filter(Change::Page(n))).padding([4.0, tokens::S2]).style(style::button::tab(n == page))),
+            None => muted("…"),
+        });
+    }
+    pager = pager.push(ghost("Next", (page < pages).then(|| Msg::Filter(Change::Page(page + 1)))));
+    column![top, ui::scroll(table).height(Length::Fill), ui::separator(), pager].spacing(tokens::S3).padding([tokens::S3, tokens::S4]).width(Length::Fill).into()
+}
+
+fn standing(view: &FilesView) -> Element<'_, Msg> {
+    let s = &view.standing;
+    let mut col = column![head("Your standing"), text(tracker::level_label(view)).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong)].spacing(tokens::S3);
+    if let Some(next) = &s.next {
+        let pct = (next.progress * 100.0).round();
+        let need = if next.bytes_needed > 0 { format!("Seed {} more", format_bytes(next.bytes_needed as f64)) } else { "Enough bytes seeded".into() };
+        let members = if next.members_needed > 0 { format!(" to {} more members you haven’t served before.", next.members_needed) } else { ".".into() };
+        col = col.push(column![
+            row![muted(format!("To Level {} · {}", next.level, next.name)), Space::new().width(Length::Fill), muted(format!("{pct}%"))],
+            progress_bar(0.0..=1.0, next.progress as f32).girth(6),
+            muted(format!("{need}{members}")),
+        ]
+        .spacing(tokens::S1));
+    }
+    let ratio = s.ratio.map_or("—".to_string(), |r| format!("{r:.2}"));
+    for (k, v) in [("Ratio", ratio), ("Uploaded", format_bytes(s.uploaded as f64)), ("Downloaded", format_bytes(s.downloaded as f64)), ("Served", format!("{} members", s.served_members))] {
+        col = col.push(row![muted(k), Space::new().width(Length::Fill), text(v).size(tokens::FS_UI).font(fonts::SEMIBOLD)]);
+    }
+    let decay = if view.rules.decay_days > 0 { format!(", and credit fades after {} days without seeding", view.rules.decay_days) } else { String::new() };
+    col = col.push(muted(format!("Reputation comes from signed receipts that members send when they finish downloading from you. Each member counts once{decay}.")));
+    ui::scroll(col.padding(tokens::S4)).width(260).height(Length::Fill).into()
+}
+
+fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, community: &'a str) -> Element<'a, Msg> {
+    let category = view.categories.iter().find(|c| c.id == l.category);
+    let own = state.transfers().iter().find(|t| t.message_id == format!("files:{community}:{}", l.id));
+    let crumb = row![ghost("← Files", Some(Msg::Filter(Change::Open(None)))), muted("›"), muted(category.map_or("", |c| c.name.as_str()))].spacing(tokens::S2).align_y(Alignment::Center);
+    let tags = row(l.tags.iter().map(|t| ui::pill(format!("#{t}"), ui::Pill::Neutral))).spacing(tokens::S1);
+    let info = column![
+        text(&l.name).size(tokens::FS_TITLE).font(fonts::BOLD).style(style::text::strong),
+        muted(format!("{} · {} · Added {} by {}", l.kind, format_bytes(l.size as f64), date(l.added_ms), l.lister_name)),
+        tags,
+    ]
+    .spacing(tokens::S1)
+    .width(Length::Fill);
+    let mut side = column![].spacing(tokens::S1).align_x(Alignment::End);
+    side = side.push(match l.local.as_str() {
+        "downloaded" | "seeding" | "paused" => {
+            let label = match l.local.as_str() {
+                "downloaded" => "Downloaded",
+                "paused" => "Seeding paused",
+                _ if l.folder.is_some() => "You seed this folder",
+                _ => "You seed this file",
+            };
+            text(label).size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::success).into()
+        }
+        "downloading" => {
+            let p = own.map_or(l.progress, |t| state.progress_of(t));
+            let rate = own.filter(|t| t.rate_bps > 0).map(|t| format!(" · {}/s", format_bytes(t.rate_bps as f64))).unwrap_or_default();
+            text(format!("Downloading · {}%{rate}", (p * 100.0).round())).size(tokens::FS_SM).font(fonts::SEMIBOLD).into()
+        }
+        _ => primary(
+            format!("Download · {}", format_bytes(l.size as f64)),
+            Some(Msg::Download { community: community.to_string(), listing: l.id.clone(), folder: l.folder.is_some(), anyway: false }),
+        ),
+    });
+    side = side.push(muted(format!("From {} {}", l.seeders, if l.seeders == 1 { "seeder" } else { "seeders" })));
+    if let Some(over) = &l.over_limit {
+        side = side.push(text(over).size(tokens::FS_META).style(style::text::accent));
+    }
+    if l.size > RELEASED_LIMIT {
+        side = side.push(muted(OLDER_VERSIONS_NOTE));
+    }
+    if l.can_edit {
+        side = side.push(ghost("Remove listing", Some(Msg::AskRemoveListing { community: community.to_string(), listing: l.id.clone() })));
+    }
+    let mut page = column![crumb, row![info, side].spacing(tokens::S4)].spacing(tokens::S4).padding(tokens::S6);
+    if let Some(d) = l.danger {
+        page = page.push(text(danger_text(d)).size(tokens::FS_SM).style(style::text::danger));
+    }
+    if !l.description.is_empty() {
+        page = page.push(text(&l.description).size(tokens::FS_BODY));
+    }
+    let fp = &l.fingerprint;
+    let short_fp = if fp.len() > 12 { format!("b3:{}…{}", &fp[..6], &fp[fp.len() - 6..]) } else { format!("b3:{fp}") };
+    let mut facts = vec![
+        (if l.folder.is_some() { "Contents fingerprint" } else { "Fingerprint" }, short_fp),
+        ("Size", format!("{} · {} bytes", format_bytes(l.size as f64), l.size)),
+        match &l.folder {
+            Some(folder) => ("Files", folder.files.to_string()),
+            None => ("Pieces", format!("{} × 64 KiB", l.pieces)),
+        },
+        ("Category", category.map_or(String::new(), |c| c.name.clone())),
+        ("Encryption", "AES-256-GCM, server key".into()),
+    ];
+    if let Some(folder) = category.and_then(|c| c.folder.clone()) {
+        facts.insert(4, ("Linked folder", folder));
+    }
+    for (k, v) in facts {
+        page = page.push(row![container(muted(k)).width(160), text(v).size(tokens::FS_UI).style(style::text::strong)]);
+    }
+    page = page.push(column![
+        text(format!("Downloaded completely {} {}", l.completed, if l.completed == 1 { "time" } else { "times" })).size(tokens::FS_SM),
+        text(format!("First listed by {} · {}", l.lister_name, date(l.added_ms))).size(tokens::FS_SM),
+    ]);
+    if !l.also_listed_by.is_empty() {
+        page = page.push(muted(format!("Also listed by {} (same file, merged)", l.also_listed_by.join(", "))));
+    }
+    if let Some(path) = &l.local_path {
+        let p = std::path::PathBuf::from(path);
+        let mut local = row![muted(path.as_str())].spacing(tokens::S2).align_y(Alignment::Center);
+        // A file that can run code is never opened from the app; Show in folder still works.
+        if l.danger.is_none() && l.folder.is_none() {
+            local = local.push(small("Open", Some(Msg::OpenFile(p.clone()))));
+        }
+        local = local.push(small("Show in folder", Some(Msg::RevealFile(p))));
+        page = page.push(local);
+    }
+    page = page.push(
+        container(column![
+            text("Every piece is checked against the file’s fingerprint as it arrives, so a bad seeder can’t slip in wrong bytes.").size(tokens::FS_SM),
+            text("Nothing is opened until the whole file is in and verified.").size(tokens::FS_SM),
+        ])
+        .padding(tokens::S4)
+        .style(style::container::card),
+    );
+    ui::scroll(page).height(Length::Fill).into()
+}
+
+fn danger_text(d: dissent_core::Danger) -> String {
+    use dissent_core::Danger;
+    use dissent_ui_model::format::FileDanger;
+    let kind = match d {
+        Danger::Program => FileDanger::Program,
+        Danger::Installer => FileDanger::Installer,
+        Danger::Script => FileDanger::Script,
+        Danger::Shortcut => FileDanger::Shortcut,
+        Danger::Macro => FileDanger::Macro,
+        Danger::DiskImage => FileDanger::DiskImage,
+        Danger::Unchecked => FileDanger::Unchecked,
+    };
+    format!("{} Dissent will not open it for you, and has not scanned it. Run it only if you trust the sender.", kind.text())
+}
+
+/// "Oct 29" in local time.
+fn date(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%b %-d").to_string()).unwrap_or_default()
+}

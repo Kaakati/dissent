@@ -20,8 +20,6 @@ The interface is English only and has no translation framework yet. Proposals fo
 You need:
 
 - [Rust](https://rustup.rs) (stable), with `clippy`.
-- [Node.js](https://nodejs.org) 24 or newer.
-- The Tauri CLI: `cargo install tauri-cli --version "^2" --locked`.
 - Platform packages, listed per OS in the README's [Build from source](README.md#build-from-source) section. On Linux these are the same packages `.github/workflows/release.yml` installs.
 - Optional: NASM, libclang and `git submodule update --init` to build AV1 encoding (the `svt-av1` feature of `dissent-video`).
 
@@ -30,9 +28,7 @@ Then:
 ```sh
 git clone https://github.com/<your-username>/dissent.git
 cd dissent
-npm --prefix apps/desktop/ui-next ci
-scripts/dev-next.sh                       # desktop app against the Vite dev server
-npm --prefix apps/desktop/ui-next run dev # the interface alone in a browser, with a mock backend
+cargo run -p dissent-desktop-iced         # the desktop app
 ```
 
 On Windows, run the `scripts/*.sh` helpers from Git Bash.
@@ -40,15 +36,15 @@ On Windows, run the `scripts/*.sh` helpers from Git Bash.
 To run several copies on one machine, give each its own profile and keep them on loopback:
 
 ```sh
-DISSENT_DATA_DIR=/tmp/dissent-a DISSENT_LOOPBACK=1 scripts/dev-next.sh
-DISSENT_DATA_DIR=/tmp/dissent-b DISSENT_LOOPBACK=1 DISSENT_NEXT_PORT=1430 scripts/dev-next.sh
+DISSENT_DATA_DIR=/tmp/dissent-a DISSENT_LOOPBACK=1 cargo run -p dissent-desktop-iced
+DISSENT_DATA_DIR=/tmp/dissent-b DISSENT_LOOPBACK=1 cargo run -p dissent-desktop-iced
 ```
 
 `DISSENT_LOOPBACK=1` binds 127.0.0.1 only, with no relays and no DHT. Binding every interface makes Windows Firewall ask for permission for every newly built executable.
 
 ### Project layout
 
-The crate map and dependency direction are in the README's [Architecture](README.md#architecture) section. In short: `dissent-identity` ← `dissent-events`, `dissent-net`, `dissent-discovery` ← `dissent-core` ← the desktop app. Crates never depend on Tauri. Each feature has a design note in [`docs/design/`](docs/design/); read the relevant one before changing that area.
+The crate map and dependency direction are in the README's [Architecture](README.md#architecture) section. In short: `dissent-identity` ← `dissent-events`, `dissent-net`, `dissent-discovery` ← `dissent-core` ← `dissent-app` ← the desktop app (`apps/desktop-iced`). Crates never depend on a UI toolkit. Each feature has a design note in [`docs/design/`](docs/design/); read the relevant one before changing that area.
 
 ## Workflow
 
@@ -94,7 +90,7 @@ These keep the codebase consistent and the wire and disk formats stable.
 
 - **Rust edition 2021, workspace dependencies only.** Use `name.workspace = true` in a crate's `Cargo.toml`, and add any new dependency to the root `Cargo.toml` `[workspace.dependencies]` first.
 - **Errors.** Each crate has its own `thiserror` enum and `pub type Result<T>`. `anyhow` is allowed only in the app crates and in tests.
-- **Encoding.** Use `postcard` for anything hashed, signed or stored, and `serde_json` only across the Tauri boundary.
+- **Encoding.** Use `postcard` for anything hashed, signed or stored, and `serde_json` only for JSON formats (feeds, exports).
 - **Hashing** uses `blake3`. Ids are `[u8; 32]` newtypes with lowercase, unpadded base32 `Display` and `FromStr` (see `dissent-identity`).
 - **Domain separation.** Prefix the bytes of every signature and hash with `b"dissent/<thing>/v1"`.
 - **Wire enums are append-only.** Never reorder, remove or insert variants in an enum that is encoded with postcard: add new variants at the end. The `wire_order` tests in `dissent-events` and `dissent-core` pin the order.
@@ -105,7 +101,7 @@ These keep the codebase consistent and the wire and disk formats stable.
 - **Time** is `u64` milliseconds since the Unix epoch everywhere.
 - **Platform-specific code** must be clean on every OS: put imports used only under `#[cfg(windows)]` (or unix or macos) behind the same `cfg`.
 
-For the interface in `apps/desktop/ui-next`, follow the existing components and the visual system in [`07-visual-system.md`](docs/design/07-visual-system.md), and keep the app fully usable from the keyboard.
+For the interface in `apps/desktop-iced`, follow the existing components (the kit in `src/ui`) and the visual system in [`07-visual-system.md`](docs/design/07-visual-system.md), and keep the app fully usable from the keyboard.
 
 ## Testing
 
@@ -117,8 +113,7 @@ Tests live beside the code (`#[cfg(test)]`) or in `crates/*/tests/`. A change sh
 | Lints for one crate | `cargo clippy -p <crate> --all-targets -- -D warnings` |
 | Whole workspace | `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` |
 | Networked tests | `scripts/fwtest.sh <package> <test-target or lib> --ignored [filter]` |
-| Interface driver | `npm --prefix apps/desktop/ui-next run test:ui` |
-| Interface unit tests, types and lint | `npm --prefix apps/desktop/ui-next run test:unit`, `run typecheck`, `run lint` |
+| Interface (headless) | `cargo test -p dissent-desktop-iced` and `cargo test -p dissent-ui-model` |
 
 ### Networked tests
 
@@ -134,9 +129,9 @@ scripts/fwtest.sh dissent-discovery lib --ignored      # a crate's own ignored u
 
 On a slow machine, set `DISSENT_TEST_SCALE` (for example `DISSENT_TEST_SCALE=2`) to multiply test waits and limits. CI runs with `2`.
 
-### Interface driver
+### Interface tests
 
-`npm run test:ui` builds the interface, serves it against the mock backend and drives it through headless Chrome or Edge (`CHROME_PATH` selects the browser; on Windows Edge is the default). `SECTIONS=core,calls` runs only some sections. When you add a UI feature, add it to the mock and the driver; see `apps/desktop/ui-next/README.md` and `PARITY.md`.
+The desktop app's tests run headless (`iced_test`, no GPU) against engines on loopback: each area has its own tests beside its code, and `src/testing.rs` drives the wired app end to end (with a navigation soak test). When you add a UI feature, add a test for it there.
 
 ### Linux
 
@@ -151,7 +146,6 @@ For crates with C dependencies, run clippy in a Linux container with the package
 ### Other notes
 
 - Tests that use the OS credential store are `#[ignore]`, because CI's Linux runner has none.
-- `Cargo.lock` pins `rust-ini` to 0.21.1, because `tauri-plugin-deep-link` fails to build on Linux against newer versions. Keep the pin through `cargo update`.
 
 ## Security-sensitive changes
 
@@ -168,7 +162,7 @@ If you find a vulnerability while working, report it privately as described in [
 
 - **Documentation:** fixes and clarifications in the README, the tool guides and the design notes.
 - **Real-network reports:** probe results, call quality and file transfer behaviour on networks CI never sees.
-- **Interface polish** in `apps/desktop/ui-next`: accessibility, keyboard navigation, tooltips and layout at narrow window sizes, with driver coverage.
+- **Interface polish** in `apps/desktop-iced`: accessibility, keyboard navigation, tooltips and layout at narrow window sizes, with tests.
 - **Tests:** more coverage for an existing behaviour, or a regression test for a reported bug.
 - **Tools:** the seeder, relay and probe in `apps/`, and their service packaging in `packaging/`.
 - **Known gaps** listed in the threat model and design notes, once discussed in an issue.

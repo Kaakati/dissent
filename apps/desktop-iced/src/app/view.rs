@@ -1,0 +1,112 @@
+//! The window content. The main window: the boot line, the onboarding gate, or the running app (the shell with the
+//! open place's pane, or a full-window page), every area's dialogs over it, the dialogs area's stack over everything
+//! and the toasts on top. A pop-out stream window shows the calls area's stream.
+
+use iced::widget::{stack, Space};
+use iced::{window, Element};
+
+use super::{App, Message, Phase};
+use crate::areas::{people, Cx};
+use crate::boot::Booted;
+use crate::store::Route;
+use crate::ui::modal;
+use crate::views::{self, shell};
+
+impl App {
+    pub fn view(&self, window: window::Id) -> Element<'_, Message> {
+        if window != self.main_window {
+            if self.calls.owns_window(window) {
+                return self.calls.stream_window(&self.kit, self.video.as_ref()).map(Message::Calls);
+            }
+            return Space::new().into();
+        }
+        let page: Element<'_, Message> = match &self.phase {
+            Phase::Booting => views::centered("Starting Dissent…"),
+            Phase::Gate(g) => g.view().map(Message::Gate),
+            Phase::Running(b) => self.running(b),
+        };
+        let page = self.dialogs.over(page, Message::Dialogs);
+        stack![page, self.toasts.view(&self.kit.icons, Message::Toast)].into()
+    }
+
+    fn look(&self) -> people::Look<'_> {
+        people::Look {
+            kit: &self.kit,
+            images: &self.shell.images,
+            conversations: self.store.conversations.value().map_or(&[][..], |l| &l[..]),
+            communities: self.store.communities.value().map_or(&[][..], |l| &l[..]),
+            community: self.store.community(),
+            me: self.store.me.value().map(|m| m.root_id.as_str()),
+        }
+    }
+
+    fn running<'a>(&'a self, b: &'a Booted) -> Element<'a, Message> {
+        let cx = Cx { engine: &b.engine, services: b.services.as_ref(), route: &self.store.route };
+        // The first-run screen covers the app until Continue; it hosts its own dialogs.
+        if self.first_run.is_open() {
+            return self.first_run.view(&cx).map(Message::FirstRun);
+        }
+        let look = self.look();
+        let base: Element<'a, Message> = if self.settings.is_open() {
+            self.settings.view(&cx, &self.kit).map(Message::Settings)
+        } else if self.server.page_open() {
+            self.server.view(&cx, &self.kit).map(Message::Server)
+        } else {
+            let main = self.calls.pane(&cx, &self.kit, self.video.as_ref(), self.voice_channel_name(), self.place_pane(&cx, look), Message::Calls);
+            if self.calls.covers_window() {
+                main
+            } else {
+                let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count() };
+                let bar = self.calls.mini_bar(&self.kit).map(|e| e.map(Message::Calls));
+                self.shell.view_with_bar(around, &self.kit, main, self.right_panel(look), bar, Message::Shell)
+            }
+        };
+        let mut layers: Vec<modal::Layer<'a, Message>> = Vec::new();
+        layers.extend(self.server.layers(&cx, &self.kit).into_iter().map(|l| shell::map_layer(l, Message::Server)));
+        layers.extend(self.people.layers(look).into_iter().map(|l| shell::map_layer(l, Message::People)));
+        layers.extend(self.chat.layers().into_iter().map(|l| shell::map_layer(l, Message::Chat)));
+        layers.extend(self.recovery.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Recovery)));
+        // The ringing dialog comes last among them, so it is on top.
+        layers.extend(self.calls.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Calls)));
+        if layers.is_empty() {
+            base
+        } else {
+            modal::host(base, layers)
+        }
+    }
+
+    /// The open place's pane before the calls area wraps it: a files page, the Friends page at Home, or the chat.
+    fn place_pane<'a>(&'a self, cx: &Cx<'a>, look: people::Look<'a>) -> Element<'a, Message> {
+        if self.files.page().is_some() {
+            return self.files.view(cx).map(Message::Files);
+        }
+        match &self.store.route {
+            Route::Home => people::view(&self.people, look).map(Message::People),
+            _ => self.chat.view(cx, &self.kit).map(Message::Chat),
+        }
+    }
+
+    /// The route's channel name when it is a voice channel.
+    fn voice_channel_name(&self) -> Option<&str> {
+        let Route::Server { channel: Some(channel), .. } = &self.store.route else { return None };
+        self.store.community().and_then(|v| v.channels.iter().find(|c| c.id == *channel && c.voice)).map(|c| c.name.as_str())
+    }
+
+    /// The member list beside a server, or a group's members beside the group.
+    fn right_panel<'a>(&'a self, look: people::Look<'a>) -> Option<Element<'a, Message>> {
+        if self.files.page().is_some() {
+            return None;
+        }
+        match &self.store.route {
+            Route::Server { community, .. } => {
+                let view = self.store.community().filter(|v| v.id == *community)?;
+                Some(people::members_view(&self.people, look, view).map(Message::People))
+            }
+            Route::Group { id } => {
+                let conv = look.conversations.iter().find(|c| c.kind == "group" && c.id == *id)?;
+                Some(people::group_members_view(&self.people, look, conv).map(Message::People))
+            }
+            Route::Home | Route::Dm { .. } => None,
+        }
+    }
+}

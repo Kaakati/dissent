@@ -1,0 +1,277 @@
+//! The recovery dialogs on screen, in the kit's dialog box.
+
+use dissent_core::{RecoveryGuardian, RecoveryView};
+use dissent_ui_model::recovery as rules;
+use iced::widget::{button, checkbox, column, container, progress_bar, row, text, text_input, Column};
+use iced::{Alignment, Element, Font, Length, Theme};
+
+use super::{Approve, Dialog, Msg, Recover};
+use crate::ui::avatar::{Avatar, AvatarSize};
+use crate::ui::{fonts, modal, style, tokens, Icon, Kit, Palette, Pill};
+
+fn primary<'a>(label: &'a str, msg: Option<Msg>) -> button::Button<'a, Msg> {
+    button(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(msg).padding([10.0, tokens::S5]).style(style::button::primary)
+}
+
+fn outline<'a>(label: &'a str, msg: Option<Msg>) -> button::Button<'a, Msg> {
+    button(text(label).size(tokens::FS_UI)).on_press_maybe(msg).padding([10.0, tokens::S5]).style(style::button::outline)
+}
+
+fn error<'a>(e: &'a Option<String>) -> Option<Element<'a, Msg>> {
+    e.as_deref().map(|e| text(e).size(tokens::FS_UI).style(style::text::danger).into())
+}
+
+/// A warning box (`startup/gate.tsx` `Callout warn`).
+fn warn<'a>(kit: &'a Kit, body: String) -> Element<'a, Msg> {
+    container(row![kit.icons.themed(Icon::TriangleAlert, 16.0, |p| p.warn), text(body).size(tokens::FS_UI).width(Length::Fill)].spacing(tokens::S3))
+        .padding([tokens::S3, tokens::S4])
+        .width(Length::Fill)
+        .style(|theme: &Theme| {
+            let p = Palette::of(theme);
+            container::Style {
+                background: Some(p.warn_tint.into()),
+                text_color: Some(p.text),
+                border: iced::Border { color: p.warn.scale_alpha(0.4), width: 1.0, radius: tokens::R2.into() },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+fn mono_input<'a>(label: &'a str, value: &'a str, what: &'a str) -> Element<'a, Msg> {
+    let copy = Msg::Copy { what: what.to_string(), text: value.to_string() };
+    let field = row![
+        text_input(label, value).font(Font::MONOSPACE).size(tokens::FS_META).padding(10).width(Length::Fill).style(style::input::default),
+        button(row![text("Copy").size(tokens::FS_UI)].spacing(tokens::S2)).on_press(copy).padding([10.0, tokens::S4]).style(style::button::outline),
+    ]
+    .spacing(tokens::S2)
+    .align_y(Alignment::Center);
+    column![text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted), field].spacing(tokens::S1).into()
+}
+
+fn heading(t: &str) -> Element<'_, Msg> {
+    text(t).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).into()
+}
+
+pub fn dialog<'a>(d: &'a Dialog, kit: &'a Kit) -> Element<'a, Msg> {
+    match d {
+        Dialog::Recover(r) => recover(r, kit),
+        Dialog::Approve(a) => approve(a, kit),
+    }
+}
+
+fn recover<'a>(r: &'a Recover, kit: &'a Kit) -> Element<'a, Msg> {
+    let d = modal::dialog("Recover your account")
+        .description("Your guardians vouch for the new key on this device. Nobody sends you the old key.")
+        .wide()
+        .close(&kit.icons, Msg::Close);
+    match &r.status {
+        None => d.push(text("Loading…").style(style::text::muted)).into(),
+        Some(None) => {
+            let ready = !r.lost.trim().is_empty() && !r.busy;
+            let mut d = d
+                .push(
+                    column![
+                        heading("The account you lost"),
+                        text_input("Its account id, or the dissent://guardians/… link from Settings › Recovery", &r.lost)
+                            .on_input(Msg::Lost)
+                            .on_submit(Msg::Start)
+                            .padding(10)
+                            .style(style::input::default),
+                    ]
+                    .spacing(tokens::S2),
+                )
+                .push(
+                    text("A friend can tell you your account id: it is on your profile card. This device keeps the new key you just made, so save its recovery phrase too.")
+                        .size(tokens::FS_UI)
+                        .style(style::text::muted),
+                );
+            if let Some(e) = error(&r.error) {
+                d = d.push(e);
+            }
+            d.action(primary("Start recovery", ready.then_some(Msg::Start))).into()
+        }
+        Some(Some(v)) => progress(d, r, v, kit),
+    }
+}
+
+fn guardian_row<'a>(g: &'a RecoveryGuardian, kit: &'a Kit) -> Element<'a, Msg> {
+    let name = g.display_name.clone().unwrap_or_else(|| format!("Guardian ·{}", g.suffix));
+    let (pill, icon) = match g.state.as_str() {
+        "approved" => (Pill::Success, Some(Icon::Check)),
+        "declined" => (Pill::Danger, Some(Icon::X)),
+        _ => (Pill::Neutral, None),
+    };
+    let mut state = row![].spacing(4).align_y(Alignment::Center);
+    if let Some(i) = icon {
+        state = state.push(kit.icons.themed(i, 14.0, move |p| if pill == Pill::Success { p.success_text } else { p.danger_text }));
+    }
+    state = state.push(text(rules::state_label(&g.state)).size(tokens::FS_META).font(fonts::SEMIBOLD));
+    row![
+        Avatar::new(&g.root_id, &g.root_id).size(AvatarSize::Sm),
+        column![text(name).size(tokens::FS_BODY).style(style::text::strong), text(format!("·{}", g.suffix)).size(tokens::FS_META).font(Font::MONOSPACE).style(style::text::muted)]
+            .width(Length::Fill),
+        container(state).padding([2.0, 10.0]).style(style::container::pill_of(pill)),
+    ]
+    .spacing(tokens::S3)
+    .align_y(Alignment::Center)
+    .height(48)
+    .into()
+}
+
+fn progress<'a>(d: modal::Dialog<'a, Msg>, r: &'a Recover, v: &'a RecoveryView, kit: &'a Kit) -> Element<'a, Msg> {
+    let steps = column![
+        heading("1. Send this link to each guardian"),
+        mono_input("Recovery link", &v.request_link, "Recovery link"),
+        heading("2. Call them, and read out this code"),
+        text(&v.code).size(28).font(Font { weight: iced::font::Weight::Bold, ..Font::MONOSPACE }).style(style::text::strong),
+    ]
+    .spacing(tokens::S3)
+    .width(Length::Fill);
+    // The link's QR code sits beside the first two steps, so the dialog keeps its height.
+    let send = column![
+        row![steps].extend(r.qr.view()).spacing(tokens::S4).align_y(Alignment::Center),
+        warn(kit, "Say the code out loud, on a call or face to face. Never send it with the link: hearing it from you is how a guardian knows it is really you.".into()),
+    ]
+    .spacing(tokens::S3);
+
+    let mut answers = Column::new().spacing(tokens::S2);
+    answers = answers.push(
+        row![heading("3. Wait for their answers"), iced::widget::space::horizontal(), text(rules::progress_text(v.approvals, v.threshold)).size(tokens::FS_UI).style(style::text::muted)]
+            .align_y(Alignment::Center),
+    );
+    if v.threshold.is_some() {
+        answers = answers.push(progress_bar(0.0..=1.0, rules::progress_fraction(v.approvals, v.threshold)).girth(6));
+    }
+    if v.guardians.is_empty() {
+        answers = answers.push(text("No answers yet. Each one shows up here as soon as a guardian approves or declines.").size(tokens::FS_UI).style(style::text::muted));
+    } else {
+        let rows = Column::with_children(v.guardians.iter().map(|g| guardian_row(g, kit))).spacing(2);
+        answers = answers.push(container(rows).padding([tokens::S1, tokens::S2]).width(Length::Fill).style(style::container::card));
+    }
+    if let Some(t) = rules::invites_text(v.invites) {
+        answers = answers.push(text(t).size(tokens::FS_UI).style(style::text::muted));
+    }
+    let add = (!r.pasted.trim().is_empty()).then_some(Msg::Add);
+    answers = answers.push(
+        row![
+            text_input("A guardian sent you a link? Paste it here: dissent://approve/…, guardians/… or invite/…", &r.pasted)
+                .on_input(Msg::Pasted)
+                .on_submit(Msg::Add)
+                .padding(10)
+                .width(Length::Fill)
+                .style(style::input::default),
+            outline("Add", add),
+        ]
+        .spacing(tokens::S2)
+        .align_y(Alignment::Center),
+    );
+    if let Some(e) = error(&r.error) {
+        answers = answers.push(e);
+    }
+    let finish = (v.ready && !r.busy).then_some(Msg::Finish);
+    d.push(row![text("Recovering account").style(style::text::body), text(format!("·{}", v.old_suffix)).font(Font::MONOSPACE).style(style::text::strong), text(".")])
+        .push(container(send).padding(tokens::S4).width(Length::Fill).style(style::container::card))
+        .push(answers)
+        .action(outline("Cancel recovery", Some(Msg::AskCancel)))
+        .action(outline("Close", Some(Msg::Close)))
+        .action(
+            button(row![kit.icons.themed(Icon::KeyRound, 16.0, |p| p.on_accent), text("Finish recovery").size(tokens::FS_UI).font(fonts::SEMIBOLD)].spacing(tokens::S2).align_y(Alignment::Center))
+                .on_press_maybe(finish)
+                .padding([10.0, tokens::S5])
+                .style(style::button::primary),
+        )
+        .into()
+}
+
+fn approve<'a>(a: &'a Approve, kit: &'a Kit) -> Element<'a, Msg> {
+    let d = modal::dialog("A friend asks you to approve a recovery").description("Approving lets their new key replace their account. Check it is really them first.");
+    let request = match &a.request {
+        None => return d.push(text("Reading the request…").style(style::text::muted)).into(),
+        Some(Err(e)) => return d.push(text(e).size(tokens::FS_UI).style(style::text::danger)).action(outline("Close", Some(Msg::Close))).into(),
+        Some(Ok(r)) => r,
+    };
+    let name = request.old_name.clone().unwrap_or_else(|| format!("Account ·{}", request.old_suffix));
+    if let Some((approved, view)) = &a.result {
+        let said = if *approved { format!("You approved {name}'s new key.") } else { format!("You declined {name}'s request.") };
+        let note = if view.delivered { "Their new device has your answer.".to_string() } else { view.note.clone().unwrap_or_else(|| "Their new device could not be reached.".into()) };
+        let mut d = d.push(text(said).style(style::text::strong)).push(text(note).size(tokens::FS_UI).style(style::text::muted));
+        if !view.delivered {
+            if let Some(link) = &view.approval_link {
+                d = d.push(mono_input("Approval link", link, "Approval link"));
+            }
+        }
+        return d.action(primary("Done", Some(Msg::Close))).into();
+    }
+    let who = container(
+        row![
+            Avatar::new(&request.old_root, request.old_name.as_deref().unwrap_or(&request.old_suffix)).size(AvatarSize::Md),
+            column![
+                text(name.clone()).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong),
+                text(format!("·{} → new key ·{}", request.old_suffix, request.new_suffix)).size(tokens::FS_META).font(Font::MONOSPACE).style(style::text::muted),
+            ]
+            .width(Length::Fill),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center),
+    )
+    .padding([tokens::S3, tokens::S4])
+    .width(Length::Fill)
+    .style(style::container::card);
+    let mut d = d.push(who);
+    if request.already_moved {
+        d = d.push(warn(kit, format!("{name}'s account already moved to another key. Someone may have recovered it already, maybe not them. Decline unless they tell you on a call that this new request is theirs.")));
+    } else if let Some(ms) = request.key_changed_ms {
+        let day = chrono::DateTime::from_timestamp_millis(ms as i64).map(|t| t.with_timezone(&chrono::Local).format("%-m/%-d/%Y").to_string()).unwrap_or_default();
+        d = d.push(warn(kit, format!("{name}'s key changed on {day}. Compare safety numbers with them before you approve anything.")));
+    }
+    match request.listed {
+        Some(true) => d = d.push(text("You are one of their guardians.").size(tokens::FS_UI).style(style::text::muted)),
+        Some(false) => d = d.push(warn(kit, "You are not on their guardian list, so your approval will not count toward their recovery.".into())),
+        None => d = d.push(text("This device does not hold their guardian list. Your approval counts only if they named you.").size(tokens::FS_UI).style(style::text::muted)),
+    }
+    d = d.push(
+        container(
+            row![
+                kit.icons.themed(Icon::ShieldAlert, 16.0, |p| p.accent_text),
+                text(format!("Call {name} or meet them. Someone who took over their account, or their messages, could send you this link. Approve only when you have heard from them yourself."))
+                    .size(tokens::FS_UI)
+                    .width(Length::Fill),
+            ]
+            .spacing(tokens::S3),
+        )
+        .padding([tokens::S3, tokens::S4])
+        .width(Length::Fill)
+        .style(style::container::card),
+    );
+    d = d.push(
+        column![
+            heading("The code on their screen, as they read it to you"),
+            text_input("123 456 789", &a.code).on_input(Msg::Code).font(Font::MONOSPACE).padding(10).style(style::input::default),
+        ]
+        .spacing(tokens::S2),
+    );
+    d = d.push(
+        checkbox(a.heard)
+            .label(format!("I heard this code from {name} directly, by voice or in person"))
+            .on_toggle(Msg::Heard)
+            .text_size(tokens::FS_UI)
+            .style(style::checkbox::default),
+    );
+    if !request.shared_servers.is_empty() && request.reachable {
+        d = d.push(
+            checkbox(a.invites)
+                .label(format!("Also send invites to the servers you share: {}", request.shared_servers.join(", ")))
+                .on_toggle(Msg::SendInvites)
+                .text_size(tokens::FS_UI)
+                .style(style::checkbox::default),
+        );
+    }
+    if let Some(e) = error(&a.error) {
+        d = d.push(e);
+    }
+    d = d.push(text("If anything feels off, or you cannot reach them, decline. They can ask again.").size(tokens::FS_UI).style(style::text::muted));
+    let can_approve = !a.busy && rules::code_ready(&a.code) && a.heard;
+    // Decline is the main button: it is what to do when in doubt.
+    d.action(outline("Approve", can_approve.then_some(Msg::Answer(true)))).action(primary("Decline", (!a.busy).then_some(Msg::Answer(false)))).into()
+}

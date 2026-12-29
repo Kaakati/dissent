@@ -1,0 +1,97 @@
+//! The shared UI kit: the web UI's look (`ui-next/src/index.css`, `components/ui/*.tsx`) in Iced.
+//!
+//! - [`palette`]: dark and light [`Palette`]s and the iced [`Theme`] built from them; [`tokens`]: sizes.
+//! - [`style`]: style functions for buttons, inputs, switches, checkboxes, radios, sliders, tabs, pills, scrollbars,
+//!   separators, cards, dialogs, menus, tooltips and toasts.
+//! - [`fonts`]: Google Sans Flex. [`icons`]: the lucide set, parsed once into [`Icons`].
+//! - [`modal`]: the dialog host and confirm dialog; [`menu`]: context menus and dropdowns with submenus and keys;
+//!   [`popover`]: popovers and tooltips; [`toast`]: the toast stack.
+//! - [`images`]: the bounded picture and avatar cache; [`avatar`]: the avatar with initials and presence.
+//! - [`qr`]: a QR code of a link on a white card, encoded once per text.
+//!
+//! The kit holds no global state: [`Kit`] (theme and icons) is built at startup and passed to views; the image cache
+//! and toasts live in the app's state like any other slice.
+
+pub mod anchored;
+pub mod avatar;
+pub mod fonts;
+pub mod icons;
+pub mod images;
+pub mod layer;
+pub mod limits;
+pub mod menu;
+pub mod modal;
+pub mod palette;
+pub mod popover;
+pub mod qr;
+pub mod style;
+pub mod toast;
+pub mod tokens;
+
+#[cfg(test)]
+mod gallery;
+
+use iced::widget::{container, rule, scrollable, text, Scrollable};
+use iced::{Element, Theme};
+
+pub use anchored::{Align, Placement, Side};
+pub use avatar::{Avatar, AvatarSize};
+pub use icons::{Icon, Icons};
+pub use images::{ImageCache, ImageKind};
+pub use menu::{Entry, Item, Menu, MenuMsg, Outcome};
+pub use modal::{Confirm, Dialog, Layer};
+pub use palette::{Mode, Palette};
+pub use qr::Qr;
+pub use style::container::Pill;
+pub use toast::{ToastKind, ToastMsg, Toasts};
+
+/// What every view needs from the kit: the theme for the current mode and the parsed icons.
+pub struct Kit {
+    pub mode: Mode,
+    pub theme: Theme,
+    pub icons: Icons,
+}
+
+impl Kit {
+    pub fn new(mode: Mode) -> Self {
+        Self { mode, theme: palette::theme(mode), icons: Icons::new() }
+    }
+
+    pub fn palette(&self) -> &'static Palette {
+        Palette::of_mode(self.mode)
+    }
+
+    /// Switches between dark and light; the theme is rebuilt only on a change.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.mode = mode;
+            self.theme = palette::theme(mode);
+        }
+    }
+}
+
+impl Default for Kit {
+    fn default() -> Self {
+        Self::new(Mode::Dark)
+    }
+}
+
+/// A 1 px horizontal separator in the border colour.
+pub fn separator<'a, M: 'a>() -> Element<'a, M> {
+    rule::horizontal(1).style(style::rule::default).into()
+}
+
+/// A count or label pill, 16 px high (`h-4 min-w-4 rounded-full px-1 text-tiny font-bold`).
+pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
+    container(text(label).size(tokens::FS_TINY).font(fonts::BOLD).line_height(text::LineHeight::Absolute(16.into())))
+        .padding([0.0, 4.0])
+        .height(16)
+        .center_y(16)
+        .style(style::container::pill_of(kind))
+        .into()
+}
+
+/// A vertical scrollable with the thin rail-coloured bar.
+pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
+    scrollable(content).direction(style::scroll::thin()).style(style::scroll::default)
+}

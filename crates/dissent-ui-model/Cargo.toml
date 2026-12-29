@@ -1,0 +1,16 @@
+[package]
+name = "dissent-ui-model"
+description = "The desktop UI's pure, GUI-free logic: message markdown, code colouring, emoticons, mentions, links, labels and unread rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono.workspace = true
+# The UI preferences file (ui_prefs.rs).
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-properties.workspace = true
+url.workspace = true

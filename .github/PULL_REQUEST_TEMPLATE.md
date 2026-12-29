@@ -13,7 +13,7 @@
 - [ ] `cargo test -p <crate>` passes for every crate I touched.
 - [ ] `cargo clippy -p <crate> --all-targets -- -D warnings` passes for every crate I touched, including on Linux for platform-gated code.
 - [ ] Networked tests I added are `#[ignore]`, stay on loopback, and pass through `scripts/fwtest.sh <package> <test-target or lib> --ignored`.
-- [ ] Interface changes: `npm run test:ui` passes in `apps/desktop/ui-next`, and the mock and driver cover the new behaviour.
+- [ ] Interface changes: `cargo test -p dissent-desktop-iced` passes, and a headless test covers the new behaviour.
 - [ ] New dependencies are added to the root `[workspace.dependencies]`.
 - [ ] Wire enums only gained variants at the end; new event kinds go through the `SealedControl` carrier.
 - [ ] New stored files are sealed, and older profiles still load.

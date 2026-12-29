@@ -11,12 +11,15 @@ members = [
     "crates/dissent-files",
     "crates/dissent-audio",
     "crates/dissent-video",
+    "crates/dissent-ui-model",
+    "crates/dissent-app",
     "crates/svt-av1-sys",
     "apps/seeder",
     "apps/relay",
     "apps/probe",
     "apps/push-relay",
-    "apps/desktop/src-tauri",
+    "apps/desktop-iced",
+    "scripts/update-signer",
 ]
 
 [workspace.package]
@@ -26,6 +29,10 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/dissent-chat/dissent"
 
 [workspace.dependencies]
+# The native desktop UI (apps/desktop-iced). tokio drives Iced tasks on the same runtime as the engine.
+iced = { version = "0.14", features = ["tokio", "image", "svg", "advanced", "lazy", "qr_code"] }
+# The version iced's qr_code widget encodes with: the QR kit widget (src/ui/qr.rs) reads the version it picks.
+qrcode = { version = "0.13", default-features = false }
 dissent-identity = { path = "crates/dissent-identity" }
 dissent-files = { path = "crates/dissent-files" }
 dissent-events = { path = "crates/dissent-events" }
@@ -37,6 +44,8 @@ dissent-mls = { path = "crates/dissent-mls" }
 dissent-media = { path = "crates/dissent-media" }
 dissent-audio = { path = "crates/dissent-audio" }
 dissent-video = { path = "crates/dissent-video" }
+dissent-ui-model = { path = "crates/dissent-ui-model" }
+dissent-app = { path = "crates/dissent-app" }
 svt-av1-sys = { path = "crates/svt-av1-sys" }
 
 anyhow = "1"
@@ -67,20 +76,23 @@ iroh-mainline-address-lookup = "0.6"
 pkarr = { version = "8", default-features = false, features = ["dht", "signed_packet"] }
 url = { version = "2", features = ["serde"] }
 base64 = "0.22"
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
-tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-notification = "2"
-# The recovery phrase is copied natively so it can be kept out of clipboard history and cloud sync (desktop secret_clipboard.rs).
+# Release signatures for the in-app updater (the minisign format of Tauri's updater): signing in scripts/update-signer,
+# checking in the desktop app.
+minisign = { version = "0.7.9", default-features = false }
+minisign-verify = "0.3"
+# The recovery phrase is copied natively so it can be kept out of clipboard history and cloud sync.
 arboard = { version = "3.7.0", default-features = false }
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-single-instance = "2"
-tauri-plugin-deep-link = "2"
-# Exact: the 3.0 line is an alpha, and 2.7.0 is the release for tauri 2. Checked against its source in the registry.
-tauri-plugin-autostart = "=2.7.0"
-# Match tauri-plugin-dialog, which uses rfd's gtk3 backend; rfd refuses gtk3 and xdg-portal together.
-rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+# Push-to-talk accelerators (`Control+KeyV`): the parser the Tauri app's global-shortcut plugin used, so saved keys keep
+# parsing.
+global-hotkey = "0.8"
+# The data folder the Tauri app's app_data_dir resolved to, for dissent-app. The major version tauri 2 used.
+dirs = "6"
+# Release version comparison in dissent-app's update checks.
+semver = "1"
+# File dialogs. On Linux through the XDG desktop portal (no GTK dialogs), driven by tokio.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+# Opening files and web links with the system's default app (the Iced app's files and dialogs areas).
+open = "5"
 # prctl for the built-in Tor's death signal (Linux), and the pid checks before it starts (Linux, macOS).
 libc = "0.2"
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
@@ -98,6 +110,10 @@ negentropy = "0.5"
 unicode-security = "0.1"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
+# Unicode general categories, for the UI model's word-character rules (the web UI's \p{L}\p{N}).
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+# Local dates and clock labels in the UI model.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 idna = "1"
 hickory-resolver = { version = "0.25", features = ["tokio"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -141,6 +157,24 @@ matroska-demuxer = "0.8"
 nokhwa = { version = "0.10", features = ["input-native", "output-threaded"] }
 xcap = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+
+# OS integration of the Iced desktop app (apps/desktop-iced/src/os). The versions Tauri's plugins used, so the tray,
+# notifications and sign-in entries behave as before. tray-icon without libxdo, which CI's Linux runner does not have.
+tray-icon = { version = "0.25", default-features = false, features = ["libappindicator"] }
+notify-rust = "4.18"
+auto-launch = "0.6"
+# Single instance: the first copy listens on a named pipe (Windows) or a local socket, a second launch forwards links.
+interprocess = "2"
+# HKCU\Software\Classes\dissent, the dissent:// handler. The version auto-launch already uses.
+windows-registry = "0.6"
+# The main window's HWND for the taskbar overlay icon.
+raw-window-handle = "0.6"
+# Linux: tray-icon's menus are GTK, run on a thread of their own beside winit.
+gtk = "0.18"
+# macOS dock badge. The versions tray-icon already uses.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSAppleEventManager", "NSAppleEventDescriptor"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSDockTile"] }
 
 [profile.dev]
 # Line tables are enough for backtraces and stepping, and they link much faster than full debuginfo.

@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn address_fixed_vectors() {
-        // Shared with apps/desktop/ui-next/src/mock/address.test.js; keep both in sync.
+        // Fixed vectors: other clients (and the old web UI's mock) derive the same addresses from these seeds.
         let root = RootKey::from_seed([7; 32]).id();
         let server = CommunityKey::from_seed([7; 32]).id();
         let device = DeviceKey::from_seed([7; 32]).id();

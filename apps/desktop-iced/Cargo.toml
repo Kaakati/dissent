@@ -1,0 +1,73 @@
+[package]
+name = "dissent-desktop-iced"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "dissent-iced"
+path = "src/main.rs"
+
+[dependencies]
+dissent-app.workspace = true
+dissent-core.workspace = true
+image.workspace = true
+dissent-video.workspace = true
+iced.workspace = true
+qrcode.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# Messaging (src/areas/chat): the web UI's chat rules, local day labels, the file picker, pasted pictures.
+dissent-ui-model.workspace = true
+chrono.workspace = true
+rfd.workspace = true
+# Files and dialogs areas: open files and links with the system default app.
+open.workspace = true
+arboard = { workspace = true, features = ["image-data"] }
+# Alerts area (src/areas/alerts): the message and voice sounds on the default output device.
+dissent-audio.workspace = true
+# OS integration (src/os).
+tray-icon.workspace = true
+notify-rust.workspace = true
+auto-launch.workspace = true
+global-hotkey.workspace = true
+interprocess.workspace = true
+blake3.workspace = true
+dirs.workspace = true
+raw-window-handle.workspace = true
+# Updates (src/areas/updates): download the release file, check its minisign signature, read the feed.
+reqwest.workspace = true
+url.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+minisign-verify.workspace = true
+
+[features]
+# The release builds encode call video with SVT-AV1 (CI builds it from source).
+svt-av1 = ["dissent-app/svt-av1"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["UI_Notifications", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+futures-lite.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+
+[dev-dependencies]
+# A test vault for the alerts area's sealed file.
+dissent-identity.workspace = true
+iced_test = "0.14"
+iced_runtime = "0.14"
+rand.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The leak test reads this process's private memory.
+windows = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

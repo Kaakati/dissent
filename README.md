@@ -22,7 +22,7 @@ Have the app? Open **Join server** and paste this link: `dissent://invite/dss1pw
 
 Dissent is a free, open-source chat app in the spirit of Discord: servers, text and voice channels, direct and group messages, voice and video calls, screen sharing and file sharing. It has no central server. Communities live on the devices of the people in them, and the app connects those people directly, end-to-end encrypted.
 
-It is written in Rust, with a desktop app built on [Tauri 2](https://tauri.app) and a React interface.
+It is written in Rust, with a native desktop app built on [Iced](https://iced.rs) (no webview).
 
 <p align="center">
   <img src="docs/screenshots/server-channels.png" alt="Dissent desktop app: a server with its channel list, the #general channel and a member's profile card" width="900">
@@ -183,7 +183,8 @@ Download the latest version from the [releases page](https://github.com/Kaakati/
 
 - **Linux** builds need Ubuntu 24.04 or newer, or another distribution of the same age (glibc 2.39, PipeWire 1.0). On older systems, build from source.
 - **The installers are not code-signed** with an Apple or Microsoft certificate, so Windows SmartScreen and macOS Gatekeeper warn on first launch. On Windows choose *More info › Run anyway*. On macOS, right-click the app and choose *Open*, or remove the quarantine flag with `xattr -dr com.apple.quarantine /Applications/Dissent.app`.
-- **Updates** are offered inside the app and verified against Dissent's update signing key. The portable build is updated by unpacking the new zip over the old folder.
+- **Updates** are offered inside the app and verified against Dissent's update signing key, then installed the way the app was installed (the same installer, package or AppImage). Installs of the earlier Tauri-based app update to the native app the same way, in place, keeping their data, shortcuts and settings. The portable build is updated by unpacking the new zip over the old folder.
+- **Linux:** the tray icon needs the AppIndicator library (`libayatana-appindicator3-1`, which the .deb asks for), and dissent:// links open the app through `Dissent.desktop`.
 
 ### First launch
 
@@ -226,16 +227,14 @@ The full flag list is in [`apps/relay/README.md`](apps/relay/README.md).
 
 ### Prerequisites
 
-- [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 24 or newer.
-- The Tauri CLI: `cargo install tauri-cli --version "^2" --locked`.
-- **Windows:** Microsoft C++ Build Tools and WebView2 (preinstalled on Windows 10 and 11). See [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
+- [Rust](https://rustup.rs) (stable).
+- **Windows:** Microsoft C++ Build Tools.
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 - **Linux (Debian/Ubuntu):** the same packages the release build installs:
 
   ```sh
-  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-    libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev libxcb1-dev libxcb-randr0-dev \
-    libwayland-dev libegl-dev libgbm-dev
+  sudo apt-get install -y libgtk-3-dev libasound2-dev libclang-dev libpipewire-0.3-dev libspa-0.2-dev \
+    libxcb1-dev libxcb-randr0-dev libwayland-dev libegl-dev libgbm-dev
   ```
 
 - **Optional, for AV1 encoding** (the `svt-av1` feature, which release builds enable): NASM and libclang (on Windows `choco install nasm llvm`, on macOS `brew install nasm`, on Linux `nasm libclang-dev`), and the SVT-AV1 submodule: `git submodule update --init`. Without the feature, the app sends video as H.264.
@@ -245,22 +244,19 @@ The full flag list is in [`apps/relay/README.md`](apps/relay/README.md).
 ```sh
 git clone https://github.com/Kaakati/dissent.git
 cd dissent
-npm --prefix apps/desktop/ui-next ci
 
-# Run the desktop app against the Vite dev server (hot reload for the UI)
-scripts/dev-next.sh
+# Run the desktop app
+cargo run -p dissent-desktop-iced
 
-# Or build a release binary (target/release/dissent-desktop)
-cd apps/desktop/src-tauri && cargo tauri build
+# Or build a release binary (target/release/dissent-iced)
+cargo build --release -p dissent-desktop-iced
 ```
 
-On Windows, run the `scripts/*.sh` helpers from Git Bash. Useful environment variables for `scripts/dev-next.sh`: `DISSENT_DATA_DIR=<dir>` for a separate profile, `DISSENT_LOOPBACK=1` to stay on 127.0.0.1 with no relays or DHT, and `DISSENT_NEXT_PORT` for another Vite port.
+Useful environment variables: `DISSENT_DATA_DIR=<dir>` for a separate profile, and `DISSENT_LOOPBACK=1` to stay on 127.0.0.1 with no relays or DHT. The built-in Tor is a separate program, arti, built with `scripts/build-arti.sh` (into `target/arti`); the app looks for it beside its exe, or at `DISSENT_ARTI`.
 
-To work on the interface alone in a browser, against a built-in mock backend:
+### Installers
 
-```sh
-npm --prefix apps/desktop/ui-next run dev
-```
+The release workflow builds them; locally, after a release build and `scripts/build-arti.sh`, run `scripts/package-windows.sh <version>` (Git Bash; NSIS setup and MSI), `scripts/package-macos.sh <version> <target>` (.app, DMG and the update archive) or `scripts/package-linux.sh <version>` (deb, rpm and AppImage). They write to `target/dist`. On Windows, run the `scripts/*.sh` helpers from Git Bash.
 
 ### Tools
 
@@ -273,7 +269,6 @@ cargo build --release -p dissent-seeder -p dissent-relay -p dissent-probe -p dis
 ```sh
 cargo test --workspace                           # unit and integration tests
 scripts/fwtest.sh dissent-core it --ignored      # networked tests, loopback only
-npm --prefix apps/desktop/ui-next run test:ui    # the interface, in a headless browser
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
@@ -281,7 +276,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full testing guide.
 
 ## Architecture
 
-Dissent is a Cargo workspace. The crates never depend on Tauri; the desktop app is a thin layer over `dissent-core`.
+Dissent is a Cargo workspace. The crates never depend on a UI toolkit; the desktop app is a thin layer over `dissent-app` and `dissent-core`.
 
 | Path | Purpose |
 |---|---|
@@ -295,8 +290,9 @@ Dissent is a Cargo workspace. The crates never depend on Tauri; the desktop app 
 | `crates/dissent-files` | Encrypted file sharing: encrypt-then-chunk, content-addressed transfer via iroh-blobs |
 | `crates/dissent-audio` | Voice pipeline: capture and playback, noise suppression, echo cancellation, Opus with FEC, jitter buffer |
 | `crates/dissent-video` | Call video: capture, AV1 (SVT-AV1 encode behind the `svt-av1` feature, rav1d decode) and H.264 (OpenH264), bitrate ladder |
-| `apps/desktop/src-tauri` | Tauri 2 desktop app (commands and state) |
-| `apps/desktop/ui-next` | React + shadcn/ui interface (Vite) |
+| `crates/dissent-ui-model` | The desktop UI's pure logic (formatting, chat rules), without a window |
+| `crates/dissent-app` | Frontend-agnostic app services: profile, vault, engine lifecycle, network and Tor, settings, update checks |
+| `apps/desktop-iced` | The desktop app, native on Iced; `packaging/` holds its installers' templates, icons and the updater key |
 | `apps/seeder` | Headless always-on member that keeps community history available |
 | `apps/relay` | Open-source iroh relay server |
 | `apps/probe` | Connectivity probe: direct vs relayed paths, RTT, time to direct |
@@ -327,7 +323,7 @@ Please do **not** open a public issue for security problems. Report them private
 
 Dissent is dual-licensed under the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option. Unless you state otherwise, any contribution you submit for inclusion is dual-licensed the same way, without additional terms.
 
-Bundled third-party assets: interface icons from [Lucide](https://lucide.dev) (ISC License), the Google Sans Flex typeface (SIL Open Font License, in `apps/desktop/ui-next/public/fonts`), and the [Opus](https://opus-codec.org) codec (BSD license, in `crates/dissent-audio/vendor/libopus`).
+Bundled third-party assets: interface icons from [Lucide](https://lucide.dev) (ISC License), the Google Sans Flex typeface (SIL Open Font License, in `apps/desktop-iced/assets/fonts`), and the [Opus](https://opus-codec.org) codec (BSD license, in `crates/dissent-audio/vendor/libopus`).
 
 ## Acknowledgements
 
@@ -339,7 +335,7 @@ Dissent stands on the work of many open-source projects, including:
 - [str0m](https://github.com/algesten/str0m): sans-IO WebRTC
 - [Opus](https://opus-codec.org), [cpal](https://github.com/RustAudio/cpal) and [nnnoiseless](https://github.com/jneem/nnnoiseless): voice
 - [SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1), [rav1d](https://github.com/memorysafety/rav1d) and [OpenH264](https://github.com/cisco/openh264): video
-- [Tauri](https://tauri.app), [React](https://react.dev) and [shadcn/ui](https://ui.shadcn.com): the desktop app
+- [Iced](https://iced.rs) and [wgpu](https://wgpu.rs): the desktop app; the installers start from [Tauri](https://tauri.app)'s NSIS and WiX templates, which the earlier desktop app was built with
 - The RustCrypto and dalek-cryptography projects, [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) and [postcard](https://github.com/jamesmunns/postcard)
 
 <!-- The join badge's landing page. This is a placeholder until GitHub Pages is enabled for the repository: change this line. -->

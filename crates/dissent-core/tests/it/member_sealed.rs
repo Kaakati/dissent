@@ -556,7 +556,7 @@ async fn a_server_icon_reaches_members_in_a_member_only_server() {
         // The icon event is member-sealed, so bob's picture fetch depends on its side effects running.
         let png = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../apps/desktop/src-tauri/icons/128x128.png"
+            "/../../apps/desktop-iced/packaging/icons/128x128.png"
         ))
         .expect("the test icon");
         alice

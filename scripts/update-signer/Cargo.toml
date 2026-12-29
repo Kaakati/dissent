@@ -1,0 +1,17 @@
+[package]
+name = "dissent-update-signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Signs release files for the in-app updater with the minisign key Tauri's updater used, and checks them"
+
+[[bin]]
+name = "dissent-update-signer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+minisign.workspace = true
+minisign-verify.workspace = true
