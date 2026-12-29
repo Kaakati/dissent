@@ -475,7 +475,7 @@ impl Engine {
             served_members: served,
             uploaded,
             downloaded,
-            ratio: (downloaded > 0).then(|| uploaded as f64 / downloaded as f64),
+            ratio: (downloaded > 0).then_some(uploaded as f64 / downloaded as f64),
         };
         let locked = st.files.listings.len().saturating_sub(opened.len() + folders_count) as u32;
         drop(w);
