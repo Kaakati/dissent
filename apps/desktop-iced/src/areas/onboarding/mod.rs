@@ -63,29 +63,38 @@ impl Strength {
     }
 }
 
-/// The brand line at the top of each card.
+/// The brand line at the top of each card (`Brand` in `gate.tsx`): the owl on a 56 px accent tile with 16 px corners,
+/// and the name at 27/34 bold.
 fn brand<'a, M: 'a>() -> iced::Element<'a, M> {
     use crate::ui::{fonts, style};
     use iced::widget::{container, row, text};
     row![
-        container(text("D").size(30).font(fonts::BOLD).color(iced::Color::WHITE))
-            .width(56)
-            .height(56)
-            .center_x(56)
-            .center_y(56)
-            .style(style::container::pill_of(crate::ui::Pill::Accent)),
-        text("Dissent").size(27).font(fonts::BOLD).style(style::text::strong),
+        container(crate::views::parts::owl(32.0, |p| p.on_accent)).center(56).style(|t: &iced::Theme| iced::widget::container::Style {
+            background: Some(iced::Background::Color(crate::ui::Palette::of(t).accent)),
+            border: iced::border::rounded(16),
+            ..Default::default()
+        }),
+        text("Dissent").size(27).line_height(iced::widget::text::LineHeight::Absolute(34.into())).font(fonts::BOLD).style(style::text::strong),
     ]
     .spacing(14)
     .align_y(iced::Alignment::Center)
     .into()
 }
 
-/// A note with a mark (`Callout` in `gate.tsx`); `warn` colours it.
-fn callout<'a, M: 'a>(warn: bool, body: &'a str) -> iced::Element<'a, M> {
-    use crate::ui::{style, tokens};
+/// A note with a mark (`Callout` in `gate.tsx`): panel fill, border, 8 px radius, 16 x 14 padding, a 16 px circle-alert
+/// and 14 px text; `warn` colours both in the warning colour, otherwise the mark is accent and the text muted.
+fn callout<'a, M: 'a>(icons: &crate::ui::icons::Icons, warn: bool, body: &'a str) -> iced::Element<'a, M> {
+    use crate::ui::{style, tokens, Palette};
     use iced::widget::{container, row, text};
-    let mark = text("!").size(tokens::FS_UI).style(if warn { style::text::danger } else { style::text::accent });
-    let body = text(body).size(tokens::FS_UI).style(if warn { style::text::danger } else { style::text::muted });
+    let mark = container(icons.themed(crate::ui::icons::Icon::CircleAlert, 16.0, move |p| if warn { p.warn } else { p.accent_text }))
+        .padding(iced::Padding { top: 2.0, ..iced::Padding::ZERO });
+    let body = text(body)
+        .size(tokens::FS_UI)
+        .line_height(iced::widget::text::LineHeight::Absolute(20.into()))
+        .style(move |t: &iced::Theme| {
+            let p = Palette::of(t);
+            iced::widget::text::Style { color: Some(if warn { p.warn } else { p.muted }) }
+        })
+        .width(iced::Length::Fill);
     container(row![mark, body].spacing(tokens::S3)).padding([14.0, tokens::S4]).width(iced::Length::Fill).style(style::container::card).into()
 }

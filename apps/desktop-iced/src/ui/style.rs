@@ -239,6 +239,25 @@ pub mod checkbox {
     pub fn default(theme: &Theme, status: Status) -> Style {
         style(Palette::of(theme), status)
     }
+
+    /// A form checkbox (`CHECK_CLASS`: `size-5 accent-accent border border-input-border bg-input`): input fill with a
+    /// 1 px strong edge (the native box draws a visible one), accent fill when checked. Use with `.size(20)`.
+    pub fn field(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        let (checked, hovered, disabled) = match status {
+            Status::Active { is_checked } => (is_checked, false, false),
+            Status::Hovered { is_checked } => (is_checked, true, false),
+            Status::Disabled { is_checked } => (is_checked, false, true),
+        };
+        let alpha = |c: Color| if disabled { dim(c) } else { c };
+        let edge = if checked { p.accent } else if hovered { p.muted } else { p.border_strong };
+        Style {
+            background: Background::Color(alpha(if checked { p.accent } else { p.input })),
+            icon_color: p.on_accent,
+            border: Border { color: alpha(edge), width: 1.0, radius: 3.0.into() },
+            text_color: Some(alpha(p.text_strong)),
+        }
+    }
 }
 
 pub mod radio {

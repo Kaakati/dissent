@@ -15,6 +15,8 @@ mod view;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod shots;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -151,6 +153,7 @@ pub struct State {
     picker: PickFn,
     /// "Last updated: …", for the disclaimer's description.
     updated_line: String,
+    icons: crate::ui::icons::Icons,
 }
 
 impl Default for State {
@@ -186,6 +189,7 @@ impl State {
             opener,
             picker,
             updated_line: format!("Last updated: {}", dissent_ui_model::disclaimer::updated(DISCLAIMER)),
+            icons: crate::ui::icons::Icons::new(),
         }
     }
 

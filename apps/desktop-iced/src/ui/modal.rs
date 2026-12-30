@@ -5,14 +5,17 @@
 //! Escape sends the layer's `on_close`, and Tab cycles focus among the layer's own fields. A layer with no
 //! `on_close` (the disclaimer) can only be left through its own buttons.
 
+use iced::widget::text::LineHeight;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, stack, text, Space};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::fonts;
 use super::icons::{Icon, Icons};
 use super::layer::{inert, trap};
+use super::palette::Palette;
 use super::style;
-use super::tokens::{DIALOG_W, DIALOG_WIDE_W, FS_HEAD, FS_SM, HIT, S1, S2, S4, S5};
+use super::style::button::Button as Kind;
+use super::tokens::{DIALOG_W, DIALOG_WIDE_W, FS_HEAD, FS_SM, HIT, S1, S2, S3, S4, S5};
 
 /// One dialog on the stack.
 pub struct Layer<'a, M> {
@@ -43,19 +46,56 @@ pub fn host<'a, M: Clone + 'a>(base: impl Into<Element<'a, M>>, layers: Vec<Laye
     stack(children).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// A dialog box: title, optional description and close button, a body that scrolls when tall, and a footer band
-/// with the actions on the right.
+/// A dialog button (`components/ui/button.tsx`, size default): 40 px high, 20 px sides, a 13 px label, semibold for
+/// the filled kinds and medium for outline and ghost.
+pub fn btn<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, msg: Option<M>, kind: Kind) -> button::Button<'a, M> {
+    button(label_text(label, kind)).on_press_maybe(msg).padding([11.0, S5]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// [`btn`] with a 16 px icon before the label (`<Copy /> Copy link`).
+pub fn btn_icon<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, label: impl text::IntoFragment<'a>, msg: Option<M>, kind: Kind) -> button::Button<'a, M> {
+    let glyph = icons.handle(icon);
+    let content = row![
+        iced::widget::svg(glyph).width(16).height(16).style(move |t, s| {
+            let b = style::button::style(Palette::of(t), kind, if s == iced::widget::svg::Status::Hovered { button::Status::Hovered } else { button::Status::Active });
+            iced::widget::svg::Style { color: Some(b.text_color) }
+        }),
+        label_text(label, kind),
+    ]
+    .spacing(S2)
+    .align_y(Alignment::Center);
+    button(content).on_press_maybe(msg).padding([11.0, S5]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// A form field (`components/ui/input.tsx`): 40 px high, 12 px sides, 14 px text.
+pub fn input<'a, M: Clone + 'a>(placeholder: &str, value: &str) -> iced::widget::TextInput<'a, M> {
+    iced::widget::text_input(placeholder, value).size(super::tokens::FS_UI).line_height(LineHeight::Absolute(20.into())).padding([10.0, S3]).style(style::input::default)
+}
+
+fn label_text<'a>(label: impl text::IntoFragment<'a>, kind: Kind) -> text::Text<'a> {
+    let font = match kind {
+        Kind::Outline | Kind::Ghost => fonts::MEDIUM,
+        _ => fonts::SEMIBOLD,
+    };
+    text(label).size(FS_SM).font(font).line_height(LineHeight::Absolute(18.into()))
+}
+
+/// A dialog box: title, optional description and close button, a body that scrolls when tall, and the actions: a
+/// footer band on the sidebar surface (the default), or a plain row at the end of the body ([`Dialog::inline`]).
 pub struct Dialog<'a, M> {
     title: &'a str,
     description: Option<&'a str>,
     body: Vec<Element<'a, M>>,
+    lead: Vec<Element<'a, M>>,
     actions: Vec<Element<'a, M>>,
     close: Option<Element<'a, M>>,
-    wide: bool,
+    width: f32,
+    inline: bool,
+    footer_gap: f32,
 }
 
 pub fn dialog<'a, M: 'a>(title: &'a str) -> Dialog<'a, M> {
-    Dialog { title, description: None, body: Vec::new(), actions: Vec::new(), close: None, wide: false }
+    Dialog { title, description: None, body: Vec::new(), lead: Vec::new(), actions: Vec::new(), close: None, width: DIALOG_W, inline: false, footer_gap: S4 }
 }
 
 impl<'a, M: Clone + 'a> Dialog<'a, M> {
@@ -75,14 +115,27 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
         self
     }
 
-    /// An X in the header that sends `message`.
+    /// A button at the start of the actions row, with the others pushed to the end (`mr-auto`).
+    pub fn lead(mut self, element: impl Into<Element<'a, M>>) -> Self {
+        self.lead.push(element.into());
+        self
+    }
+
+    /// The actions as a plain row at the end of the body, with no footer band (dialogs whose React content draws
+    /// its own button row, such as the external-link one).
+    pub fn inline(mut self) -> Self {
+        self.inline = true;
+        self
+    }
+
+    /// An X in the header that sends `message` (the ghost icon button `dialog-host.tsx` adds to every dialog).
     pub fn close(mut self, icons: &Icons, message: M) -> Self {
         self.close = Some(
-            button(icons.themed(Icon::X, 20.0, |p| p.muted))
+            button(container(icons.themed(Icon::X, 16.0, |p| p.muted)).center(Length::Fill))
                 .on_press(message)
                 .width(HIT)
                 .height(HIT)
-                .padding(6)
+                .padding(0)
                 .style(style::button::icon)
                 .into(),
         );
@@ -91,45 +144,75 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
 
     /// 600 px instead of 520.
     pub fn wide(mut self) -> Self {
-        self.wide = true;
+        self.width = DIALOG_WIDE_W;
+        self
+    }
+
+    /// Any width (the disclaimer is 680 px).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// The space between the header and a footer band when there is no body: 16 px (`DialogBody`'s top), 20 px for
+    /// an alert (`AlertDialogFooter className="mt-s-5"`).
+    fn footer_gap(mut self, gap: f32) -> Self {
+        self.footer_gap = gap;
         self
     }
 }
 
 impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
     fn from(d: Dialog<'a, M>) -> Self {
-        let mut heading = column![text(d.title).size(FS_HEAD).font(fonts::BOLD).style(style::text::strong)].spacing(S1);
+        let mut heading =
+            column![text(d.title).size(FS_HEAD).line_height(LineHeight::Absolute(24.into())).font(fonts::BOLD).style(style::text::strong)].spacing(S1);
         if let Some(desc) = d.description {
-            heading = heading.push(text(desc).size(FS_SM).line_height(iced::widget::text::LineHeight::Absolute(19.into())).style(style::text::muted));
+            heading = heading.push(text(desc).size(FS_SM).line_height(LineHeight::Absolute(19.into())).style(style::text::muted));
         }
-        let mut header = row![container(heading).width(Length::Fill)].spacing(S4).align_y(Alignment::Start);
+        // The close button sits 4 px above and 8 px right of the header's padding (`-mt-1 -mr-2`).
+        let has_close = d.close.is_some();
+        let mut header = row![container(heading).width(Length::Fill).padding(Padding { top: if has_close { S1 } else { 0.0 }, ..Padding::ZERO })]
+            .spacing(S4)
+            .align_y(Alignment::Start);
         if let Some(close) = d.close {
             header = header.push(close);
         }
-        let mut parts = column![container(header).padding(Padding { top: S5, right: S5, bottom: 0.0, left: S5 })];
-        let has_body = !d.body.is_empty();
+        let header_pad = if has_close { Padding { top: S4, right: S3, bottom: 0.0, left: S5 } } else { Padding { top: S5, right: S5, bottom: 0.0, left: S5 } };
+        let mut parts = column![container(header).padding(header_pad)];
+
+        let has_actions = !d.actions.is_empty() || !d.lead.is_empty();
+        let actions = has_actions.then(|| {
+            let mut r = row(d.lead).spacing(S2).align_y(Alignment::Center);
+            r = r.push(Space::new().width(Length::Fill));
+            for a in d.actions {
+                r = r.push(a);
+            }
+            r
+        });
+        let mut body = d.body;
+        let mut footer = None;
+        match actions {
+            Some(a) if d.inline => body.push(a.into()),
+            Some(a) => footer = Some(container(a).padding([S4, S5]).width(Length::Fill).style(style::container::dialog_footer)),
+            None => {}
+        }
+        let has_body = !body.is_empty();
         if has_body {
-            let body = column(d.body).spacing(S4).padding(Padding { top: S4, right: S5, bottom: S5, left: S5 });
+            let bottom = if footer.is_some() { S4 } else { S5 };
+            let body = column(body).spacing(S4).padding(Padding { top: S4, right: S5, bottom, left: S5 });
             parts = parts.push(scrollable(body).direction(style::scroll::thin()).style(style::scroll::default));
         }
-        if !d.actions.is_empty() {
-            let actions = row(d.actions).spacing(S2).align_y(Alignment::Center);
-            let footer = container(row![Space::new().width(Length::Fill), actions])
-                .padding([S4, S5])
-                .width(Length::Fill)
-                .style(style::container::dialog_footer);
-            if !has_body {
-                parts = parts.push(Space::new().height(S4));
+        match footer {
+            Some(f) => {
+                if !has_body {
+                    parts = parts.push(Space::new().height(d.footer_gap));
+                }
+                parts = parts.push(f);
             }
-            parts = parts.push(footer);
-        } else if !has_body {
-            parts = parts.push(Space::new().height(S5));
+            None if !has_body => parts = parts.push(Space::new().height(S5)),
+            None => {}
         }
-        container(parts)
-            .width(if d.wide { DIALOG_WIDE_W } else { DIALOG_W })
-            .max_width(if d.wide { DIALOG_WIDE_W } else { DIALOG_W })
-            .style(style::container::dialog)
-            .into()
+        container(parts).width(d.width).max_width(d.width).style(style::container::dialog).into()
     }
 }
 
@@ -154,14 +237,13 @@ impl<A: Clone> Confirm<A> {
         self
     }
 
-    /// The dialog; Cancel, Escape and a press outside send `on_cancel`.
+    /// The dialog (`dialog-host.tsx`'s alert): the title ("Please confirm" when empty), the message, and a footer band
+    /// with an outline Cancel and the confirm button. Cancel, Escape and a press outside send `on_cancel`.
     pub fn layer<'a, M: Clone + 'a>(&'a self, on_confirm: impl Fn(A) -> M, on_cancel: M) -> Layer<'a, M> {
-        let confirm = button(text(self.confirm.as_str()).font(fonts::SEMIBOLD).size(14))
-            .on_press(on_confirm(self.action.clone()))
-            .padding([10.0, S5])
-            .style(if self.danger { style::button::danger } else { style::button::primary });
-        let cancel = button(text("Cancel").font(fonts::MEDIUM).size(14)).on_press(on_cancel.clone()).padding([10.0, S5]).style(style::button::ghost);
-        let content = dialog(self.title.as_str()).description(self.body.as_str()).action(cancel).action(confirm);
+        let confirm = btn(self.confirm.as_str(), Some(on_confirm(self.action.clone())), if self.danger { Kind::Danger } else { Kind::Primary });
+        let cancel = btn("Cancel", Some(on_cancel.clone()), Kind::Outline);
+        let title = if self.title.is_empty() { "Please confirm" } else { self.title.as_str() };
+        let content = dialog(title).description(self.body.as_str()).action(cancel).action(confirm).footer_gap(S5);
         Layer::new(content, Some(on_cancel))
     }
 }

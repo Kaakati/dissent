@@ -17,7 +17,9 @@ use crate::areas::files::os::{Pick, PickFn};
 use crate::areas::Cx;
 use crate::boot::Booted;
 use crate::ui::avatar::{Avatar, AvatarSize};
-use crate::ui::{fonts, modal, style, tokens};
+use crate::ui::icons::Icon;
+use crate::ui::style::button::Button as B;
+use crate::ui::{fonts, modal, style, tokens, Palette};
 
 /// How long a copied phrase stays on the clipboard.
 pub const CLEAR_AFTER: Duration = Duration::from_secs(60);
@@ -81,6 +83,7 @@ pub struct State {
     /// Whether the guardians feature is on (`has('guardians')`): shows "Continue and recover with guardians".
     pub guardians: bool,
     picker: PickFn,
+    icons: crate::ui::icons::Icons,
 }
 
 impl std::fmt::Debug for State {
@@ -142,6 +145,7 @@ impl State {
             error: None,
             guardians: false,
             picker,
+            icons: crate::ui::icons::Icons::new(),
         }
     }
 
@@ -411,19 +415,39 @@ impl State {
         self.saved = false;
     }
 
+    /// Shows the screen with `words` as the phrase, for screenshots (never a real phrase).
+    #[cfg(test)]
+    pub fn show_for_test(&mut self, words: Vec<String>) {
+        self.open = true;
+        self.words = Some(Ok(words));
+        self.error = None;
+    }
+
     pub fn view<'a>(&'a self, _cx: &Cx<'a>) -> Element<'a, Msg> {
         if !self.open {
             return Space::new().into();
         }
+        let icons = &self.icons;
+        // The story (`px-[72px] py-20 gap-s-6`): the brand, the headline 40 px further down (`mt-s-10`), the lead, and
+        // the steps at the bottom (`mt-auto`, 6 px apart).
         let left = column![
             brand(),
-            Space::new().height(tokens::S10),
-            text("You are your key, not an account.").size(44).font(fonts::BOLD).style(style::text::strong),
-            text("No sign-up, email or phone number. Your identity was just created on this device, and no company keeps a list of users.").size(17).style(style::text::muted),
+            Space::new().height(tokens::S4),
+            text("You are your key, not an account.").size(51).line_height(lh(60.0)).font(fonts::BOLD).style(style::text::strong),
+            container(
+                text("No sign-up, email or phone number. Your identity was just created on this device, and no company keeps a list of users.")
+                    .size(17)
+                    .line_height(lh(28.0))
+                    .style(style::text::muted)
+            )
+            .max_width(440),
             Space::new().height(Length::Fill),
-            step("1", "Pick a display name", false),
-            step("2", "Save your recovery phrase", true),
-            step("3", "Join a server or add a contact", false),
+            column![
+                step("1", "Pick a display name", Step::Done),
+                step("2", "Save your recovery phrase", Step::Current),
+                step("3", "Join a server or add a contact", Step::Todo),
+            ]
+            .spacing(6),
         ]
         .spacing(tokens::S6)
         .padding([80.0, 72.0])
@@ -436,120 +460,170 @@ impl State {
             .map(|r| format!("·{}", dissent_ui_model::people::short_address(&r.address())))
             .unwrap_or_default();
         let shown = if self.name.trim().is_empty() { "?" } else { self.name.trim() };
-        // The React card is one row (avatar, name and tag, help text) in a 960 px column. Here the name is also an input
-        // and the picture a button, so the name gets the row's width and the button and help text go under it.
+        // The React card is one row: avatar, name and tag, help text (`bg-panel px-s-5 py-s-4 gap-s-4`). Here the name
+        // is an input that looks like the name line, and the avatar is the button that picks a picture.
         let name = column![
-            text_input("Set a display name later", &self.name).id(iced::widget::Id::new(NAME_ID)).on_input(Msg::Name).size(17).padding(8).width(Length::Fill).style(style::input::default),
-            text(tag).size(tokens::FS_UI).font(iced::Font::MONOSPACE).style(style::text::muted),
+            text_input("Set a display name later", &self.name)
+                .id(iced::widget::Id::new(NAME_ID))
+                .on_input(Msg::Name)
+                .size(17)
+                .line_height(lh(24.0))
+                .font(fonts::SEMIBOLD)
+                .padding([0.0, 0.0])
+                .width(Length::Fill)
+                .style(bare_input),
+            text(tag).size(tokens::FS_UI).line_height(lh(20.0)).font(fonts::MONO).style(style::text::muted),
         ]
-        .spacing(tokens::S1)
         .width(Length::Fill);
-        let picture = button(text(if self.picture_busy { "Saving…" } else { "Choose picture" }).size(tokens::FS_UI))
-            .on_press_maybe((!self.picture_busy).then_some(Msg::ChoosePicture))
-            .padding([10.0, tokens::S4])
-            .style(style::button::outline);
+        let avatar = crate::ui::popover::tip(
+            button(Avatar::new(seed, shown).size(AvatarSize::Md)).on_press_maybe((!self.picture_busy).then_some(Msg::ChoosePicture)).padding(0).style(style::button::ghost),
+            if self.picture_busy { "Saving…" } else { "Choose picture" },
+            crate::ui::popover::TipPosition::Top,
+        );
         let profile = container(
-            column![
-                row![Avatar::new(seed, shown).size(AvatarSize::Lg), name].spacing(tokens::S4).align_y(Alignment::Center),
-                row![
-                    picture,
-                    text("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.").size(tokens::FS_UI).style(style::text::muted).width(Length::Fill),
-                ]
-                .spacing(tokens::S4)
-                .align_y(Alignment::Center),
+            row![
+                avatar,
+                name,
+                container(
+                    text("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.").size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::muted)
+                )
+                .max_width(380),
             ]
-            .spacing(tokens::S3),
+            .spacing(tokens::S4)
+            .align_y(Alignment::Center),
         )
         .padding([tokens::S4, tokens::S5])
         .width(Length::Fill)
         .style(style::container::card);
 
+        // The phrase (`grid-cols-4 gap-2.5 rounded-lg bg-ink p-s-4`): 52 px cells on the sidebar surface, the number
+        // right-aligned in 22 px, faint.
         let words = self.words().unwrap_or(&[]);
         let mut grid = column![].spacing(10);
-        for chunk in words.chunks(4).enumerate() {
-            let (r, chunk) = chunk;
-            grid = grid.push(row(chunk.iter().enumerate().map(|(i, w)| {
-                container(row![text(format!("{}", r * 4 + i + 1)).size(tokens::FS_CAPTION).style(style::text::faint).width(22), text(w).size(tokens::FS_BODY).font(iced::Font::MONOSPACE).style(style::text::strong)].spacing(tokens::S3).align_y(Alignment::Center))
-                    .padding([14.0, tokens::S4])
+        for (r, chunk) in words.chunks(4).enumerate() {
+            grid = grid.push(
+                row(chunk.iter().enumerate().map(|(i, w)| {
+                    container(
+                        row![
+                            text(format!("{}", r * 4 + i + 1)).size(tokens::FS_CAPTION).font(fonts::MONO).style(style::text::faint).width(22).align_x(iced::alignment::Horizontal::Right),
+                            text(w).size(tokens::FS_BODY).font(fonts::MONO).style(style::text::strong),
+                        ]
+                        .spacing(tokens::S3)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0.0, tokens::S4])
+                    .height(52)
+                    .center_y(52)
                     .width(Length::Fill)
-                    .style(style::container::card)
+                    .style(|t: &iced::Theme| surface(Palette::of(t).sidebar))
                     .into()
-            }))
-            .spacing(10));
+                }))
+                .spacing(10),
+            );
         }
+        let grid = container(grid).padding(tokens::S4).width(Length::Fill).style(|t: &iced::Theme| surface(Palette::of(t).ink));
+
+        // The actions (`gap-s-3`): the box and its label take the room left, then 44 px buttons.
+        let tall = |b: button::Button<'a, Msg>| b.padding([13.0, tokens::S5]);
         let mut actions = row![
-            checkbox(self.saved).label("I wrote these words down somewhere safe").on_toggle(Msg::Saved).text_size(tokens::FS_UI).style(style::checkbox::default).width(Length::Fill),
-            button(text("Copy").size(tokens::FS_UI)).on_press_maybe((!words.is_empty()).then_some(Msg::Copy)).padding([12.0, tokens::S4]).style(style::button::outline),
+            checkbox(self.saved)
+                .label("I wrote these words down somewhere safe")
+                .on_toggle(Msg::Saved)
+                .size(20)
+                .spacing(tokens::S3)
+                .text_size(tokens::FS_UI)
+                .text_line_height(lh(20.0))
+                .style(style::checkbox::field)
+                .width(Length::Fill),
+            tall(modal::btn_icon(icons, Icon::Copy, "Copy", (!words.is_empty()).then_some(Msg::Copy), B::Outline)),
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
         let ready = self.saved && !self.busy;
         if self.guardians {
-            actions = actions.push(
-                button(text("Continue and recover with guardians").size(tokens::FS_UI)).on_press_maybe(ready.then_some(Msg::Continue { guardians: true })).padding([12.0, tokens::S4]).style(style::button::outline),
-            );
+            actions = actions.push(tall(modal::btn("Continue and recover with guardians", ready.then_some(Msg::Continue { guardians: true }), B::Outline)));
         }
-        actions = actions.push(button(text("Continue").size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(ready.then_some(Msg::Continue { guardians: false })).padding([12.0, tokens::S6]).style(style::button::primary));
+        actions = actions.push(modal::btn("Continue", ready.then_some(Msg::Continue { guardians: false }), B::Primary).padding([13.0, tokens::S6]));
 
         let mut right = column![
-            profile,
-            text("Your recovery phrase").size(29).font(fonts::BOLD).style(style::text::strong),
-            text(format!("With these {} words you can restore yourself on a new computer. Nobody else holds a copy, so nobody can recover it for you.", words.len())).size(tokens::FS_BODY).style(style::text::muted),
+            text("Your recovery phrase").size(29).line_height(lh(38.0)).font(fonts::BOLD).style(style::text::strong),
+            text(format!("With these {} words you can restore yourself on a new computer. Nobody else holds a copy, so nobody can recover it for you.", words.len()))
+                .size(tokens::FS_BODY)
+                .line_height(lh(22.0))
+                .style(style::text::muted),
             grid,
-            callout(true, "Anyone with these words controls your identity. Keep them offline and never share them."),
+            callout(icons, true, "Anyone with these words controls your identity. Keep them offline and never share them."),
             actions,
         ]
-        .spacing(tokens::S6)
-        .max_width(960.0);
+        .spacing(tokens::S6);
         if let Some(e) = &self.error {
             right = right.push(text(e).size(tokens::FS_UI).style(style::text::danger));
         }
+        let body = |t: &'a str| text(t).size(tokens::FS_BODY).line_height(lh(22.0));
+        // `text-accent-text hover:underline`.
+        let link = |t: &'a str, m: Msg| {
+            button(body(t)).on_press(m).padding(0).style(|t: &iced::Theme, _| button::Style { text_color: Palette::of(t).accent_text, ..Default::default() })
+        };
         right = right.push(
             row![
-                text("Already have an identity?").size(tokens::FS_BODY).style(style::text::muted),
-                button(text("Restore from a recovery phrase").size(tokens::FS_BODY)).on_press(Msg::OpenRestore).padding(0).style(style::button::link),
-                text("or").size(tokens::FS_BODY).style(style::text::muted),
-                button(text("link this computer to it").size(tokens::FS_BODY)).on_press(Msg::OpenLink).padding(0).style(style::button::link),
+                body("Already have an identity?").style(style::text::muted),
+                link("Restore from a recovery phrase", Msg::OpenRestore),
+                body("or").style(style::text::muted),
+                link("link this computer to it", Msg::OpenLink),
             ]
-            .spacing(tokens::S2),
+            .spacing(tokens::S1)
+            .wrap(),
         );
-        let right = container(iced::widget::scrollable(container(right).center_x(Length::Fill).padding([60.0, tokens::S6]))).width(Length::Fill).height(Length::Fill).style(style::container::card);
-        // `grid-cols-[640px_minmax(0,1fr)]`: halves up to 640 px for the story, so a narrow window still leaves the right
-        // side room for the name and the phrase.
-        let left = container(left).width(Length::FillPortion(1)).max_width(640.0).height(Length::Fill).style(style::container::card);
-        let page = container(row![left, right.width(Length::FillPortion(1))].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill);
+        // The right side (`items-center gap-s-6 py-[60px] bg-chat`): the profile card and the phrase column, each at most
+        // 960 px wide, centred.
+        let right = column![profile, right].spacing(tokens::S6).max_width(960.0);
+        let right = container(iced::widget::scrollable(container(right).center_x(Length::Fill).padding([60.0, 0.0])).direction(style::scroll::thin()).style(style::scroll::default))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|t: &iced::Theme| panel(t, |p| p.chat));
+        // `grid-cols-[640px_minmax(0,1fr)] gap-s-2 bg-rail p-s-2`.
+        let left = container(left).width(640).height(Length::Fill).style(|t: &iced::Theme| panel(t, |p| p.sidebar));
+        let page = container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(|t: &iced::Theme| surface_flat(Palette::of(t).rail));
 
         let layers = match &self.dialog {
             Dialog::None => Vec::new(),
             Dialog::Restore { phrase, busy, error } => {
+                // `RestoreForm`: a three-row textarea, then its own footer band with Cancel (outline) and Restore.
                 let mut d = modal::dialog("Restore from a recovery phrase")
                     .description("Replaces the identity on this device with the one from the phrase.")
-                    .push(text_editor(phrase).placeholder("24 recovery words, separated by spaces").on_action(Msg::RestoreEdit).height(90));
+                    .close(icons, Msg::CloseDialog)
+                    .push(
+                        text_editor(phrase)
+                            .placeholder("24 recovery words, separated by spaces")
+                            .on_action(Msg::RestoreEdit)
+                            .size(tokens::FS_UI)
+                            .line_height(lh(20.0))
+                            .padding([tokens::S2, tokens::S3])
+                            .height(78)
+                            .style(style::input::editor),
+                    );
                 if let Some(e) = error {
                     d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
                 }
-                let d = d
-                    .action(button(text("Cancel").size(tokens::FS_UI)).on_press(Msg::CloseDialog).padding([10.0, tokens::S5]).style(style::button::outline))
-                    .action(button(text("Restore").size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe((!busy).then_some(Msg::Restore)).padding([10.0, tokens::S5]).style(style::button::primary));
+                let d = d.action(modal::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(modal::btn("Restore", (!busy).then_some(Msg::Restore), B::Primary));
                 vec![modal::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
             }
             Dialog::Link { code, grant, busy, error } => {
                 let mut d = modal::dialog("Link to an existing identity")
                     .description("Makes this computer a new device of an identity you already have. Its current, new identity is replaced.")
-                    .push(text("On a device that has your identity, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant.").size(tokens::FS_SM));
+                    .close(icons, Msg::CloseDialog)
+                    .push(text("On a device that has your identity, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant.").size(tokens::FS_UI).line_height(lh(20.0)));
                 d = match code {
                     None => d.push(text("Making a link code…").size(tokens::FS_SM).style(style::text::muted)),
                     Some(Err(e)) => d.push(text(e).size(tokens::FS_SM).style(style::text::danger)),
-                    Some(Ok(c)) => d.push(text_input("", c).font(iced::Font::MONOSPACE).size(tokens::FS_META).padding(10).style(style::input::default)),
+                    Some(Ok(c)) => d.push(modal::input::<Msg>("", c).font(fonts::MONO).size(tokens::FS_META)),
                 };
-                d = d.push(text_input("Paste the grant here", grant).on_input(Msg::Grant).on_submit(Msg::FinishLink).padding(10).style(style::input::default));
+                d = d.push(modal::input("Paste the grant here", grant).on_input(Msg::Grant).on_submit(Msg::FinishLink));
                 if let Some(e) = error {
                     d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
                 }
                 let ready = !busy && matches!(code, Some(Ok(_))) && !grant.trim().is_empty();
-                let d = d
-                    .action(button(text("Cancel").size(tokens::FS_UI)).on_press(Msg::CloseDialog).padding([10.0, tokens::S5]).style(style::button::outline))
-                    .action(button(text("Finish linking").size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(ready.then_some(Msg::FinishLink)).padding([10.0, tokens::S5]).style(style::button::primary));
+                let d = d.action(modal::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(modal::btn("Finish linking", ready.then_some(Msg::FinishLink), B::Primary));
                 vec![modal::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
             }
         };
@@ -557,16 +631,74 @@ impl State {
     }
 }
 
-fn step<'a>(n: &'a str, label: &'a str, current: bool) -> Element<'a, Msg> {
-    let dot = container(text(n).size(tokens::FS_CAPTION).font(fonts::BOLD)).width(28).height(28).center_x(28).center_y(28).style(style::container::pill_of(if current {
-        crate::ui::Pill::Accent
-    } else {
-        crate::ui::Pill::Neutral
-    }));
-    container(row![dot, text(label).size(tokens::FS_BODY).font(if current { fonts::SEMIBOLD } else { fonts::MEDIUM })].spacing(14).align_y(Alignment::Center))
+fn lh(px: f32) -> iced::widget::text::LineHeight {
+    iced::widget::text::LineHeight::Absolute(px.into())
+}
+
+/// A rounded section (`rounded-lg border border-border`) on the palette colour `fill` picks.
+fn panel(t: &iced::Theme, fill: fn(&Palette) -> iced::Color) -> container::Style {
+    let p = Palette::of(t);
+    container::Style { background: Some(iced::Background::Color(fill(p))), text_color: Some(p.text), border: iced::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
+}
+
+/// A rounded fill with no edge (the phrase box and its cells).
+fn surface(color: iced::Color) -> container::Style {
+    container::Style { background: Some(iced::Background::Color(color)), border: iced::border::rounded(tokens::R2), ..Default::default() }
+}
+
+/// A plain fill (the page behind the two sections).
+fn surface_flat(color: iced::Color) -> container::Style {
+    container::Style { background: Some(iced::Background::Color(color)), ..Default::default() }
+}
+
+/// The name field drawn as the name line: no fill and no edge until focused, then a faint underline-free box.
+fn bare_input(t: &iced::Theme, status: iced::widget::text_input::Status) -> iced::widget::text_input::Style {
+    let p = Palette::of(t);
+    let base = style::input::style(p, status);
+    let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
+    iced::widget::text_input::Style {
+        background: iced::Background::Color(iced::Color::TRANSPARENT),
+        border: iced::Border { color: if focused { p.border_strong } else { iced::Color::TRANSPARENT }, width: 0.0, radius: 0.0.into() },
+        placeholder: p.muted,
+        value: p.text_strong,
+        ..base
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Done,
+    Current,
+    Todo,
+}
+
+/// One step of the list (`Step` in `onboarding.tsx`): 48 px, the 28 px dot (green and empty when done, accent with the
+/// number when current, a 2 px faint ring when to do), the label 16 px; the current row is selected and semibold.
+fn step<'a>(n: &'a str, label: &'a str, state: Step) -> Element<'a, Msg> {
+    let number = text(if state == Step::Done { "" } else { n }).size(tokens::FS_CAPTION).font(fonts::BOLD).style(move |t: &iced::Theme| {
+        let p = Palette::of(t);
+        iced::widget::text::Style { color: Some(if state == Step::Todo { p.muted } else { iced::Color::WHITE }) }
+    });
+    let dot = container(number).center(28).style(move |t: &iced::Theme| {
+        let p = Palette::of(t);
+        let (fill, ring) = match state {
+            Step::Done => (Some(p.success), None),
+            Step::Current => (Some(p.accent), None),
+            Step::Todo => (None, Some(p.faint)),
+        };
+        container::Style {
+            background: fill.map(iced::Background::Color),
+            border: iced::Border { color: ring.unwrap_or(iced::Color::TRANSPARENT), width: if ring.is_some() { 2.0 } else { 0.0 }, radius: 14.0.into() },
+            ..Default::default()
+        }
+    });
+    let current = state == Step::Current;
+    let label = text(label).size(tokens::FS_BODY).line_height(lh(22.0)).font(if current { fonts::SEMIBOLD } else { fonts::MEDIUM }).style(if current { style::text::strong } else { style::text::muted });
+    container(row![dot, label].spacing(14).align_y(Alignment::Center))
         .padding([0.0, tokens::S3])
         .height(48)
         .center_y(48)
-        .style(if current { style::container::card } else { |_: &iced::Theme| container::Style::default() })
+        .width(Length::Fill)
+        .style(move |t: &iced::Theme| if current { surface(Palette::of(t).selected) } else { container::Style::default() })
         .into()
 }
