@@ -17,6 +17,8 @@ pub mod timeline;
 pub mod typing;
 mod view;
 
+pub use view::Chrome;
+
 #[cfg(test)]
 mod frames;
 #[cfg(test)]
@@ -193,8 +195,10 @@ pub enum Out {
     CountsChanged,
     /// A short confirmation for the toaster ("Copied", "Saved").
     Toast(String),
-    /// The header's member-list button: show or hide the member list beside the channel.
+    /// The header's member-list button: show or hide the member list beside the channel or group.
     ToggleMembers,
+    /// The header's update button: install the update the last check found.
+    ViewUpdate,
 }
 
 #[derive(Clone, Debug)]
@@ -221,8 +225,6 @@ pub enum Msg {
     TogglePins,
     /// The header's search: messages that contain it, or whose author's name does.
     Filter(String),
-    /// Whether the member list shows beside the channel, for the header's button (`None`: the app has no such switch).
-    SetMembersOpen(Option<bool>),
     /// The composer's emoji button: open or close its picker.
     ComposerPicker(bool),
     /// An emoji from the composer's picker, inserted at the caret.
@@ -303,7 +305,6 @@ pub struct State {
     show_pins: bool,
     filter: String,
     composer_picker: bool,
-    members_open: Option<bool>,
     at_bottom: bool,
     list: iced::widget::Id,
     error: Option<String>,
@@ -366,7 +367,6 @@ impl Default for State {
             show_pins: false,
             filter: String::new(),
             composer_picker: false,
-            members_open: None,
             at_bottom: true,
             list: iced::widget::Id::unique(),
             error: None,
@@ -972,10 +972,6 @@ impl State {
                 self.filter = q;
                 Task::none()
             }
-            Msg::SetMembersOpen(open) => {
-                self.members_open = open;
-                Task::none()
-            }
             Msg::ComposerPicker(open) => {
                 self.composer_picker = open;
                 self.picker = None;
@@ -1463,9 +1459,16 @@ impl State {
         Subscription::batch([drops, tick])
     }
 
-    /// The pane. Its questions are [`State::layers`], which the app hosts over the window.
-    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit) -> iced::Element<'a, Msg> {
-        view::pane(self, kit)
+    /// The pane, its header showing what `chrome` says. Its questions are [`State::layers`], which the app hosts
+    /// over the window.
+    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit, chrome: Chrome) -> iced::Element<'a, Msg> {
+        view::pane(self, kit, chrome)
+    }
+
+    /// The pane without its header, for below a call's stage, where the call's header heads the page
+    /// (`dm-call-split.tsx` renders `<ChatBody />`).
+    pub fn view_body<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit) -> iced::Element<'a, Msg> {
+        view::pane(self, kit, Chrome { header: false, ..Chrome::default() })
     }
 }
 

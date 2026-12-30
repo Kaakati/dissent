@@ -85,6 +85,8 @@ pub struct App {
     dirty: Dirty,
     flush_pending: bool,
     pending_links: Vec<String>,
+    /// The member list beside a server or group is open (the chat header's toggle). Open at first, as in the web UI.
+    pub members_open: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -181,6 +183,7 @@ impl App {
             dirty: Dirty::default(),
             flush_pending: false,
             pending_links: Vec::new(),
+            members_open: true,
         }
     }
 

@@ -100,13 +100,21 @@ fn channel() -> Target {
 }
 
 fn shot(s: &State, name: &str) {
+    shot_with(s, name, false)
+}
+
+/// The header as the app draws it: the member toggle (open) beside a channel or group, and the update button when
+/// `update` says one is ready.
+fn shot_with(s: &State, name: &str, update: bool) {
+    let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
+    let chrome = super::Chrome { members_open: members, update_ready: update, ..Default::default() };
     let kit = Kit::default();
     let settings = iced_test::core::Settings {
         fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
         default_font: crate::ui::fonts::SANS,
         ..Default::default()
     };
-    let mut ui = iced_test::Simulator::with_size(settings, (W, H), super::view::pane(s, &kit));
+    let mut ui = iced_test::Simulator::with_size(settings, (W, H), super::view::pane(s, &kit, chrome));
     let snap = ui.snapshot(&kit.theme).expect("snapshot");
     let path = out(name);
     // matches_image keeps an existing file (it compares instead) and adds the renderer's name: "<name>-wgpu.png".
@@ -153,7 +161,7 @@ fn busy() {
     h.deleted = true;
     let mut s = state(channel(), "general", vec![a, b, c, d, e, f, g, h], false);
     s.timeline_mut().unwrap().new_from = Some("d".into());
-    shot(&s, "iced-busy");
+    shot_with(&s, "iced-busy", true);
     s.hovered = Some("f".into());
     shot(&s, "iced-busy-hover");
 }

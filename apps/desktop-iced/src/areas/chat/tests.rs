@@ -306,12 +306,12 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     let (light, dark) = (Kit::new(Mode::Light), Kit::new(Mode::Dark));
     let c = cx(&a);
     let lum_light = {
-        let mut ui = iced_test::simulator(s.view(&c, &light));
+        let mut ui = iced_test::simulator(s.view(&c, &light, Default::default()));
         assert!(ui.find("hello in the light").is_ok(), "the message renders");
         luminance(&mut ui, &light.theme, "chat-light")
     };
     let lum_dark = {
-        let mut ui = iced_test::simulator(s.view(&c, &dark));
+        let mut ui = iced_test::simulator(s.view(&c, &dark, Default::default()));
         luminance(&mut ui, &dark.theme, "chat-dark")
     };
     assert!(lum_light > 0.75, "the light chat is light: {lum_light}");
@@ -320,7 +320,7 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     // The message menu is the kit's: it opens at the pointer and its Delete asks with the kit's confirm.
     act(&mut s, &a, Msg::OpenMenu(mid.clone(), Some(iced::Vector::new(40.0, 10.0)))).await;
     let picked: Vec<Msg> = {
-        let mut ui = iced_test::simulator(s.view(&c, &light));
+        let mut ui = iced_test::simulator(s.view(&c, &light, Default::default()));
         assert!(ui.find("Copy Message Link").is_ok(), "the menu shows");
         ui.click("Delete Message").expect("delete row");
         ui.into_messages().collect()
@@ -331,7 +331,7 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     assert_eq!(s.dialog(), Some(&Dialog::Delete(mid.clone())), "Delete asks first");
     assert!(s.menu_for(&mid).is_none(), "picking closes the menu");
     {
-        let mut ui = iced_test::simulator(modal::host(s.view(&c, &light), s.layers()));
+        let mut ui = iced_test::simulator(modal::host(s.view(&c, &light, Default::default()), s.layers()));
         assert!(ui.find("Delete this message for everyone? This can't be undone.").is_ok(), "the confirm shows over the chat");
         ui.click("Cancel").expect("cancel");
         for m in ui.into_messages().collect::<Vec<_>>() {

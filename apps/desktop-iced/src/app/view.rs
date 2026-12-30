@@ -82,7 +82,11 @@ impl App {
         }
         match &self.store.route {
             Route::Home => people::view(&self.people, look).map(Message::People),
-            _ => self.chat.view(cx, &self.kit).map(Message::Chat),
+            _ => {
+                let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. }).then_some(self.members_open);
+                let chrome = crate::areas::chat::Chrome { header: true, members_open: members, update_ready: self.settings.updates.found.is_some() };
+                self.chat.view(cx, &self.kit, chrome).map(Message::Chat)
+            }
         }
     }
 
@@ -98,6 +102,8 @@ impl App {
             return None;
         }
         match &self.store.route {
+            // The chat header's toggle closes the member list.
+            _ if !self.members_open => None,
             Route::Server { community, .. } => {
                 let view = self.store.community().filter(|v| v.id == *community)?;
                 Some(people::members_view(&self.people, look, view).map(Message::People))

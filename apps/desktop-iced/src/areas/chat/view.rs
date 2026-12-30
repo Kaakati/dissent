@@ -93,15 +93,35 @@ fn author_color(author: &str) -> Color {
     oklch(0.80, 0.12, hue_of(author) as f32)
 }
 
+/// What the pane's header shows that the app decides.
+#[derive(Clone, Copy, Debug)]
+pub struct Chrome {
+    /// Draw the header at all (not below a call's stage, which has its own).
+    pub header: bool,
+    /// Whether the member list beside the conversation is open, for the header's toggle; `None` where there is no
+    /// member list, which hides the toggle.
+    pub members_open: Option<bool>,
+    /// An update is ready to install: the header shows its green download button.
+    pub update_ready: bool,
+}
+
+impl Default for Chrome {
+    fn default() -> Self {
+        Self { header: true, members_open: None, update_ready: false }
+    }
+}
+
 /// The pane with no app around it: what [`State::view`] shows, and what the screenshot tests render.
-pub fn pane<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
+pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome) -> Element<'a, Msg> {
     let Some(target) = state.open() else {
         return container(text("Pick a conversation").style(style::text::muted)).center(Length::Fill).into();
     };
     let p = kit.palette();
     let place = state.place();
     let mut main = Column::new().width(Length::Fill).height(Length::Fill);
-    main = main.push(header(state, target, place, kit));
+    if chrome.header {
+        main = main.push(header(state, target, place, chrome, kit));
+    }
     if let Some(e) = state.error() {
         main = main.push(
             container(
@@ -143,7 +163,7 @@ fn pair<'a>(members: &'a [(String, String)], p: &'static Palette) -> Element<'a,
 }
 
 /// `.chat-header`: the title, the channel's tools and the search, 56 px with a 1 px line under it.
-fn header<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -> Element<'a, Msg> {
+fn header<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInfo>, chrome: Chrome, kit: &'a Kit) -> Element<'a, Msg> {
     let p = kit.palette();
     let title = place.map_or("", |p| p.title.as_str());
     let name = text(title.to_string()).size(16).line_height(LineHeight::Absolute(19.0.into())).font(fonts::SEMIBOLD).color(p.text_strong);
@@ -164,9 +184,22 @@ fn header<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInfo>
     let mut tools = IRow::new().spacing(4).align_y(Alignment::Center);
     if target.is_channel() {
         tools = tools.push(icon_btn_on(&kit.icons, Icon::Pin, 20.0, state.show_pins, Msg::TogglePins));
-        if let Some(open) = state.members_open {
-            tools = tools.push(icon_btn_on(&kit.icons, Icon::UsersRound, 20.0, open, Msg::Out(super::Out::ToggleMembers)));
-        }
+    }
+    if let Some(open) = chrome.members_open {
+        tools = tools.push(icon_btn_on(&kit.icons, Icon::UsersRound, 20.0, open, Msg::Out(super::Out::ToggleMembers)));
+    }
+    if chrome.update_ready {
+        // `.update-btn`: a round button on the success tint, the download glyph in the success colour.
+        let get = button(container(kit.icons.themed(Icon::Download, 20.0, |p| p.success)).center(32)).padding(0).width(32).height(32).style(|t: &Theme, s| {
+            let p = Palette::of(t);
+            let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(if hover { Color::from_rgba8(35, 165, 90, 0.28) } else { p.success_tint })),
+                border: border::rounded(16),
+                ..Default::default()
+            }
+        });
+        tools = tools.push(get.on_press(Msg::Out(super::Out::ViewUpdate)));
     }
     let hint = match target {
         Target::Dm { .. } => format!("Search {title}"),
