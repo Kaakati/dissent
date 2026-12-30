@@ -76,7 +76,8 @@ impl Parts {
 fn the_status_and_new_conversation_menus_match_the_web_ui() {
     let p = Parts::new();
     let status = menus::entries(&MenuFor::Status, p.around(), None, 0);
-    assert_eq!(labels(&status), ["Edit Profile", "Online", "Idle", "Do Not Disturb", "Invisible"]);
+    assert_eq!(labels(&status), ["Edit Profile", "Online"], "the card's rows: Edit Profile and the current status");
+    assert_eq!(labels(&idle_first(&p)), ["Online", "Idle", "Do Not Disturb", "Invisible"], "the status opens the choices");
     let new = menus::entries(&MenuFor::NewConversation, p.around(), None, 0);
     assert_eq!(labels(&new), ["Add contact", "Create a group"]);
 }
@@ -94,7 +95,9 @@ fn home_shows_its_links_and_the_user_panel() {
     let kit = Kit::default();
     let state = State::default();
     let mut ui = simulator(frame(&state, &p, &kit));
-    for label in ["Find or start a conversation", "Friends", "Invite links", "Transfers", "Saved Messages", "DIRECT MESSAGES", "Set a display name", "Online"] {
+    // The panel cuts a long name with "…", as the web UI's `truncate` does.
+    let unnamed = super::parts::ellipsize("Set a display name", 16.0, super::parts::PANEL_NAME_W);
+    for label in ["Find or start a conversation", "Friends", "Invite links", "Transfers", "Saved Messages", "Direct Messages", unnamed.as_str(), "Online"] {
         assert!(ui.find(label).is_ok(), "shows {label:?}");
     }
     ui.click("Friends").expect("Friends row");
@@ -126,7 +129,6 @@ fn the_status_menu_picks_a_row_and_offers_durations_for_idle() {
     state.menu = Some((MenuFor::Status, Menu::new(menus::entries(&MenuFor::Status, p.around(), None, 0))));
     let menu_msgs: Vec<MenuMsg> = {
         let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), SIZE, frame(&state, &p, &kit));
-        assert!(ui.find("Do Not Disturb").is_ok());
         // "Online" is also the panel's status line; a row only the menu shows.
         ui.click("Edit Profile").expect("Edit Profile row");
         ui.into_messages().filter_map(|m| if let Msg::Menu(m) = m { Some(m) } else { None }).collect()
@@ -139,15 +141,21 @@ fn the_status_menu_picks_a_row_and_offers_durations_for_idle() {
     assert_eq!(picked, Some(Act::Ask(super::shell::Ask::EditProfile)));
     assert!(matches!(&idle_first(&p)[..], [Entry::Item(i), ..] if i.action == Some(Act::Status(StatusChoice::Online, None))), "Online is picked at once");
 
-    let idle = menus::entries(&MenuFor::Status, p.around(), None, 0);
+    let idle = idle_first(&p);
     let Some(Entry::Item(i)) = idle.iter().find(|e| matches!(e, Entry::Item(i) if i.label == "Idle")) else { panic!("Idle") };
     let durations: Vec<String> = i.submenu.iter().filter_map(|e| if let Entry::Item(c) = e { Some(c.label.clone()) } else { None }).collect();
     assert_eq!(durations, ["For 15 minutes", "For 1 hour", "For 8 hours", "For 24 hours", "For 3 days", "Forever"]);
 }
 
-/// The status rows after "Edit Profile" and its separator.
+/// The status choices: the submenu of the card's status row.
 fn idle_first(p: &Parts) -> Vec<Entry<Act>> {
-    menus::entries(&MenuFor::Status, p.around(), None, 0).into_iter().skip(2).collect()
+    menus::entries(&MenuFor::Status, p.around(), None, 0)
+        .into_iter()
+        .find_map(|e| match e {
+            Entry::Item(i) if !i.submenu.is_empty() => Some(i.submenu),
+            _ => None,
+        })
+        .expect("the status row")
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -1,9 +1,11 @@
 pub mod menus;
-mod parts;
+pub mod parts;
 pub mod shell;
 pub mod snapshot;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod shots;
 
 use iced::widget::{container, text};
 use iced::{Element, Length, Theme};

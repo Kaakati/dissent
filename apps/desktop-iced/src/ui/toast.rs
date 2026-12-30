@@ -103,7 +103,7 @@ impl<A: Clone + Send + 'static> Toasts<A> {
                 ToastKind::Error => icons.themed(Icon::CircleAlert, 16.0, |p| p.danger_text),
             };
             let words = text(t.text.as_str()).size(FS_SM).style(if t.kind == ToastKind::Error { style::text::strong } else { style::text::body });
-            let mut line = row![container(glyph).padding([2.0, 0.0]), container(words).width(Length::Fill)].spacing(S2).align_y(Alignment::Start);
+            let mut line = row![container(glyph).padding([2.0, 0.0]), words].spacing(S2).align_y(Alignment::Start);
             if !t.actions.is_empty() {
                 let actions = t.actions.iter().map(|(label, action)| {
                     button(text(label.as_str()).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::accent))
@@ -114,9 +114,10 @@ impl<A: Clone + Send + 'static> Toasts<A> {
                 });
                 line = line.push(column(actions).spacing(4).align_x(Alignment::End));
             }
-            container(line).padding([S3, S4]).width(Length::Fill).style(style::container::toast).into()
+            // As wide as its text, up to the stack's 360 px (`max-w-[min(360px,90vw)]`).
+            container(line).padding([S3, S4]).style(style::container::toast).into()
         });
-        let stack = column(cards).spacing(S2).width(TOAST_W);
+        let stack = column(cards).spacing(S2).max_width(TOAST_W).align_x(Alignment::End);
         container(stack).align_right(Length::Fill).align_bottom(Length::Fill).padding(S4).into()
     }
 }

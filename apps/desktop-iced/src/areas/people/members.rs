@@ -2,11 +2,11 @@
 //! then Owner, Admins, Moderators and Members, each "Label — n", banned members left out. A row opens the profile; a
 //! right-click opens the member menu with the same actions the card offers.
 
-use dissent_core::{CommunityView, MemberInfo, Presence};
+use dissent_core::{CommunityView, MemberInfo};
 use dissent_ui_model::moderation;
 use dissent_ui_model::people::{group_heading, Role};
-use iced::widget::{button, container, row, text, Column};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, row, text, Column, Space};
+use iced::{Alignment, Background, Element, Length};
 
 use super::rows::avatar;
 use super::{Act, Look, Msg, State};
@@ -45,15 +45,42 @@ pub fn grouped(community: &CommunityView) -> Vec<(Role, Vec<&MemberInfo>)> {
     groups
 }
 
+/// The right column's card with a header row (`Card`): the title on a 48 px row with a line under it, then `body`.
+pub fn titled_card<'a>(title: String, body: Element<'a, Msg>, foot: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let head = container(text(title).size(tokens::FS_SM).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong))
+        .height(47)
+        .width(Length::Fill)
+        .padding(iced::Padding { left: tokens::S4, right: tokens::S2, ..iced::Padding::ZERO })
+        .align_y(Alignment::Center);
+    let mut col = column![head, crate::ui::separator(), container(body).height(Length::Fill)];
+    if let Some(f) = foot {
+        col = col.push(f);
+    }
+    col.into()
+}
+
+/// The right column under the header: the header's height on the chat's colour (the chat header spans it in the web
+/// UI), then the card. `width` is the column's.
+pub fn right_column<'a>(card: Element<'a, Msg>, width: f32) -> Element<'a, Msg> {
+    let top = container(Space::new()).width(Length::Fill).height(tokens::HEADER_H - 1.0);
+    container(column![top, crate::ui::separator(), super::friends::right_card(card, width)])
+        .width(width)
+        .height(Length::Fill)
+        .style(|t| style::container::surface(Palette::of(t), Palette::of(t).chat))
+        .into()
+}
+
 pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a CommunityView) -> Element<'a, Msg> {
     let kit = look.kit;
     let total = community.members.iter().filter(|m| !m.banned).count();
-    let mut col = Column::new().spacing(1).padding([tokens::S3, tokens::S2]).width(Length::Fill);
-    col = col.push(container(text(format!("Members — {total}")).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong)).padding([tokens::S2, tokens::S2]));
+    let mut col = Column::new().spacing(2).padding(iced::Padding { left: tokens::S2, right: tokens::S2, bottom: tokens::S2, top: 0.0 }).width(Length::Fill);
     for (role, list) in grouped(community) {
+        // `h-10 items-end pt-s-5`: the heading sits at the bottom of a 40 px row.
         col = col.push(
-            container(text(group_heading(role, list.len()).to_uppercase()).size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted))
-                .padding(iced::Padding { top: tokens::S4, right: tokens::S2, bottom: tokens::S1, left: tokens::S2 }),
+            container(text(group_heading(role, list.len()).to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted))
+                .height(40)
+                .padding(iced::Padding { left: tokens::S2, right: tokens::S2, bottom: 0.0, top: 0.0 })
+                .align_y(Alignment::End),
         );
         for m in list {
             let name_style = move |t: &iced::Theme| {
@@ -62,33 +89,39 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
                     color: Some(match role {
                         Role::Owner => p.role_owner,
                         Role::Admin => p.role_admin,
+                        Role::Moderator => p.role_mod,
                         _ => p.text,
                     }),
                 }
             };
             let mut line = row![
                 avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, Some(m.status)),
-                text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).style(name_style).width(Length::Fill),
+                text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(name_style).width(Length::Fill),
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
             if m.relay_host {
-                line = line.push(kit.icons.themed(Icon::Radio, tokens::ICON_SM, |p| p.link));
+                let mark = container(kit.icons.themed(Icon::Radio, 12.0, |p| p.link)).center(20).style(|t| {
+                    let p = Palette::of(t);
+                    container::Style { background: Some(Background::Color(p.elevated)), border: iced::border::rounded(10), ..container::Style::default() }
+                });
+                line = line.push(mark);
             }
             if m.bot {
                 line = line.push(kit.icons.themed(Icon::Bot, tokens::ICON_SM, |p| p.muted));
             }
-            let faded = m.status == Presence::Offline;
-            let row_btn = button(container(line).height(tokens::ROW_MEMBER - 4.0).align_y(Alignment::Center))
-                .padding([2.0, tokens::S2])
+            if let Some(h) = &m.handle {
+                line = line.push(text(format!("@{h}")).size(tokens::FS_META).wrapping(text::Wrapping::None).style(style::text::muted));
+            }
+            let row_btn = button(container(line).center_y(tokens::ROW_MEMBER).clip(true))
+                .padding([0.0, tokens::S2])
                 .width(Length::Fill)
+                .height(tokens::ROW_MEMBER)
                 .on_press(Msg::ShowProfile { user: m.root_id.clone(), community: Some(community.id.clone()) })
-                .style(move |t, s| {
-                    let mut st = style::button::row(false)(t, s);
-                    if faded {
-                        st.text_color = Palette::of(t).muted;
-                    }
-                    st
+                .style(|t, s| {
+                    let p = Palette::of(t);
+                    let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+                    button::Style { background: hovered.then_some(Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
                 });
             let key = format!("member:{}", m.root_id);
             let acts = member_acts(community, m, look.me);
@@ -96,5 +129,5 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
             col = col.push(menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu));
         }
     }
-    container(scroll(col).height(Length::Fill)).width(tokens::RIGHT_W).height(Length::Fill).style(|t| style::container::surface(Palette::of(t), Palette::of(t).sidebar)).into()
+    right_column(titled_card(format!("Members — {total}"), scroll(col).height(Length::Fill).into(), None), tokens::RIGHT_W)
 }

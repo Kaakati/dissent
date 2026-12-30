@@ -27,7 +27,7 @@ pub fn entries(for_: &MenuFor, around: Around<'_>, snap: Option<&Snapshot>, now:
             Item::new("Add contact", Act::OpenAddContact).icon(Icon::UserPlus).into(),
             Item::new("Create a group", Act::NewGroup).icon(Icon::Users).into(),
         ],
-        MenuFor::Status => status(),
+        MenuFor::Status => status(snap),
     }
 }
 
@@ -234,19 +234,42 @@ fn conversation(key: &str, around: Around<'_>, snap: Option<&Snapshot>) -> Vec<E
     out
 }
 
-fn status() -> Vec<Entry<Act>> {
-    let mut out: Vec<Entry<Act>> = vec![Item::new("Edit Profile", ask(Ask::EditProfile)).icon(Icon::Pencil).into(), Entry::Separator];
-    for choice in StatusChoice::ALL {
-        let item = if choice.timed() {
-            Item::submenu(choice.label(), STATUS_DURATIONS.iter().map(|(l, d)| Item::new(*l, Act::Status(choice, *d)).into()).collect())
-        } else {
-            Item::new(choice.label(), Act::Status(choice, None))
-        };
-        let item = match choice.subtitle() {
-            Some(s) => item.subtitle(s),
-            None => item,
-        };
-        out.push(item.icon(Icon::Circle).into());
+/// The status card's rows (`ProfileMenu` in `user-bar.tsx`): a header slot the card fills with your profile, Edit
+/// Profile, and your status, which opens the choices; a timed one opens its durations.
+fn status(snap: Option<&Snapshot>) -> Vec<Entry<Act>> {
+    let current = match snap.and_then(|s| s.status).map(|(s, _)| s) {
+        Some(dissent_core::Status::Idle) => StatusChoice::Idle,
+        Some(dissent_core::Status::Dnd) => StatusChoice::Dnd,
+        Some(dissent_core::Status::Invisible) => StatusChoice::Invisible,
+        _ => StatusChoice::Online,
+    };
+    let choices = StatusChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            let item = if choice.timed() {
+                Item::submenu(choice.label(), STATUS_DURATIONS.iter().map(|(l, d)| Item::new(*l, Act::Status(choice, *d)).into()).collect())
+            } else {
+                Item::new(choice.label(), Act::Status(choice, None))
+            };
+            let item = match choice.subtitle() {
+                Some(s) => item.subtitle(s),
+                None => item,
+            };
+            item.presence(presence(choice)).into()
+        })
+        .collect();
+    vec![
+        Entry::header(""),
+        Item::new("Edit Profile", ask(Ask::EditProfile)).icon(Icon::Pencil).into(),
+        Item::submenu(current.label(), choices).presence(presence(current)).into(),
+    ]
+}
+
+fn presence(choice: StatusChoice) -> dissent_core::Presence {
+    match choice {
+        StatusChoice::Online => dissent_core::Presence::Online,
+        StatusChoice::Idle => dissent_core::Presence::Idle,
+        StatusChoice::Dnd => dissent_core::Presence::Dnd,
+        StatusChoice::Invisible => dissent_core::Presence::Offline,
     }
-    out
 }

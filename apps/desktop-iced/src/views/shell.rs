@@ -514,12 +514,15 @@ impl State {
     ) -> Element<'a, M> {
         let rail = parts::rail(self, around, kit).map(wrap);
         let strip = call_bar.is_none();
-        let sidebar = parts::sidebar_frame(parts::sidebar_body(self, around, kit).map(wrap), call_bar, parts::user_panel(self, around, kit, strip).map(wrap));
+        let in_call = self.snapshot().is_some_and(|s| s.call.is_some());
+        let panel_h = parts::panel_height(strip && in_call, call_bar.is_some());
+        let sidebar = parts::sidebar_frame(parts::sidebar_body(self, around, kit).map(wrap), panel_h);
+        let panel = parts::floating_panel(parts::user_panel(self, around, kit, strip, call_bar, wrap));
         let mut frame = iced::widget::row![rail, sidebar, iced::widget::container(pane).width(Length::Fill).height(Length::Fill)];
         if let Some(r) = right {
             frame = frame.push(r);
         }
-        let base: Element<'a, M> = frame.height(Length::Fill).into();
+        let base: Element<'a, M> = iced::widget::stack![frame.height(Length::Fill), panel].into();
         match &self.confirm {
             Some(c) => modal::host(base, vec![map_layer(c.layer(Msg::Confirmed, Msg::CancelConfirm), wrap)]),
             None => base,

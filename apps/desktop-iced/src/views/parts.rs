@@ -12,7 +12,7 @@ use crate::store::Route;
 use crate::ui::avatar::{hue_color, hue_of, initials};
 use crate::ui::popover::{tip, TipPosition};
 use crate::ui::tokens::*;
-use crate::ui::{fonts, menu, pill, scroll, separator, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Palette, Pill, Placement};
+use crate::ui::{fonts, menu, pill, scroll, separator, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
 
 /// The entries a server shows now: its layout, or the two built-in groups.
 pub fn layout_of(view: &CommunityView) -> Vec<LayoutEntry> {
@@ -30,44 +30,78 @@ fn surface(pick: fn(&Palette) -> Color) -> impl Fn(&Theme) -> container::Style {
     move |t| style::container::surface(Palette::of(t), pick(Palette::of(t)))
 }
 
-fn icon_button<'a>(kit: &Kit, icon: Icon, label: &'a str, on: Option<Msg>) -> Element<'a, Msg> {
-    let b = button(container(kit.icons.themed(icon, ICON_SM, |p| p.muted)).center(Length::Fill))
-        .width(HIT)
-        .height(HIT)
-        .padding(0)
-        .style(style::button::icon)
-        .on_press_maybe(on);
-    tip(b, label, TipPosition::Top)
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Rail
+
+/// The Dissent owl (`components/owl-mark.tsx`), drawn in the colour it is tinted with; the eyes and beak are cut out.
+const OWL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="140 242 973 784" fill="currentColor"><path fill-rule="evenodd" d="M626 392C560 340 470 305 380 305C300 305 255 280 230 242C218 300 225 360 248 395L203 393C212 420 225 448 240 468C180 530 140 620 140 697L170 688C156 720 156 760 158 780C160 925 380 1030 626 1026C872 1026 1092 925 1095 780C1097 760 1097 720 1085 688L1113 697C1113 620 1072 530 1014 468C1027 448 1040 420 1050 393L1005 395C1028 360 1035 300 1025 243C1000 280 950 305 870 305C780 305 690 340 626 392ZM314 657A116 116 0 1 0 546 657A116 116 0 1 0 314 657ZM708 657A116 116 0 1 0 940 657A116 116 0 1 0 708 657ZM552 754L698 754L624 878Z"/></svg>"#;
+
+/// The owl's handle, parsed once.
+static OWL: std::sync::LazyLock<iced::widget::svg::Handle> = std::sync::LazyLock::new(|| iced::widget::svg::Handle::from_memory(OWL_SVG));
+
+/// The owl mark at `size` px, tinted by `color` from the palette.
+pub fn owl<'a>(size: f32, color: impl Fn(&Palette) -> Color + 'a) -> iced::widget::Svg<'a, Theme> {
+    iced::widget::svg(OWL.clone()).width(size).height(size).style(move |t, _| iced::widget::svg::Style { color: Some(color(Palette::of(t))) })
+}
+
+/// `--rail-gap`: the space between rail items.
+const RAIL_GAP: f32 = 8.0;
+/// The rail's tiles: `rounded-2xl`, selected or not.
+const TILE_R: f32 = 16.0;
+/// The rail's bottom padding, which keeps the last item clear of the floating user panel (`pb-[82px]`).
+const RAIL_BOTTOM: f32 = 82.0;
 
 pub fn rail<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Element<'a, Msg> {
     let store = around.store;
     let open = store.open_community();
     let home_route = !matches!(store.route, Route::Server { .. });
     let convs = store.conversations.value().map_or(&[][..], |l| &l[..]);
-    let dm_unread: u32 = convs.iter().filter(|c| !around.alerts.is_muted(&conv_key(c))).map(|c| c.unread).sum();
+    let open_conv = super::shell::route_key(&store.route);
+    // Unread conversations make the Home badge; the number is how many there are.
+    let dm_unread = convs.iter().filter(|c| c.unread > 0 && !around.alerts.is_muted(&conv_key(c))).count() as u32;
 
-    let home = container(kit.icons.themed(Icon::MessageCircle, ICON_LG, move |p| if home_route { p.on_accent } else { p.text }))
-        .center(RAIL_ITEM)
-        .style(move |t| tile_style(Palette::of(t), home_route, None));
-    let home = button(badged(home.into(), (dm_unread > 0).then(|| count_label(dm_unread))))
-        .padding(0)
-        .style(|_, _| button::Style::default())
-        .on_press(Msg::Navigate(Route::Home));
-    let mut list = Column::new().spacing(S2).align_x(Alignment::Center).push(with_pill(tip(home, "Direct Messages", TipPosition::Right), home_route, false));
+    let home = button(
+        container(owl(ICON_LG, move |p| if home_route { p.on_accent } else { p.brand }))
+            .center(RAIL_ITEM)
+            .style(move |t| tile_style(Palette::of(t), if home_route { Palette::of(t).accent } else { Palette::of(t).chat })),
+    )
+    .padding(0)
+    .style(|_, _| button::Style::default())
+    .on_press(Msg::Navigate(Route::Home));
+    let home = rail_item(tip(home, "Direct Messages", TipPosition::Right), home_route, false, (dm_unread > 0).then(|| count_label(dm_unread)));
+    let mut list = Column::new().spacing(RAIL_GAP - (RAIL_SLOT - RAIL_ITEM)).align_x(Alignment::Center).push(home);
 
-    // People with unread messages, under Home.
-    for c in convs.iter().filter(|c| c.unread > 0 && !around.alerts.is_muted(&conv_key(c))).take(3) {
+    // Conversations with unread messages, under Home: five, then "+N". The open one never shows here.
+    let unread: Vec<&ConversationSummary> =
+        convs.iter().filter(|c| c.unread > 0 && !around.alerts.is_muted(&conv_key(c)) && open_conv.as_deref() != Some(conv_key(c).as_str())).collect();
+    for c in unread.iter().take(UNREAD_DMS_SHOWN) {
         let name = shown_name(c);
-        let route = conv_route(c);
-        let a = Avatar::new(if c.kind == "group" { &c.id } else { &c.peer }, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Lg);
-        let b = button(badged(a.into(), Some(count_label(c.unread)))).padding(0).style(|_, _| button::Style::default()).on_press(Msg::Navigate(route));
-        list = list.push(tip(b, name, TipPosition::Right));
+        let face: Element<'a, Msg> = if c.kind == "group" { group_avatar(state, c, true) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Lg).into() };
+        let b = button(container(face).center(RAIL_ITEM)).padding(0).style(|_, _| button::Style::default()).on_press(Msg::Navigate(conv_route(c)));
+        list = list.push(rail_item(tip(b, name, TipPosition::Right), false, false, Some(count_label(c.unread))));
     }
-    list = list.push(container(separator()).width(32));
+    if unread.len() > UNREAD_DMS_SHOWN {
+        let more = button(container(text(format!("+{}", unread.len() - UNREAD_DMS_SHOWN)).size(FS_UI).font(fonts::BOLD)).center(RAIL_ITEM))
+            .padding(0)
+            .style(|t, s| {
+                let p = Palette::of(t);
+                let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: Some(Background::Color(if hovered { p.accent } else { p.chat })),
+                    text_color: if hovered { p.on_accent } else { p.text_strong },
+                    border: iced::border::rounded(RAIL_ITEM / 2.0),
+                    ..button::Style::default()
+                }
+            })
+            .on_press(Msg::Navigate(Route::Home));
+        list = list.push(rail_item(tip(more, "More unread conversations", TipPosition::Right), false, false, None));
+    }
+    let line = container(Space::new()).width(32).height(2).style(|t: &Theme| container::Style {
+        background: Some(Background::Color(Palette::of(t).chat)),
+        border: iced::border::rounded(1),
+        ..container::Style::default()
+    });
+    list = list.push(container(line).padding(iced::Padding { bottom: RAIL_SLOT - RAIL_ITEM, ..iced::Padding::ZERO }));
 
     let snap = state.snapshot();
     let now = now_ms();
@@ -77,64 +111,75 @@ pub fn rail<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Element<'
             let muted = snap.is_some_and(|s| s.server_muted(&c.id, now));
             let unread = !muted && snap.is_some_and(|s| s.server_unread(&c.id));
             let dragging = state.drag.as_ref().is_some_and(|d| d.over == c.id && d.id != c.id);
-            list = list.push(with_pill(server_tile(state, kit, c, selected, dragging), selected, unread));
+            let mentions = (c.mentions > 0).then(|| count_label(c.mentions));
+            list = list.push(rail_item(server_tile(state, kit, c, dragging), selected, unread, mentions));
         }
     }
-    let add = button(container(kit.icons.themed(Icon::Plus, ICON_LG, |p| p.success)).center(RAIL_ITEM).style(|t| tile_style(Palette::of(t), false, None)))
+    let add = button(container(kit.icons.themed(Icon::Plus, ICON_LG, |p| p.accent_text)).center(RAIL_ITEM))
         .padding(0)
-        .style(|_, _| button::Style::default())
+        .style(|t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style { background: Some(Background::Color(if hovered { p.accent } else { p.chat })), border: iced::border::rounded(TILE_R), ..button::Style::default() }
+        })
         .on_press(Msg::Act(Act::Ask(Ask::AddServer)));
-    list = list.push(tip(add, "Add a Server", TipPosition::Right));
+    list = list.push(rail_item(tip(add, "Add a Server", TipPosition::Right), false, false, None));
 
-    container(scroll(list).height(Length::Fill)).width(RAIL_W).height(Length::Fill).padding([S3, 0.0]).align_x(Alignment::Center).style(surface(|p| p.rail)).into()
+    container(scroll(list.padding(iced::Padding { top: S1, bottom: RAIL_BOTTOM, ..iced::Padding::ZERO })).height(Length::Fill))
+        .width(RAIL_W)
+        .height(Length::Fill)
+        .style(surface(|p| p.rail))
+        .into()
 }
 
-fn tile_style(p: &Palette, selected: bool, hue: Option<Color>) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(if selected { p.accent } else { hue.unwrap_or(p.chat) })),
-        border: Border { radius: if selected { 16.0 } else { 24.0 }.into(), ..Border::default() },
-        text_color: Some(if selected || hue.is_some() { p.on_accent } else { p.text }),
-        ..container::Style::default()
-    }
+/// How many unread conversations the rail shows before "+N".
+const UNREAD_DMS_SHOWN: usize = 5;
+
+fn tile_style(p: &Palette, fill: Color) -> container::Style {
+    container::Style { background: Some(Background::Color(fill)), border: Border { radius: TILE_R.into(), ..Border::default() }, text_color: Some(p.on_accent), ..container::Style::default() }
 }
 
-/// The white pill on the rail's left edge: tall for the open server, a dot for one with unread messages.
-fn with_pill<'a>(tile: Element<'a, Msg>, selected: bool, unread: bool) -> Element<'a, Msg> {
+/// A rail slot's height: the 48 px item and the 4 px its badge hangs below it. The rail's gap is 4 px less to match.
+const RAIL_SLOT: f32 = RAIL_ITEM + 4.0;
+
+/// One rail slot, 72 by 48 (`.rail-item`): the tile in the middle, the white pill on the left edge (40 px for the open
+/// place, 8 px for unread), and the count badge at the tile's bottom-right corner, ringed in the rail's colour.
+fn rail_item<'a>(tile: Element<'a, Msg>, selected: bool, unread: bool, count: Option<String>) -> Element<'a, Msg> {
     let h = if selected { 40.0 } else if unread { 8.0 } else { 0.0 };
-    let bar = container(Space::new()).width(4).height(h).style(|t: &Theme| container::Style {
-        background: Some(Background::Color(Palette::of(t).text_strong)),
-        border: Border { radius: RIGHT_ROUND, ..Border::default() },
-        ..container::Style::default()
-    });
-    row![bar, Space::new().width(S2), tile, Space::new().width(12)].align_y(Alignment::Center).into()
-}
-
-/// `tile` with a red count in its bottom-right corner.
-fn badged<'a>(tile: Element<'a, Msg>, count: Option<String>) -> Element<'a, Msg> {
-    match count {
-        None => tile,
-        Some(n) => iced::widget::stack![tile, container(pill(n, Pill::Count)).align_right(RAIL_ITEM).align_bottom(RAIL_ITEM)].into(),
+    let mut layers: Vec<Element<'a, Msg>> = vec![container(container(tile).center_x(RAIL_W).height(RAIL_ITEM)).height(RAIL_SLOT).into()];
+    if h > 0.0 {
+        let bar = container(Space::new()).width(4).height(h).style(|t: &Theme| container::Style {
+            background: Some(Background::Color(Palette::of(t).text_strong)),
+            border: Border { radius: RIGHT_ROUND, ..Border::default() },
+            ..container::Style::default()
+        });
+        layers.push(container(bar).height(RAIL_ITEM).align_y(Alignment::Center).into());
     }
+    if let Some(n) = count {
+        let badge = container(pill(n, Pill::Accent)).padding(2).style(|t: &Theme| container::Style {
+            background: Some(Background::Color(Palette::of(t).rail)),
+            border: iced::border::rounded(10),
+            ..container::Style::default()
+        });
+        // `right-2 -bottom-0.5`: 8 px in from the slot's right edge, 2 px below it; the ring adds 2 px each way.
+        layers.push(container(badge).width(RAIL_W - 6.0).height(RAIL_SLOT).align_right(Length::Fill).align_bottom(Length::Fill).into());
+    }
+    iced::widget::Stack::with_children(layers).into()
 }
 
-fn server_tile<'a>(state: &'a State, kit: &'a Kit, c: &'a CommunitySummary, selected: bool, drop_here: bool) -> Element<'a, Msg> {
+fn server_tile<'a>(state: &'a State, kit: &'a Kit, c: &'a CommunitySummary, drop_here: bool) -> Element<'a, Msg> {
+    let hue = hue_color(hue_of(&c.id));
+    let initials_face = container(text(initials(&c.name)).font(fonts::SEMIBOLD).size(15).line_height(1.0)).center(RAIL_ITEM).style(move |t| tile_style(Palette::of(t), hue));
     let face: Element<'a, Msg> = match picture(state, c.icon.as_deref()) {
-        Some(h) => iced::widget::image(h.clone()).width(RAIL_ITEM).height(RAIL_ITEM).border_radius(if selected { 16.0 } else { 24.0 }).into(),
-        None => {
-            let hue = hue_color(hue_of(&c.id));
-            container(text(initials(&c.name)).font(fonts::SEMIBOLD).size(FS_BODY))
-                .center(RAIL_ITEM)
-                .style(move |t| tile_style(Palette::of(t), selected, Some(hue)))
-                .into()
-        }
+        Some(h) => iced::widget::stack![initials_face, iced::widget::image(h.clone()).width(RAIL_ITEM).height(RAIL_ITEM).content_fit(iced::ContentFit::Cover).border_radius(TILE_R)].into(),
+        None => initials_face.into(),
     };
     let face: Element<'a, Msg> = if drop_here {
-        container(face).style(|t: &Theme| container::Style { border: Border { color: Palette::of(t).accent, width: 2.0, radius: 24.0.into() }, ..container::Style::default() }).into()
+        container(face).style(|t: &Theme| container::Style { border: Border { color: Palette::of(t).accent, width: 2.0, radius: TILE_R.into() }, ..container::Style::default() }).into()
     } else {
         face
     };
-    let mentions = (c.mentions > 0).then(|| count_label(c.mentions));
-    let tile = mouse_area(badged(face, mentions))
+    let tile = mouse_area(face)
         .on_press(Msg::Press(c.id.clone()))
         .on_enter(Msg::Enter(c.id.clone()))
         .on_release(Msg::Release)
@@ -143,6 +188,37 @@ fn server_tile<'a>(state: &'a State, kit: &'a Kit, c: &'a CommunitySummary, sele
     let id = c.id.clone();
     let tile = menu::context(tile, state.menu_for(&for_), &kit.icons, move |at| Msg::OpenMenu(MenuFor::Server(id.clone()), at), Msg::Menu);
     tip(tile, &c.name, TipPosition::Right)
+}
+
+/// A group conversation's picture: two members' avatars, one over the other (`GroupAvatar` in `sidebar.tsx`). 32 px
+/// with 20 px faces in the sidebar; `large`, 48 px with 28 px faces on the rail.
+pub fn group_avatar<'a>(state: &'a State, c: &'a ConversationSummary, large: bool) -> Element<'a, Msg> {
+    let (box_px, face_px, font, ring) = if large { (48.0, 28.0, 9.0, 2.0) } else { (32.0, 20.0, 7.0, 2.0) };
+    let face = |m: &'a dissent_core::ConvMember| -> Element<'a, Msg> {
+        let fill = hue_color(hue_of(&m.root_id));
+        match picture(state, m.avatar.as_deref()) {
+            Some(h) => iced::widget::image(h.clone()).width(face_px).height(face_px).content_fit(iced::ContentFit::Cover).border_radius(face_px / 2.0).into(),
+            None => container(text(initials(&m.display_name)).size(font).font(fonts::SEMIBOLD).color(Color::WHITE).line_height(1.0))
+                .center(face_px)
+                .style(move |_| container::Style { background: Some(Background::Color(fill)), border: iced::border::rounded(face_px / 2.0), ..container::Style::default() })
+                .into(),
+        }
+    };
+    // A fixed base, with the faces pinned over it: a layer in a fixed-size stack would be stretched to its size.
+    let mut layers: Vec<Element<'a, Msg>> = vec![Space::new().width(box_px).height(box_px).into()];
+    let mut members = c.members.iter();
+    if let Some(a) = members.next() {
+        layers.push(iced::widget::pin(face(a)).into());
+    }
+    if let Some(b) = members.next() {
+        let ringed = container(face(b)).padding(ring).style(move |t: &Theme| {
+            let p = Palette::of(t);
+            container::Style { background: Some(Background::Color(if large { p.rail } else { p.sidebar })), border: iced::border::rounded(face_px), ..container::Style::default() }
+        });
+        let at = box_px - face_px - ring;
+        layers.push(iced::widget::pin(ringed).x(at).y(at).into());
+    }
+    iced::widget::Stack::with_children(layers).into()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -177,13 +253,44 @@ pub fn sidebar_body<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> E
     }
 }
 
-/// The sidebar column: its body, the call bar (when another area draws one), and the user panel.
-pub fn sidebar_frame<'a, M: 'a>(body: Element<'a, M>, call_bar: Option<Element<'a, M>>, panel: Element<'a, M>) -> Element<'a, M> {
-    let mut col = column![container(body).height(Length::Fill)];
-    if let Some(bar) = call_bar {
-        col = col.push(container(bar).width(Length::Fill).style(surface(|p| p.panel))).push(separator());
+/// The sidebar column (`<aside>` in `sidebar.tsx`): its body, then room for the floating user panel, which the shell
+/// draws over the rail and the sidebar (see [`floating_panel`]). The list ends a gap above the panel.
+pub fn sidebar_frame<'a, M: 'a>(body: Element<'a, M>, panel_h: f32) -> Element<'a, M> {
+    let col = column![container(body).height(Length::Fill), Space::new().height(panel_h + S2 * 2.0)];
+    let edge = container(Space::new()).width(1).height(Length::Fill).style(surface(|p| p.divider));
+    container(row![edge, col.width(Length::Fill)]).width(SIDEBAR_W).height(Length::Fill).style(surface(|p| p.sidebar)).into()
+}
+
+/// The user panel's height: 58 px for the controls row, 60 more with the voice strip, plus its 1 px border.
+pub fn panel_height(strip: bool, bar: bool) -> f32 {
+    58.0 + 2.0 + if strip || bar { 60.0 } else { 0.0 }
+}
+
+/// The user panel floating over the bottom of the rail and the sidebar (`absolute bottom-s-2 left-s-2 w-[306px]`).
+pub fn floating_panel<'a, M: 'a>(panel: Element<'a, M>) -> Element<'a, M> {
+    column![Space::new().height(Length::Fill), row![Space::new().width(S2), container(panel).width(306)], Space::new().height(S2)].into()
+}
+
+/// A line of text that never wraps: cut to about `max` px with "…" (the web UI's `truncate`), and clipped past that.
+fn one_line<'a>(s: &str, size: f32, max: f32) -> iced::widget::Text<'a, Theme> {
+    text(ellipsize(s, size, max)).size(size).wrapping(text::Wrapping::None)
+}
+
+/// `s` shortened with "…" to fit about `max` px at `size` px (Google Sans averages a little over half an em a glyph).
+pub fn ellipsize(s: &str, size: f32, max: f32) -> String {
+    let per = size * 0.54;
+    let fits = (max / per).floor() as usize;
+    if s.chars().count() <= fits || fits < 2 {
+        return s.to_string();
     }
-    container(col.push(panel)).width(SIDEBAR_W).height(Length::Fill).style(surface(|p| p.sidebar)).into()
+    let mut out: String = s.chars().take(fits.saturating_sub(1)).collect::<String>().trim_end().to_string();
+    out.push('…');
+    out
+}
+
+/// A sidebar row's content, centred in the row's height.
+fn row_content<'a>(content: impl Into<Element<'a, Msg>>, h: f32) -> Element<'a, Msg> {
+    container(content).height(h).width(Length::Fill).align_y(Alignment::Center).clip(true).into()
 }
 
 fn nav_row<'a>(kit: &Kit, icon: Icon, label: &'a str, selected: bool, on: Msg) -> Element<'a, Msg> {
@@ -207,46 +314,77 @@ fn transfers_row<'a>(kit: &Kit, active: usize) -> Element<'a, Msg> {
     nav_row_with(kit, Icon::ArrowUpDown, "Transfers", false, Msg::Act(Act::Ask(Ask::Transfers)), badge)
 }
 
+/// The quick links (`QuickLink`): 40 px, a 20 px muted icon, the label, and an optional badge on the right.
 fn nav_row_with<'a>(kit: &Kit, icon: Icon, label: &'a str, selected: bool, on: Msg, extra: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
-    let mut content = row![kit.icons.themed(icon, ICON, |p| p.muted), text(label).size(FS_UI).font(fonts::MEDIUM)].spacing(S3).align_y(Alignment::Center);
+    let mut content = row![kit.icons.themed(icon, ICON, |p| p.muted), text(label).size(FS_UI).font(fonts::MEDIUM).width(Length::Fill).wrapping(text::Wrapping::None)]
+        .spacing(S2)
+        .align_y(Alignment::Center);
     if let Some(extra) = extra {
-        content = content.push(Space::new().width(Length::Fill)).push(extra);
+        content = content.push(extra);
     }
-    button(content)
-        .width(Length::Fill)
-        .height(ROW_DM)
-        .padding([0.0, S2])
-        .style(style::button::row(selected))
-        .on_press(on)
-        .into()
+    button(row_content(content, QUICK_H)).width(Length::Fill).height(QUICK_H).padding([0.0, S2]).style(style::button::row(selected)).on_press(on).into()
+}
+
+/// A quick link's height (`h-10`).
+const QUICK_H: f32 = 40.0;
+
+/// The top of the column (`HomeTop`, `ServerTop`): 56 px with a 1 px line under it.
+fn column_top<'a>(content: Element<'a, Msg>) -> Element<'a, Msg> {
+    column![container(content).height(HEADER_H - 1.0).padding([0.0, S2]).align_y(Alignment::Center), separator()].into()
+}
+
+/// A section heading (`SectionHead`): 32 px; the channel sections in small caps, Direct Messages in title case.
+fn section_head<'a>(title: String, plain: bool, action: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let label: Element<'a, Msg> = if plain {
+        text(title).size(FS_SM).style(style::text::muted).width(Length::Fill).into()
+    } else {
+        text(title.to_uppercase()).size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill).into()
+    };
+    let mut r = row![label].align_y(Alignment::Center).height(32).padding(iced::Padding { left: S2, ..iced::Padding::ZERO });
+    if let Some(a) = action {
+        r = r.push(a);
+    }
+    r.into()
+}
+
+/// A 32 px ghost icon button with a 16 px icon (`Button variant="ghost" size="icon"`).
+fn ghost_icon<'a>(kit: &Kit, icon: Icon, on: Msg) -> button::Button<'a, Msg> {
+    button(container(kit.icons.themed(icon, ICON_SM, |p| p.muted)).center(HIT)).width(HIT).height(HIT).padding(0).style(style::button::ghost).on_press(on)
+}
+
+fn count_pill<'a>(n: u32, kind: Pill) -> Element<'a, Msg> {
+    pill(count_label(n), kind)
 }
 
 fn home_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Element<'a, Msg> {
     let store = around.store;
-    let find = button(text("Find or start a conversation").size(FS_SM))
+    let find = button(container(text("Find or start a conversation").size(FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None)).center(Length::Fill).clip(true))
         .width(Length::Fill)
-        .padding([6.0, S2])
+        .height(40)
+        .padding([0.0, S2])
         .style(|t, s| {
             let p = Palette::of(t);
-            let mut st = style::button::secondary(t, s);
-            st.background = Some(Background::Color(p.rail));
-            st.text_color = p.muted;
-            st
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(p.rail)),
+                text_color: if hovered { p.text } else { p.muted },
+                border: Border { color: p.border, width: 1.0, radius: R2.into() },
+                ..button::Style::default()
+            }
         })
         .on_press(Msg::Out(super::shell::Out::People(crate::areas::people::Msg::Switcher(crate::areas::people::switcher::SwitcherMsg::Open))));
-    let header = container(find).height(HEADER_H).padding([0.0, S3]).align_y(Alignment::Center);
-    let friends = nav_row(kit, Icon::Users, "Friends", store.route == Route::Home, Msg::Navigate(Route::Home));
+    let header = column_top(find.into());
+    let incoming = around.people.contacts.value().map_or(0, |c| c.incoming.len()) as u32;
+    let friends = nav_row_with(kit, Icon::Users, "Friends", store.route == Route::Home, Msg::Navigate(Route::Home), (incoming > 0).then(|| count_pill(incoming, Pill::Accent)));
     let links = nav_row(kit, Icon::Link, "Invite links", false, Msg::Act(Act::Ask(Ask::InviteLinks)));
     let transfers = transfers_row(kit, around.transfers);
     let saved = nav_row(kit, Icon::Bookmark, "Saved Messages", false, Msg::Act(Act::Ask(Ask::SavedMessages)));
 
-    let plus = button(kit.icons.themed(Icon::Plus, ICON_SM, |p| p.muted)).padding(2).style(style::button::icon).on_press(Msg::OpenMenu(MenuFor::NewConversation, iced::Vector::ZERO));
+    let plus = ghost_icon(kit, Icon::Plus, Msg::OpenMenu(MenuFor::NewConversation, iced::Vector::ZERO));
     let plus = menu::dropdown(tip(plus, "Create DM", TipPosition::Top), state.menu_for(&MenuFor::NewConversation), &kit.icons, Placement::BELOW, Msg::Menu);
-    let heading = row![text("DIRECT MESSAGES").size(FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill), plus]
-        .align_y(Alignment::Center)
-        .padding([S2, S2]);
+    let heading = section_head("Direct Messages".into(), true, Some(plus));
 
-    let mut list = Column::new().spacing(2);
+    let mut list = column![friends, links, transfers, saved, container(separator()).padding([S2, 0.0]), heading].spacing(2);
     let snap = state.snapshot();
     if let Some(convs) = store.conversations.value() {
         let mut ordered: Vec<&ConversationSummary> = convs.iter().collect();
@@ -256,11 +394,28 @@ fn home_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Eleme
             list = list.push(conversation_row(state, around, kit, c));
         }
         if convs.is_empty() {
-            list = list.push(container(text("No conversations yet.").size(FS_SM).style(style::text::faint)).padding(S2));
+            list = list.push(container(text("No conversations yet. Add a contact to start one.").size(FS_SM).style(style::text::muted)).padding(S2));
         }
     }
-    let body = column![friends, links, transfers, saved, heading, list].spacing(2).padding([0.0, S2]);
-    column![header, separator(), scroll(body).height(Length::Fill)].into()
+    column![header, scroll(list.padding(S2)).height(Length::Fill)].into()
+}
+
+/// The second line of a direct row for the presence states that have one worth saying (`PRESENCE_TEXT`).
+fn presence_line(p: Presence) -> Option<&'static str> {
+    match p {
+        Presence::Idle => Some("Idle"),
+        Presence::Dnd => Some("Do Not Disturb"),
+        _ => None,
+    }
+}
+
+/// The unread mark on a row's left edge (`UnreadDot`): 4 by 8, 8 px outside the row.
+fn unread_dot<'a>() -> Element<'a, Msg> {
+    container(Space::new()).width(4).height(8).style(|t: &Theme| container::Style {
+        background: Some(Background::Color(Palette::of(t).text_strong)),
+        border: Border { radius: RIGHT_ROUND, ..Border::default() },
+        ..container::Style::default()
+    }).into()
 }
 
 fn conversation_row<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, c: &'a ConversationSummary) -> Element<'a, Msg> {
@@ -271,77 +426,92 @@ fn conversation_row<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, c: &
     let pinned = state.snapshot().is_some_and(|s| s.pinned(&key));
     let name = shown_name(c);
     let group = c.kind == "group";
-    let seed = if group { c.id.as_str() } else { c.peer.as_str() };
     let presence = if group { None } else { Some(c.status.unwrap_or(Presence::Offline)) };
-    let avatar = Avatar::new(seed, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Md).presence(presence);
-    let unread = c.unread > 0 && !muted;
-    let title = text(name).size(FS_UI).font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM }).style(if unread || selected { style::text::strong } else { style::text::muted });
-    let sub: Option<String> = match &c.live_call {
+    let avatar: Element<'a, Msg> = if group { group_avatar(state, c, false) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Md).presence(presence).into() };
+    let unread = c.unread > 0 && !selected;
+    let strong = unread || selected;
+    let live = c.live_call.as_ref();
+    let sub: Option<String> = match live {
+        Some(call) if call.scope == Some("dm") => Some("In a call with you".into()),
         Some(call) => Some(live_call_line(call.participants.len(), false)),
-        None if group => Some(format!("{} members", c.members.len() + 1)),
-        None => (!c.last_text.is_empty()).then(|| c.last_text.lines().next().unwrap_or_default().chars().take(40).collect()),
+        None if group => Some(format!("{} {}", c.members.len(), if c.members.len() == 1 { "member" } else { "members" })),
+        None => presence.and_then(presence_line).map(str::to_string).or_else(|| (!c.last_text.is_empty()).then(|| c.last_text.lines().next().unwrap_or_default().to_string())),
     };
+    // Room for the text: the sidebar less its padding, the avatar and the gaps, and any marks on the right.
+    let marks = [pinned, muted, c.mentions > 0 || (c.unread > 0 && !muted)].iter().filter(|m| **m).count() as f32;
+    let room = SIDEBAR_W - S2 * 4.0 - 32.0 - S3 - marks * 24.0;
+    let title = one_line(name, FS_BODY, room).font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM }).line_height(text::LineHeight::Absolute(20.into())).style(if strong { style::text::strong } else { style::text::muted });
     let mut lines = column![title];
     if let Some(s) = sub {
-        lines = lines.push(text(s).size(FS_CAPTION).style(style::text::faint));
+        let line = one_line(&s, FS_META, room).line_height(text::LineHeight::Absolute(16.into()));
+        lines = lines.push(if live.is_some() { line.style(style::text::success) } else { line.style(style::text::muted) });
     }
     let mut r = row![avatar, lines.width(Length::Fill)].spacing(S3).align_y(Alignment::Center);
+    if c.mentions > 0 && !selected {
+        r = r.push(count_pill(c.mentions, Pill::Count));
+    } else if c.unread > 0 && !selected && !muted {
+        r = r.push(count_pill(c.unread, Pill::Accent));
+    }
     if pinned {
-        r = r.push(kit.icons.themed(Icon::Pin, ICON_SM, |p| p.faint));
+        r = r.push(kit.icons.themed(Icon::Pin, ICON_SM, |p| p.muted));
     }
     if muted {
-        r = r.push(kit.icons.themed(Icon::BellOff, ICON_SM, |p| p.faint));
+        r = r.push(kit.icons.themed(Icon::BellOff, ICON_SM, |p| p.muted));
     }
-    if c.mentions > 0 && !muted {
-        r = r.push(pill(count_label(c.mentions), Pill::Count));
-    } else if unread {
-        r = r.push(pill(count_label(c.unread), Pill::Count));
-    }
-    let close_key = key.clone();
-    let close = button(kit.icons.themed(Icon::X, ICON_SM, |p| p.faint)).padding(2).style(style::button::icon).on_press(Msg::Act(if group {
-        Act::People(crate::areas::people::Act::AskLeaveGroup { id: c.id.clone(), name: name.to_string() })
-    } else {
-        Act::CloseConversation(close_key)
-    }));
-    let r = r.push(tip(close, if group { "Leave group" } else { "Close DM" }, TipPosition::Top));
-    let b = button(r).width(Length::Fill).height(ROW_DM).padding([0.0, S2]).style(style::button::row(selected)).on_press(Msg::Navigate(route));
+    let b = button(row_content(r, ROW_DM)).width(Length::Fill).height(ROW_DM).padding([0.0, S2]).style(style::button::row(selected)).on_press(Msg::Navigate(route));
     let for_ = MenuFor::Conversation(key.clone());
-    menu::context(b, state.menu_for(&for_), &kit.icons, move |at| Msg::OpenMenu(MenuFor::Conversation(key.clone()), at), Msg::Menu)
+    let el = menu::context(b, state.menu_for(&for_), &kit.icons, move |at| Msg::OpenMenu(MenuFor::Conversation(key.clone()), at), Msg::Menu);
+    if unread {
+        stack_dot(el, ROW_DM)
+    } else {
+        el
+    }
+}
+
+/// `row_el` with the unread mark 8 px outside its left edge, drawn over the list's padding.
+fn stack_dot<'a>(row_el: Element<'a, Msg>, h: f32) -> Element<'a, Msg> {
+    let dot = container(unread_dot()).height(h).align_y(Alignment::Center);
+    iced::widget::stack![row_el, iced::widget::pin(dot).x(-S2)].into()
 }
 
 fn server_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'a CommunityView, channel: Option<&str>) -> Element<'a, Msg> {
     let cid = view.id.clone();
-    let open = state.menu_for(&MenuFor::Header(cid.clone())).is_some();
-    let chevron = if open { Icon::X } else { Icon::ChevronDown };
     let head = button(
-        row![text(view.name.as_str()).size(FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill), kit.icons.themed(chevron, ICON_SM, |p| p.text)]
+        row_content(
+            row![
+                one_line(view.name.as_str(), FS_BODY, SIDEBAR_W - S2 * 4.0 - ICON_SM - S2).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),
+                kit.icons.themed(Icon::ChevronDown, ICON_SM, |p| p.muted)
+            ]
+            .spacing(S2)
             .align_y(Alignment::Center),
+            40.0,
+        ),
     )
     .width(Length::Fill)
-    .height(HEADER_H)
-    .padding([0.0, S4])
+    .height(40)
+    .padding([0.0, S2])
     .style(|t, s| {
-        let mut st = style::button::ghost(t, s);
-        st.border.radius = 0.0.into();
-        st
+        let p = Palette::of(t);
+        let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+        button::Style { background: hovered.then_some(Background::Color(p.hover)), text_color: p.text_strong, border: iced::border::rounded(R2), ..button::Style::default() }
     })
     .on_press(Msg::OpenMenu(MenuFor::Header(cid.clone()), iced::Vector::ZERO));
-    let head = menu::dropdown(head, state.menu_for(&MenuFor::Header(cid.clone())), &kit.icons, Placement::Side { side: crate::ui::Side::Below, align: crate::ui::Align::Center, gap: 4.0 }, Msg::Menu);
+    let head = menu::dropdown(tip(head, "Server options", TipPosition::Bottom), state.menu_for(&MenuFor::Header(cid.clone())), &kit.icons, Placement::Side { side: crate::ui::Side::Below, align: crate::ui::Align::Center, gap: 4.0 }, Msg::Menu);
 
     let invite = nav_row(kit, Icon::UserPlus, "Invite people", false, Msg::Act(Act::Ask(Ask::Invite(cid.clone()))));
-    let files = nav_row(kit, Icon::Folder, "Files", false, Msg::Act(Act::Ask(Ask::Files(cid.clone()))));
+    let files = nav_row(kit, Icon::FolderOpen, "Files", false, Msg::Act(Act::Ask(Ask::Files(cid.clone()))));
     let transfers = transfers_row(kit, around.transfers);
     let tree = channel_tree(state, around, kit, view, channel);
     let list_for = MenuFor::ChannelList(cid.clone());
     let c2 = cid.clone();
     let body = menu::context(
-        container(column![invite, files, transfers, separator(), tree].spacing(2).padding([S2, S2])).width(Length::Fill),
+        container(column![invite, files, transfers, container(separator()).padding([S2, 0.0]), tree].spacing(2).padding(S2)).width(Length::Fill),
         state.menu_for(&list_for),
         &kit.icons,
         move |at| Msg::OpenMenu(MenuFor::ChannelList(c2.clone()), at),
         Msg::Menu,
     );
-    column![head, separator(), scroll(body).height(Length::Fill)].into()
+    column![column_top(head), scroll(body).height(Length::Fill)].into()
 }
 
 fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'a CommunityView, selected: Option<&str>) -> Element<'a, Msg> {
@@ -349,7 +519,7 @@ fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'
     let hide_muted = snap.is_some_and(|s| s.prefs(&view.id).hide_muted_channels);
     let mut col = Column::new().spacing(2);
     if view.channels.is_empty() {
-        return container(text("No channels yet.").size(FS_SM).style(style::text::faint)).padding(S2).into();
+        return container(text("No channels yet.").size(FS_SM).style(style::text::muted)).padding(S2).into();
     }
     let entries = layout_of(view);
     let push_channel = |col: Column<'a, Msg>, id: &str| -> Column<'a, Msg> {
@@ -362,11 +532,15 @@ fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'
         let unread = !muted && snap.is_some_and(|s| s.unread.contains(&key));
         col.push(channel_row(state, kit, view, ch, selected == Some(ch.id.as_str()), unread, muted))
     };
+    let mut first = true;
     for e in &entries {
         match e {
             LayoutEntry::Channel(id) => col = push_channel(col, id),
             LayoutEntry::Category(cat) => {
                 let collapsed = around.alerts.is_collapsed(&view.id, &cat.id) || cat.collapsed;
+                if !first {
+                    col = col.push(Space::new().height(S2 - 2.0));
+                }
                 col = col.push(category_row(state, kit, view, &cat.id, &cat.name, collapsed));
                 for id in &cat.channels {
                     // A collapsed category still shows its open channel.
@@ -376,28 +550,32 @@ fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'
                 }
             }
         }
+        first = false;
     }
     col.into()
 }
 
+/// A category's header: 32 px, a 12 px chevron and the name in small caps, and "+" for those who may add channels.
 fn category_row<'a>(state: &'a State, kit: &'a Kit, view: &'a CommunityView, id: &str, name: &str, collapsed: bool) -> Element<'a, Msg> {
     let chevron = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-    let label = row![kit.icons.themed(chevron, 12.0, |p| p.muted), text(name.to_uppercase()).size(FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill)]
+    let label = row![kit.icons.themed(chevron, 12.0, |p| p.muted), text(name.to_uppercase()).size(FS_META).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).width(Length::Fill)]
         .spacing(S1)
         .align_y(Alignment::Center);
-    let toggle = button(label)
+    let toggle = button(container(label).height(32).align_y(Alignment::Center).clip(true))
         .width(Length::Fill)
-        .padding([S1, 2.0])
-        .style(|_, _| button::Style::default())
+        .height(32)
+        .padding(iced::Padding { left: 2.0, ..iced::Padding::ZERO })
+        .style(|t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style { text_color: if hovered { p.text } else { p.muted }, ..button::Style::default() }
+        })
         .on_press(Msg::ToggleCategory { community: view.id.clone(), category: id.to_string(), collapsed: !collapsed });
-    let mut r = row![toggle].align_y(Alignment::Center).padding(iced::Padding { top: S3, ..iced::Padding::ZERO });
+    let mut r = row![toggle].align_y(Alignment::Center).height(32);
     if view.can_manage_channels {
         let voice = id == channel_layout::VIRTUAL_VOICE;
         let category = (!channel_layout::is_local(id)).then(|| id.to_string());
-        let add = button(kit.icons.themed(Icon::Plus, ICON_SM, |p| p.muted))
-            .padding(2)
-            .style(style::button::icon)
-            .on_press(Msg::Act(Act::Ask(Ask::CreateChannel { community: view.id.clone(), voice, category })));
+        let add = ghost_icon(kit, Icon::Plus, Msg::Act(Act::Ask(Ask::CreateChannel { community: view.id.clone(), voice, category })));
         r = r.push(tip(add, "Create Channel", TipPosition::Top));
     }
     let for_ = MenuFor::Category(view.id.clone(), id.to_string());
@@ -423,58 +601,57 @@ fn channel_row<'a>(
     };
     let strong = selected || unread;
     let mut r = row![
-        kit.icons.themed(icon, ICON_SM + 2.0, move |p| if strong { p.text_strong } else { p.faint }),
-        text(ch.name.as_str()).size(FS_UI).font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM }).style(if strong { style::text::strong } else { style::text::muted }).width(Length::Fill)
+        kit.icons.themed(icon, ICON, |p| p.muted),
+        text(ch.name.as_str())
+            .size(FS_UI)
+            .font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM })
+            .wrapping(text::Wrapping::None)
+            .style(if strong { style::text::strong } else { style::text::muted })
+            .width(Length::Fill)
     ]
     .spacing(S2)
     .align_y(Alignment::Center);
     if muted {
-        r = r.push(kit.icons.themed(Icon::BellOff, ICON_SM, |p| p.faint));
+        r = r.push(kit.icons.themed(Icon::BellOff, ICON_SM, |p| p.muted));
     }
     if ch.mentions > 0 && !muted {
-        r = r.push(pill(count_label(ch.mentions), Pill::Count));
+        r = r.push(count_pill(ch.mentions, Pill::Count));
     }
     let on = if ch.voice {
         Msg::Act(Act::Ask(Ask::JoinVoice { community: view.id.clone(), channel: ch.id.clone() }))
     } else {
         Msg::Navigate(Route::Server { community: view.id.clone(), channel: Some(ch.id.clone()) })
     };
-    let b = button(r).width(Length::Fill).height(ROW_CHANNEL).padding([0.0, S2]).style(style::button::row(selected)).on_press(on);
-    // The unread dot on the left edge.
-    let b: Element<'a, Msg> = if unread && !selected {
-        let dot = container(Space::new()).width(4).height(8).style(|t: &Theme| container::Style {
-            background: Some(Background::Color(Palette::of(t).text_strong)),
-            border: Border { radius: RIGHT_ROUND, ..Border::default() },
-            ..container::Style::default()
-        });
-        iced::widget::stack![b, container(dot).height(ROW_CHANNEL).align_y(Alignment::Center)].into()
-    } else {
-        b.into()
-    };
+    let b = button(row_content(r, ROW_CHANNEL)).width(Length::Fill).height(ROW_CHANNEL).padding([0.0, S2]).style(style::button::row(selected)).on_press(on);
     let for_ = MenuFor::Channel(view.id.clone(), ch.id.clone());
     let (c, k) = (view.id.clone(), ch.id.clone());
     let row_el = menu::context(b, state.menu_for(&for_), &kit.icons, move |at| Msg::OpenMenu(MenuFor::Channel(c.clone(), k.clone()), at), Msg::Menu);
+    let row_el = if unread && !selected { stack_dot(row_el, ROW_CHANNEL) } else { row_el };
     if !ch.voice {
         return row_el;
     }
-    // Who is in the voice channel.
+    // Who is in the voice channel: 30 px rows, 22 px avatars, indented 36 px.
     let people = view.voice_channels.iter().find(|v| v.id == ch.id).map_or(&[][..], |v| &v.participants[..]);
-    let mut col = column![row_el];
+    let mut col = column![row_el].spacing(2);
     for p in people {
         let picture_path = view.members.iter().find(|m| m.root_id == p.root_id).and_then(|m| m.avatar.as_deref());
-        let mut r = row![Avatar::new(&p.root_id, &p.display_name).picture(picture(state, picture_path)).size(AvatarSize::Xs).speaking(p.speaking), text(p.display_name.as_str()).size(FS_SM).style(style::text::muted).width(Length::Fill)]
-            .spacing(S2)
-            .align_y(Alignment::Center);
+        let mut r = row![
+            Avatar::new(&p.root_id, &p.display_name).picture(picture(state, picture_path)).size(AvatarSize::Sm).speaking(p.speaking),
+            text(p.display_name.as_str()).size(FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None).width(Length::Fill)
+        ]
+        .spacing(S2)
+        .align_y(Alignment::Center);
         if p.muted {
-            r = r.push(kit.icons.themed(Icon::MicOff, ICON_SM, |p| p.faint));
+            r = r.push(kit.icons.themed(Icon::MicOff, 14.0, |p| p.faint));
         }
         if p.deafened {
-            r = r.push(kit.icons.themed(Icon::Headphones, ICON_SM, |p| p.danger));
+            r = r.push(kit.icons.themed(Icon::Headphones, 14.0, |p| p.danger_text));
         }
         col = col.push(
-            button(r)
+            button(container(r).height(30).align_y(Alignment::Center).clip(true))
                 .width(Length::Fill)
-                .padding(iced::Padding { top: 2.0, right: S2, bottom: 2.0, left: S8 })
+                .height(30)
+                .padding(iced::Padding { top: 0.0, right: S2, bottom: 0.0, left: 36.0 })
                 .style(style::button::row(false))
                 .on_press(Msg::Out(super::shell::Out::People(crate::areas::people::Msg::ShowProfile { user: p.root_id.clone(), community: Some(view.id.clone()) }))),
         );
@@ -503,53 +680,200 @@ fn status_word(s: Status) -> &'static str {
     }
 }
 
-/// The user panel. `strip` draws the shell's own "Voice Connected" line; off when the calls area draws its call bar.
-pub fn user_panel<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, strip: bool) -> Element<'a, Msg> {
+/// Your profile as a card above the panel (`ProfileMenu`): the banner, the avatar over its edge, your name and tag,
+/// then Edit Profile and your status on the grouped panel. The column's rows line up with the menu's entries (the
+/// header slot, Edit Profile, status), so the status choices open beside the status row.
+fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a crate::ui::Menu<Act>, presence: Presence, name: &'a str) -> Element<'a, Msg> {
+    let me = around.store.me.value();
+    let root = me.map_or("", |m| m.root_id.as_str());
+    let banner = container(Space::new()).width(Length::Fill).height(105).style(move |_| container::Style {
+        background: Some(crate::areas::people::rows::banner_background(root)),
+        border: Border { radius: iced::border::Radius { top_left: R2, top_right: R2, bottom_left: 0.0, bottom_right: 0.0 }, ..Border::default() },
+        ..container::Style::default()
+    });
+    let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Xl).presence(Some(presence)).ring(kit.palette().ink);
+    let ringed = container(pic).padding(6).style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).ink)), border: iced::border::rounded(46), ..container::Style::default() });
+    let tag = me.map(|m| format!("{}·{}", m.display_name, crate::areas::people::rows::short_tag(&m.root_id))).unwrap_or_default();
+    let who = column![
+        text(name).size(FS_HEAD).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).style(style::text::strong),
+        text(tag).size(FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).style(style::text::muted),
+    ]
+    .spacing(2)
+    .padding(iced::Padding { top: S2, left: S3, right: S3, bottom: S3 });
+    // The avatar overlaps the banner by 40 px: `-mt-10` on an 88 px picture with its 6 px ring.
+    let top = iced::widget::stack![
+        column![banner, Space::new().height(92.0 - 40.0 - 6.0), who],
+        iced::widget::pin(ringed).x(S3 - 6.0).y(105.0 - 40.0 - 6.0),
+    ];
+    let mut rows = menu::rows(m, 0, &kit.icons, Msg::Menu).into_iter();
+    let _slot = rows.next();
+    let grouped = |row: Element<'a, Msg>, first: bool| -> Element<'a, Msg> {
+        let (t, b) = if first { (R2, 0.0) } else { (0.0, R2) };
+        let inner = container(row)
+            .padding(iced::Padding { top: if first { 4.0 } else { 0.0 }, bottom: if first { 0.0 } else { 4.0 }, left: 4.0, right: 4.0 })
+            .style(move |th: &Theme| container::Style {
+                background: Some(Background::Color(Palette::of(th).panel)),
+                border: Border { radius: iced::border::Radius { top_left: t, top_right: t, bottom_left: b, bottom_right: b }, ..Border::default() },
+                ..container::Style::default()
+            });
+        container(inner).padding(iced::Padding { left: S3, right: S3, bottom: if first { 0.0 } else { S3 }, top: 0.0 }).into()
+    };
+    let mut col = column![top];
+    if let Some(edit) = rows.next() {
+        col = col.push(grouped(edit, true));
+    }
+    if let Some(status) = rows.next() {
+        col = col.push(grouped(status, false));
+    }
+    container(col).width(300).style(style::container::menu).into()
+}
+
+/// Room for your name on the user panel: its 306 px less the padding, the avatar and the controls.
+pub const PANEL_NAME_W: f32 = 100.0;
+
+/// A split button on the user panel: the control (32 px, 20 px icon) flush with its 16 px options chevron.
+fn split_button<'a>(kit: &Kit, icon: Icon, label: &'a str, on: Option<Msg>, pressed: bool, options: &'a str) -> Element<'a, Msg> {
+    let enabled = on.is_some();
+    // Outside a call the control is disabled, at half strength (`disabled:opacity-50`).
+    let main = button(container(kit.icons.themed(icon, ICON, move |p| if pressed { p.text_strong } else if enabled { p.text } else { Color { a: 0.5, ..p.text } })).center(HIT))
+        .width(HIT)
+        .height(HIT)
+        .padding(0)
+        .style(move |t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: if pressed { Some(Background::Color(p.selected)) } else { hovered.then_some(Background::Color(p.hover)) },
+                border: Border { radius: iced::border::Radius { top_left: R2, bottom_left: R2, top_right: 0.0, bottom_right: 0.0 }, ..Border::default() },
+                ..button::Style::default()
+            }
+        })
+        .on_press_maybe(on);
+    let chevron = button(container(kit.icons.themed(Icon::ChevronDown, 14.0, |p| p.muted)).center_y(HIT).center_x(16))
+        .width(16)
+        .height(HIT)
+        .padding(0)
+        .style(|t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: hovered.then_some(Background::Color(p.hover)),
+                border: Border { radius: iced::border::Radius { top_left: 0.0, bottom_left: 0.0, top_right: R2, bottom_right: R2 }, ..Border::default() },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Msg::Act(Act::Ask(Ask::UserSettings)));
+    row![tip(main, label, TipPosition::Top), tip(chevron, options, TipPosition::Top)].into()
+}
+
+/// The user panel (`user-bar.tsx`): a rounded card with the voice strip while in a call, then your avatar, name and
+/// status, the mic and headphone split buttons and settings. `strip` draws the shell's own "Voice connected" line; off
+/// when the calls area draws its call bar, which `bar` carries instead.
+pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, strip: bool, bar: Option<Element<'a, M>>, wrap: fn(Msg) -> M) -> Element<'a, M> {
     let snap = state.snapshot();
     let call = snap.and_then(|s| s.call.as_ref());
     let status = snap.and_then(|s| s.status).map_or(Status::Online, |(s, _)| s);
-    let mut col = Column::new();
-    if let Some(c) = call.filter(|_| strip) {
+    let mut col: Column<'a, M> = Column::new();
+    if let Some(bar) = bar {
+        col = col.push(bar).push(separator());
+    } else if let Some(c) = call.filter(|_| strip) {
         let place = match (&c.channel_name, &c.community_name) {
-            (Some(ch), Some(server)) => format!("{ch} / {server}"),
+            (Some(ch), Some(server)) => format!("#{ch} · {server}"),
             (Some(ch), None) => ch.clone(),
             _ => "Call".to_string(),
         };
-        let strip = row![
-            column![text("Voice Connected").size(FS_SM).font(fonts::SEMIBOLD).style(style::text::success), text(place).size(FS_CAPTION).style(style::text::muted)].width(Length::Fill),
-            icon_button(kit, Icon::PhoneOff, "Disconnect", Some(Msg::Disconnect)),
+        let disconnect = button(container(kit.icons.themed(Icon::PhoneOff, ICON, |p| p.danger_text)).center(HIT)).width(HIT).height(HIT).padding(0).style(style::button::icon).on_press(Msg::Disconnect);
+        let strip: Element<'a, Msg> = row![
+            column![
+                text("Voice connected").size(FS_SM).font(fonts::SEMIBOLD).style(style::text::success),
+                one_line(&place, FS_META, 220.0).style(style::text::muted)
+            ]
+            .width(Length::Fill),
+            tip(disconnect, "Disconnect", TipPosition::Top),
         ]
+        .spacing(S2)
         .align_y(Alignment::Center)
-        .padding([S2, S2]);
-        col = col.push(strip).push(separator());
+        .height(60)
+        .padding(iced::Padding { left: S4, right: S2, ..iced::Padding::ZERO })
+        .into();
+        col = col.push(strip.map(wrap)).push(separator());
     }
     let me = around.store.me.value();
     let (root, name): (&str, &str) = me.map_or(("", ""), |m| (m.root_id.as_str(), m.display_name.as_str()));
     let shown = if name.is_empty() { "Set a display name" } else { name };
-    let avatar = Avatar::new(root, shown).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Sm).presence(Some(presence_of(status))).ring(kit.palette().panel);
+    let avatar = Avatar::new(root, shown).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Md).presence(Some(presence_of(status))).ring(kit.palette().panel);
     let line = if call.is_some() { "In a call" } else { status_word(status) };
-    let who = button(row![avatar, column![text(shown).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::strong), text(line).size(FS_CAPTION).style(style::text::muted)]].spacing(S2).align_y(Alignment::Center))
-        .width(Length::Fill)
-        .padding([S1, S1])
-        .style(style::button::ghost)
-        .on_press(Msg::OpenMenu(MenuFor::Status, iced::Vector::ZERO));
-    let who = menu::dropdown(who, state.menu_for(&MenuFor::Status), &kit.icons, Placement::Side { side: crate::ui::Side::Above, align: crate::ui::Align::Start, gap: 8.0 }, Msg::Menu);
+    let who = button(
+        container(
+            row![
+                avatar,
+                column![
+                    one_line(shown, FS_BODY, PANEL_NAME_W).font(fonts::SEMIBOLD).line_height(text::LineHeight::Absolute(19.into())).style(style::text::strong),
+                    one_line(line, FS_META, PANEL_NAME_W).line_height(text::LineHeight::Absolute(16.into())).style(style::text::muted)
+                ]
+            ]
+            .spacing(S2)
+            .align_y(Alignment::Center),
+        )
+        .height(44)
+        .align_y(Alignment::Center)
+        .clip(true),
+    )
+    .width(Length::Fill)
+    .height(44)
+    .padding([0.0, 6.0])
+    .style(|t, s| {
+        let p = Palette::of(t);
+        let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+        button::Style { background: hovered.then_some(Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(R2), ..button::Style::default() }
+    })
+    .on_press(Msg::OpenMenu(MenuFor::Status, iced::Vector::ZERO));
+    let who: Element<'a, Msg> = match state.menu_for(&MenuFor::Status) {
+        Some(m) => {
+            let mut panels = menu::panels(m, &kit.icons, Msg::Menu);
+            panels[0].0 = status_card(state, around, kit, m, presence_of(status), shown);
+            crate::ui::anchored::Anchored::new(who)
+                .panels(panels)
+                .placement(Placement::Side { side: crate::ui::Side::Above, align: crate::ui::Align::Start, gap: 14.0 })
+                .on_dismiss(Msg::Menu(MenuMsg::Dismiss))
+                .on_key(|key, modifiers| crate::ui::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
+                .into()
+        }
+        None => who.into(),
+    };
     let (mic_icon, mic_label) = match call {
         Some(c) if c.muted => (Icon::MicOff, "Unmute"),
-        Some(_) => (Icon::Mic, "Mute"),
-        None => (Icon::Mic, "Join a call to use your microphone"),
+        _ => (Icon::Mic, "Mute"),
     };
     let deaf_label = match call {
         Some(c) if c.deafened => "Undeafen",
-        Some(_) => "Deafen",
-        None => "Join a call to deafen",
+        _ => "Deafen",
     };
     let has_call = call.is_some();
-    let buttons = row![
-        icon_button(kit, mic_icon, mic_label, has_call.then_some(Msg::ToggleMute)),
-        icon_button(kit, Icon::Headphones, deaf_label, has_call.then_some(Msg::ToggleDeafen)),
-        icon_button(kit, Icon::Settings, "User Settings", Some(Msg::Act(Act::Ask(Ask::UserSettings)))),
-    ];
-    col = col.push(row![who, buttons].align_y(Alignment::Center).padding([S2, S2]));
-    container(col).width(Length::Fill).style(surface(|p| p.panel)).into()
+    let settings = button(container(kit.icons.themed(Icon::Settings, ICON, |p| p.text)).center(HIT)).width(HIT).height(HIT).padding(0).style(style::button::icon).on_press(Msg::Act(Act::Ask(Ask::UserSettings)));
+    let controls: Element<'a, Msg> = row![
+        who,
+        split_button(kit, mic_icon, mic_label, has_call.then_some(Msg::ToggleMute), call.is_some_and(|c| c.muted), "Input options"),
+        split_button(kit, Icon::Headphones, deaf_label, has_call.then_some(Msg::ToggleDeafen), call.is_some_and(|c| c.deafened), "Output options"),
+        tip(settings, "User Settings", TipPosition::Top),
+    ]
+    .spacing(S1)
+    .align_y(Alignment::Center)
+    .height(58)
+    .padding(iced::Padding { left: 10.0, right: S2, ..iced::Padding::ZERO })
+    .into();
+    col = col.push(controls.map(wrap));
+    container(col)
+        .width(Length::Fill)
+        .padding(1)
+        .style(|t: &Theme| {
+            let p = Palette::of(t);
+            container::Style {
+                background: Some(Background::Color(p.panel)),
+                border: Border { color: p.border, width: 1.0, radius: R2.into() },
+                shadow: p.shadow[0],
+                ..container::Style::default()
+            }
+        })
+        .into()
 }

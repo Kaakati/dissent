@@ -42,6 +42,8 @@ pub struct Item<A> {
     pub danger: bool,
     pub disabled: bool,
     pub mark: Mark,
+    /// A presence glyph in the icon's place (the status menu's rows).
+    pub presence: Option<dissent_core::Presence>,
     pub action: Option<A>,
     pub submenu: Vec<Entry<A>>,
 }
@@ -55,6 +57,7 @@ impl<A> Item<A> {
             danger: false,
             disabled: false,
             mark: Mark::None,
+            presence: None,
             action: Some(action),
             submenu: Vec::new(),
         }
@@ -69,6 +72,7 @@ impl<A> Item<A> {
             danger: false,
             disabled: false,
             mark: Mark::None,
+            presence: None,
             action: None,
             submenu: entries,
         }
@@ -76,6 +80,12 @@ impl<A> Item<A> {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// The presence glyph of a status, in the icon's place.
+    pub fn presence(mut self, presence: dissent_core::Presence) -> Self {
+        self.presence = Some(presence);
         self
     }
 
@@ -408,6 +418,10 @@ fn row_view<'a, A, M: Clone + 'a>(
     if let Some(i) = item.icon {
         line = line.push(icons.themed(i, 16.0, fg).opacity(if item.disabled { 0.5_f32 } else { 1.0 }));
     }
+    if let Some(p) = item.presence {
+        // `size-2.5`, each state with its own shape.
+        line = line.push(super::avatar::presence_dot(p, 10.0, 0.0, None));
+    }
     let label = text(item.label.as_str()).size(FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
     let labels: Element<'a, M> = match &item.sub {
         Some(sub) => column![
@@ -439,6 +453,23 @@ fn row_view<'a, A, M: Clone + 'a>(
     } else {
         mouse_area(body).on_enter(on(MenuMsg::Hover { level, index })).into()
     }
+}
+
+/// The rows of level `level` of `menu`, as its panel lays them out: for a panel of one's own that keeps the row
+/// order (the submenus open beside row `i` of the panel's container → column).
+pub fn rows<'a, A, M: Clone + 'a>(menu: &'a Menu<A>, level: usize, icons: &Icons, on: impl Fn(MenuMsg) -> M + 'a) -> Vec<Element<'a, M>>
+where
+    A: Clone,
+{
+    menu.level(level)
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| match entry {
+            Entry::Item(item) => row_view(item, level, index, menu.highlighted(level) == Some(index), icons, &on),
+            Entry::Header(h) => container(text(h.as_str()).size(FS_UI).font(fonts::MEDIUM).style(style::text::body)).padding(S2).into(),
+            Entry::Separator => container(rule::horizontal(1).style(style::rule::menu)).padding([4.0, 0.0]).into(),
+        })
+        .collect()
 }
 
 /// The panels of `menu`, each paired with the row of the panel before it that it opens from.

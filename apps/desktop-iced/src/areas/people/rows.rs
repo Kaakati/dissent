@@ -1,15 +1,11 @@
-//! Pieces the people views share: a person's avatar from the image cache, the short tag, the presence line, and an
-//! icon button with a tooltip.
+//! Pieces the people views share: a person's avatar from the image cache, the short tag and the presence line.
 
 use std::path::Path;
 
 use dissent_core::{Presence, RootId};
 use dissent_ui_model::people;
-use iced::widget::{button, container, text};
-use iced::{Element, Length};
 
-use crate::ui::popover::{tip, TipPosition};
-use crate::ui::{style, tokens, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Kit};
+use crate::ui::{Avatar, AvatarSize, ImageCache, ImageKind};
 
 /// The person's picture, when it is cached.
 pub fn picture<'a>(images: &'a ImageCache, path: Option<&str>) -> Option<&'a iced::widget::image::Handle> {
@@ -41,28 +37,11 @@ pub fn presence_label(p: Presence) -> &'static str {
     presence_of(p).label()
 }
 
-/// A square icon button with a tooltip naming it.
-pub fn icon_button<'a, M: Clone + 'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Option<M>) -> Element<'a, M> {
-    let b = button(container(kit.icons.themed(icon, tokens::ICON_SM, |p| p.muted)).center(Length::Fixed(tokens::HIT)))
-        .padding(0)
-        .width(tokens::HIT)
-        .height(tokens::HIT)
-        .style(style::button::icon)
-        .on_press_maybe(msg);
-    tip(b, label, TipPosition::Top)
-}
-
-/// A title and a line for an empty list.
-pub fn empty<'a, M: 'a>(title: &'a str, line: &'a str) -> Element<'a, M> {
-    container(
-        iced::widget::column![
-            text(title).size(tokens::FS_BODY).font(crate::ui::fonts::SEMIBOLD).style(style::text::strong),
-            text(line).size(tokens::FS_SM).style(style::text::muted),
-        ]
-        .spacing(tokens::S1)
-        .align_x(iced::Alignment::Center),
-    )
-    .padding(tokens::S8)
-    .center_x(Length::Fill)
-    .into()
+/// The default banner behind a profile: a 135° gradient on the hue of the person's id (`bannerBackground` in
+/// `profile/banner.ts`, without an own banner or theme).
+pub fn banner_background(seed: &str) -> iced::Background {
+    use crate::ui::avatar::{hue_of, oklch};
+    let hue = hue_of(seed) as f32;
+    let gradient = iced::gradient::Linear::new(iced::Radians(135f32.to_radians())).add_stop(0.0, oklch(0.45, 0.11, hue)).add_stop(1.0, oklch(0.32, 0.08, hue));
+    iced::Background::Gradient(iced::Gradient::Linear(gradient))
 }

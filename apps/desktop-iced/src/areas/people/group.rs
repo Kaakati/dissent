@@ -166,10 +166,7 @@ fn warn(t: &iced::Theme) -> text::Style {
 /// A group's members for the right panel, each with its menu (mine has Leave), and the invite and leave buttons.
 pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a ConversationSummary) -> Element<'a, Msg> {
     let kit = look.kit;
-    let mut col = Column::new().spacing(1).padding([tokens::S3, tokens::S2]).width(Length::Fill);
-    col = col.push(
-        container(text(format!("Members — {}", conv.members.len())).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong)).padding([tokens::S2, tokens::S2]),
-    );
+    let mut col = Column::new().spacing(2).padding(iced::Padding { left: tokens::S2, right: tokens::S2, bottom: tokens::S2, top: tokens::S2 }).width(Length::Fill);
     for m in &conv.members {
         let is_me = look.me == Some(m.root_id.as_str());
         let mut acts = vec![Act::Profile(m.root_id.clone())];
@@ -180,38 +177,49 @@ pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a Conver
         } else {
             acts.push(Act::AskLeaveGroup { id: conv.id.clone(), name: conv.name.clone() });
         }
+        let name = row![text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(style::text::body)].spacing(6).align_y(Alignment::Center);
         let line = row![
             avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, None),
-            column![
-                text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong),
-                text(format!("{}·{}", m.display_name.to_lowercase(), m.suffix)).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted),
-            ]
-            .width(Length::Fill),
+            column![name, text(format!("{}·{}", m.display_name.to_lowercase(), short_tag(&m.root_id))).size(tokens::FS_META).font(fonts::MONO).wrapping(text::Wrapping::None).style(style::text::muted)]
+                .spacing(2)
+                .width(Length::Fill),
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
-        let row_btn = button(line).padding([4.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowProfile { user: m.root_id.clone(), community: None }).style(style::button::row(false));
+        let row_btn = button(container(line).clip(true)).padding([6.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowProfile { user: m.root_id.clone(), community: None }).style(|t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style { background: hovered.then_some(iced::Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
+        });
         let key = format!("gmember:{}:{}", conv.id, m.root_id);
         let k = key.clone();
         col = col.push(menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu));
     }
-    col = col.push(
-        container(
-            column![
-                button(row![kit.icons.themed(Icon::Link, tokens::ICON_SM, |p| p.text), text("Copy group invite link").size(tokens::FS_UI)].spacing(tokens::S2).align_y(Alignment::Center))
-                    .padding([8.0, 12.0])
-                    .width(Length::Fill)
-                    .on_press(Msg::Act(Act::CopyGroupInvite(conv.id.clone())))
-                    .style(style::button::secondary),
-                button(row![kit.icons.themed(Icon::LogOut, tokens::ICON_SM, |p| p.danger_text), text("Leave group").size(tokens::FS_UI)].spacing(tokens::S2).align_y(Alignment::Center))
-                    .padding([8.0, 12.0])
-                    .width(Length::Fill)
-                    .on_press(Msg::Act(Act::AskLeaveGroup { id: conv.id.clone(), name: conv.name.clone() }))
-                    .style(style::button::ghost),
-            ]
-            .spacing(tokens::S2),
-        )
-        .padding([tokens::S4, tokens::S2]),
-    );
-    container(scroll(col).height(Length::Fill)).width(tokens::RIGHT_W).height(Length::Fill).style(|t| style::container::surface(Palette::of(t), Palette::of(t).sidebar)).into()
+    let foot = container(
+        column![
+            button(container(text("Copy group invite link").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_x(Length::Fill).center_y(tokens::BTN_H))
+                .height(tokens::BTN_H)
+                .width(Length::Fill)
+                .on_press(Msg::Act(Act::CopyGroupInvite(conv.id.clone())))
+                .style(style::button::secondary),
+            button(container(text("Leave group").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_x(Length::Fill).center_y(tokens::BTN_H))
+                .height(tokens::BTN_H)
+                .width(Length::Fill)
+                .on_press(Msg::Act(Act::AskLeaveGroup { id: conv.id.clone(), name: conv.name.clone() }))
+                .style(|t, s| {
+                    let p = Palette::of(t);
+                    let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+                    button::Style {
+                        background: hovered.then_some(iced::Background::Color(p.danger_tint)),
+                        text_color: p.danger_text,
+                        border: iced::border::Border { color: p.danger_text, width: 1.0, radius: tokens::R2.into() },
+                        ..button::Style::default()
+                    }
+                }),
+        ]
+        .spacing(tokens::S2),
+    )
+    .padding(tokens::S4);
+    let card = super::members::titled_card(format!("Members — {}", conv.members.len()), scroll(col).height(Length::Fill).into(), Some(foot.into()));
+    super::members::right_column(card, tokens::RIGHT_W)
 }

@@ -13,7 +13,7 @@ mod friends;
 pub mod group;
 pub mod members;
 mod profile;
-mod rows;
+pub mod rows;
 pub mod switcher;
 #[cfg(test)]
 mod tests;
@@ -116,6 +116,8 @@ pub enum Msg {
     // Friends page.
     Tab(FriendsTab),
     Query(String),
+    /// The pointer entered (true) or left a friend's row, by id: the row shows its buttons while hovered.
+    Hover(String, bool),
     ToggleAdd(bool),
     AddText(String),
     AddSubmit,
@@ -169,6 +171,8 @@ pub struct State {
     /// The open menu and the id it is for.
     pub menu: Option<(String, Menu<Act>)>,
     pub switcher: Option<Switcher>,
+    /// The Friends row under the pointer, whose Message and More buttons show.
+    pub hovered: Option<String>,
 }
 
 impl Default for State {
@@ -189,6 +193,7 @@ impl Default for State {
             confirm: None,
             menu: None,
             switcher: None,
+            hovered: None,
         }
     }
 }
@@ -332,6 +337,15 @@ impl State {
             }
             Msg::Query(q) => {
                 self.query = q;
+                Task::none()
+            }
+            Msg::Hover(id, entered) => {
+                // Moving between rows, the next row's enter can come before this row's leave: a leave clears only its own.
+                if entered {
+                    self.hovered = Some(id);
+                } else if self.hovered.as_deref() == Some(id.as_str()) {
+                    self.hovered = None;
+                }
                 Task::none()
             }
             Msg::ToggleAdd(open) => {
