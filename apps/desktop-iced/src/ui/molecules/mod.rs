@@ -4,6 +4,7 @@
 //! See `docs/design/21-atomic-ui.md`.
 
 pub mod avatar_group;
+pub mod banner;
 pub mod bullet_list;
 pub mod callout;
 pub mod copy_field;
@@ -14,13 +15,16 @@ pub mod form_field;
 pub mod labelled_rule;
 pub mod list_row;
 pub mod menu_row;
+pub mod nav_row;
 pub mod search_field;
 pub mod section_header;
+pub mod setting_row;
 pub mod split_button;
 pub mod tabs;
 pub mod toast;
 
 pub use avatar_group::{avatar_group, Face};
+pub use banner::banner;
 pub use bullet_list::bullet_list;
 pub use callout::{callout, CalloutKind};
 pub use copy_field::copy_field;
@@ -31,8 +35,10 @@ pub use form_field::{form_field, Help};
 pub use labelled_rule::labelled_rule;
 pub use list_row::ListRow;
 pub use menu_row::{menu_header, menu_separator, Mark, MenuRow};
+pub use nav_row::NavRow;
 pub use search_field::{search_button, search_field};
 pub use section_header::{collapsible_header, section_header};
+pub use setting_row::{check_row, radio_row, radio_row_with};
 pub use split_button::{split_button, split_main, split_options};
 pub use tabs::tab;
 pub use toast::{toast_card, ToastKind};

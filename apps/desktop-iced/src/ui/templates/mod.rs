@@ -5,7 +5,9 @@
 //! See `docs/design/21-atomic-ui.md`.
 
 pub mod overlays;
+pub mod settings_layout;
 pub mod shell;
 
 pub use overlays::host;
+pub use settings_layout::{section_settings, settings_window};
 pub use shell::app_shell;

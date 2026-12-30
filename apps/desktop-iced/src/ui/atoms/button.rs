@@ -40,6 +40,20 @@ pub fn btn_icon<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, label: impl text::
     button(content).on_press_maybe(msg).padding([11.0, S5]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
 }
 
+/// The compact size (the settings pages' `size="sm"`, `h-9 px-3.5`): 36 px high, 14 px sides, the same 13 px label
+/// as [`btn`].
+pub fn btn_compact<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
+    btn(label, msg, kind).padding(COMPACT_PAD)
+}
+
+/// [`btn_icon`] at the compact size.
+pub fn btn_compact_icon<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
+    btn_icon(icons, icon, label, msg, kind).padding(COMPACT_PAD)
+}
+
+/// The compact size's padding: 9 px above and below the 18 px label line (36 px), 14 px sides.
+const COMPACT_PAD: [f32; 2] = [9.0, 14.0];
+
 /// A 32 px square button holding a muted 16 px icon (`size="icon"`): [`ButtonKind::Icon`] (4 px corners) or
 /// [`ButtonKind::Ghost`] (8 px).
 pub fn icon_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
@@ -72,7 +86,7 @@ pub fn overlay_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: M) -> b
 
 fn label_text<'a>(label: impl text::IntoFragment<'a>, kind: ButtonKind) -> text::Text<'a> {
     let font = match kind {
-        ButtonKind::Outline | ButtonKind::Ghost => fonts::MEDIUM,
+        ButtonKind::Outline | ButtonKind::Ghost | ButtonKind::DangerOutline => fonts::MEDIUM,
         _ => fonts::SEMIBOLD,
     };
     text(label).size(FS_SM).font(font).line_height(LineHeight::Absolute(18.into()))

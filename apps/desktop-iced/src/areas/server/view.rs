@@ -8,18 +8,21 @@ use dissent_ui_model::channel_layout::{Entry, VIRTUAL_TEXT, VIRTUAL_VOICE};
 use dissent_ui_model::moderation::{self, ACCESS_ROLES};
 use dissent_ui_model::roles::{self as role_rules, PERM_LABELS, ROLE_COLORS};
 use dissent_ui_model::server as rules;
-use iced::widget::{
-    button, checkbox, column, container, image, pick_list, radio, row, scrollable, slider, stack, text, text_editor, text_input, toggler, Column, Space,
-};
-use iced::{border, Alignment, Background, Color, Element, Length, Padding};
+use iced::widget::{column, container, image, row, scrollable, stack, text, text_editor, Column, Space};
+use iced::{Alignment, Element, Length, Padding};
 
 use super::forms::{Access, Banner};
 use super::{ChannelPage, ChannelSection, Dialog, LayoutOp, Msg, Page, PickFor, Section, ServerPage, State, Tab};
 use crate::areas::Cx;
 use crate::ui::modal::{self, dialog};
-use crate::ui::style::button::Button as B;
-use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8, SIDEBAR_W};
-use crate::ui::{fonts, layer, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Palette, Pill};
+use crate::ui::atoms::{
+    button_with, checkbox as kit_checkbox, icon_button, radio as kit_radio, select, slider as level_slider, swatch, text_area, tip, toggle, ButtonKind as B, SwatchEdge, TipPosition,
+};
+use crate::ui::molecules::{banner, NavRow};
+use crate::ui::palette::{hex_color, ROLE_DEFAULT};
+use crate::ui::templates::section_settings;
+use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8};
+use crate::ui::{fonts, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
 
 type El<'a> = Element<'a, Msg>;
 
@@ -37,17 +40,21 @@ fn title<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
     text(t).size(FS_HEAD).font(fonts::BOLD).style(style::text::strong).into()
 }
 
-fn btn<'a>(t: impl text::IntoFragment<'a>, msg: Option<Msg>, kind: fn(&iced::Theme, button::Status) -> button::Style) -> El<'a> {
-    button(text(t).size(FS_UI).font(fonts::MEDIUM)).on_press_maybe(msg).padding([S2, S4]).height(BTN_H).style(kind).into()
+/// The pages' buttons: a 14 px medium label, 8 by 16 px padding, 40 px high.
+fn btn<'a>(t: impl text::IntoFragment<'a>, msg: Option<Msg>, kind: B) -> El<'a> {
+    button_with(text(t).size(FS_UI).font(fonts::MEDIUM), kind).on_press_maybe(msg).padding([S2, S4]).height(BTN_H).into()
 }
 
-fn icon_btn<'a>(kit: &'a Kit, icon: Icon, tip: &'static str, msg: Option<Msg>) -> El<'a> {
-    let b = button(kit.icons.themed(icon, 16.0, |p| p.muted)).on_press_maybe(msg).padding(6).style(style::button::icon);
-    crate::ui::popover::tip(b, tip, crate::ui::popover::TipPosition::Top)
+/// The pages' icon buttons are 28 px square.
+const ICON_BTN: f32 = 28.0;
+
+fn icon_btn<'a>(kit: &'a Kit, icon: Icon, label: &'static str, msg: Option<Msg>) -> El<'a> {
+    tip(icon_button(&kit.icons, icon, msg, B::Icon).width(ICON_BTN).height(ICON_BTN), label, TipPosition::Top)
 }
 
-fn input<'a>(placeholder: &'a str, value: &'a str, on: impl Fn(String) -> Msg + 'a) -> text_input::TextInput<'a, Msg> {
-    text_input(placeholder, value).on_input(on).size(FS_UI).padding([S2, S3]).style(style::input::default)
+/// The pages' fields: 8 by 12 px padding around 14 px text on the default line height.
+fn input<'a>(placeholder: &'a str, value: &'a str, on: impl Fn(String) -> Msg + 'a) -> iced::widget::TextInput<'a, Msg> {
+    modal::input(placeholder, value).on_input(on).padding([S2, S3]).line_height(text::LineHeight::default())
 }
 
 fn field<'a>(name: &'a str, body: impl Into<El<'a>>) -> El<'a> {
@@ -62,37 +69,16 @@ fn pill<'a>(t: impl text::IntoFragment<'a>, kind: Pill) -> El<'a> {
     container(text(t).size(FS_CAPTION).font(fonts::SEMIBOLD)).padding([2.0, S2]).style(style::container::pill_of(kind)).into()
 }
 
-fn rgb(hex: u32) -> Color {
-    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-
-fn swatch<'a>(color: Color, selected: bool, msg: Msg) -> El<'a> {
-    button(Space::new().width(28).height(28))
-        .on_press(msg)
-        .padding(0)
-        .style(move |theme: &iced::Theme, _| {
-            let p = crate::ui::Palette::of(theme);
-            button::Style {
-                background: Some(Background::Color(color)),
-                border: border::rounded(6).width(if selected { 2 } else { 0 }).color(p.text_strong),
-                ..Default::default()
-            }
-        })
-        .into()
+/// A 28 px colour to pick, ringed when chosen.
+fn colour<'a>(hex: u32, selected: bool, msg: Msg) -> El<'a> {
+    swatch(hex_color(hex), SwatchEdge::Ring { selected }, 6.0).width(28).height(28).on_press(msg).into()
 }
 
 /// The bar a page shows while it has unsaved changes. A tried close makes it red.
 fn unsaved_bar<'a>(shake: u32, busy: bool, reset: Msg, save: Msg) -> El<'a> {
     let note = text("Careful — you have unsaved changes!").size(FS_UI).font(fonts::MEDIUM);
     let note = if shake > 0 { note.style(style::text::danger) } else { note.style(style::text::strong) };
-    container(
-        row![note, Space::new().width(Length::Fill), btn("Reset", Some(reset), style::button::link), btn(if busy { "Saving…" } else { "Save Changes" }, (!busy).then_some(save), style::button::primary)]
-            .spacing(S3)
-            .align_y(Alignment::Center),
-    )
-    .padding([S2, S4])
-    .style(style::container::menu)
-    .into()
+    banner(note, vec![btn("Reset", Some(reset), B::Link), btn(if busy { "Saving…" } else { "Save Changes" }, (!busy).then_some(save), B::Primary)])
 }
 
 fn picture<'a>(state: &'a State, kind: ImageKind, path: Option<&'a str>) -> Option<&'a image::Handle> {
@@ -105,30 +91,11 @@ fn channel_of<'a>(view: &'a CommunityView, id: &str) -> Option<&'a ChannelInfo> 
 
 /// A settings page: the section list on the left, the section on the right, Escape closes.
 fn shell<'a>(kit: &'a Kit, nav: Column<'a, Msg>, body: El<'a>, bar: Option<El<'a>>) -> El<'a> {
-    let nav = container(scrollable(nav.spacing(2).padding([S8, S2])).direction(style::scroll::thin()).style(style::scroll::default))
-        .width(SIDEBAR_W)
-        .height(Length::Fill)
-        .style(|theme: &iced::Theme| style::container::surface(crate::ui::Palette::of(theme), crate::ui::Palette::of(theme).sidebar));
-    let mut right = Column::new().width(Length::Fill).height(Length::Fill);
-    right = right.push(
-        row![Space::new().width(Length::Fill), button(kit.icons.themed(Icon::X, 20.0, |p| p.muted)).on_press(Msg::Close).padding(8).style(style::button::outline)]
-            .padding([S4, S6]),
-    );
-    right = right.push(
-        scrollable(container(body).max_width(740).padding([0.0, S8]).width(Length::Fill)).height(Length::Fill).style(style::scroll::default),
-    );
-    if let Some(bar) = bar {
-        right = right.push(container(bar).padding([S3, S8]).max_width(800));
-    }
-    let main = container(right).width(Length::Fill).height(Length::Fill).style(|theme: &iced::Theme| {
-        let p = crate::ui::Palette::of(theme);
-        style::container::surface(p, p.chat)
-    });
-    layer::trap(row![nav, main], Some(Msg::Close))
+    section_settings(&kit.icons, nav, body, bar, Msg::Close)
 }
 
 fn nav_item<'a>(name: &'a str, selected: bool, msg: Msg) -> El<'a> {
-    button(text(name).size(FS_UI).font(fonts::MEDIUM)).on_press(msg).width(Length::Fill).padding([6.0, S3]).style(style::button::row(selected)).into()
+    NavRow::new(name, msg).selected(selected).into()
 }
 
 fn nav_head<'a>(name: String) -> El<'a> {
@@ -160,13 +127,7 @@ fn server_page<'a>(state: &'a State, _cx: &Cx<'a>, kit: &'a Kit, p: &'a ServerPa
         nav = nav.push(nav_item(s.label(), p.section == s, Msg::Section(s)));
     }
     if let (Some(v), Some(c)) = (state.view_data(), state.community()) {
-        nav = nav.push(Space::new().height(S4)).push(
-            button(text("Leave Server").size(FS_UI).font(fonts::MEDIUM).style(style::text::danger))
-                .on_press(Msg::LeaveServer { community: c.to_string(), name: v.name.clone() })
-                .width(Length::Fill)
-                .padding([6.0, S3])
-                .style(style::button::row(false)),
-        );
+        nav = nav.push(Space::new().height(S4)).push(NavRow::new("Leave Server", Msg::LeaveServer { community: c.to_string(), name: v.name.clone() }).danger());
     }
     let body = match state.view_data() {
         None => loading(),
@@ -193,8 +154,8 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
         column![
             muted("We recommend a square picture of at least 256 by 256."),
             row![
-                btn("Change Icon", (!p.icon_busy).then_some(Msg::Pick(PickFor::Icon)), style::button::secondary),
-                btn("Remove", (v.icon.is_some() && !p.icon_busy).then_some(Msg::RemoveIcon), style::button::link),
+                btn("Change Icon", (!p.icon_busy).then_some(Msg::Pick(PickFor::Icon)), B::Secondary),
+                btn("Remove", (v.icon.is_some() && !p.icon_busy).then_some(Msg::RemoveIcon), B::Link),
             ]
             .spacing(S2)
         ]
@@ -211,20 +172,20 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
         Banner::Upload(_) => muted("A new banner is picked. Save to publish it."),
         Banner::Preset(i) => {
             let (_, a, _) = rules::BANNER_PRESETS[*i as usize];
-            container(Space::new().height(120)).width(Length::Fill).style(move |_| container::Style { background: Some(Background::Color(rgb(a))), border: border::rounded(8), ..Default::default() }).into()
+            container(Space::new().height(120)).width(Length::Fill).style(style::container::patch_color(hex_color(a), 8)).into()
         }
         Banner::None => muted("No banner."),
     };
     let mut presets = row![].spacing(S2);
     for (i, (_, a, _)) in rules::BANNER_PRESETS.iter().enumerate() {
-        presets = presets.push(swatch(rgb(*a), d.banner == Banner::Preset(i as u8), Msg::Preset(i as u8)));
+        presets = presets.push(colour(*a, d.banner == Banner::Preset(i as u8), Msg::Preset(i as u8)));
     }
     let banner = column![
         banner_preview,
         presets,
         row![
-            btn("Upload Banner", Some(Msg::Pick(PickFor::Banner)), style::button::secondary),
-            btn("Remove Banner", (d.banner != Banner::None).then_some(Msg::RemoveBanner), style::button::link),
+            btn("Upload Banner", Some(Msg::Pick(PickFor::Banner)), B::Secondary),
+            btn("Remove Banner", (d.banner != Banner::None).then_some(Msg::RemoveBanner), B::Link),
         ]
         .spacing(S2),
         muted("16:9, cropped around the centre to 960 by 540."),
@@ -248,7 +209,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
     for (value, text_) in rules::HISTORY {
         let all = value == "all";
         hist = hist.push(
-            radio(text_, all, Some(history == "all"), Msg::History).size(16).text_size(FS_UI).style(style::radio::default),
+            kit_radio(text_, all, Some(history == "all"), Msg::History).text_size(FS_UI),
         );
     }
     if v.history_locked {
@@ -262,7 +223,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
         field(
             "DESCRIPTION",
             column![
-                text_editor(&p.description).on_action(Msg::Description).height(110).padding(S3).style(style::input::editor),
+                text_area(&p.description).on_action(Msg::Description).height(110).padding(S3).line_height(text::LineHeight::default()),
                 muted(format!("{} / {}", d.description.chars().count(), rules::MAX_DESCRIPTION)),
             ]
             .spacing(S1)
@@ -284,7 +245,7 @@ fn privacy<'a>(p: &'a ServerPage, v: &'a CommunityView) -> El<'a> {
                 let outdated: Vec<role_rules::GateDevice> = s.outdated.iter().map(|d| role_rules::GateDevice { device: d.device.clone(), name: d.name.clone() }).collect();
                 c = c.push(muted(role_rules::gate_summary(&offline, &outdated)));
             }
-            c.push(btn("Check again", Some(Msg::CheckMemberOnly), style::button::link)).into()
+            c.push(btn("Check again", Some(Msg::CheckMemberOnly), B::Link)).into()
         }
     };
     let on = v.member_only || p.member_only.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.on));
@@ -297,7 +258,7 @@ fn privacy<'a>(p: &'a ServerPage, v: &'a CommunityView) -> El<'a> {
                 ]
                 .spacing(S1)
                 .width(Length::Fill),
-                toggler(on).on_toggle_maybe((!p.gate_busy).then_some(Msg::MemberOnly)).size(20.0).style(style::toggle::default),
+                toggle(on).on_toggle_maybe((!p.gate_busy).then_some(Msg::MemberOnly)),
             ]
             .align_y(Alignment::Center)
             .spacing(S4),
@@ -364,8 +325,8 @@ fn channels<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> 
         }
     }
     let actions = row![
-        btn("Create Channel", can.then(|| Msg::CreateChannel { community: c.clone(), voice: false, category: None }), style::button::primary),
-        btn("Create Category", can.then(|| Msg::CreateCategory(c.clone())), style::button::secondary),
+        btn("Create Channel", can.then(|| Msg::CreateChannel { community: c.clone(), voice: false, category: None }), B::Primary),
+        btn("Create Category", can.then(|| Msg::CreateCategory(c.clone())), B::Secondary),
     ]
     .spacing(S2);
     let mut col = column![actions].spacing(S4);
@@ -432,7 +393,7 @@ fn members<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> {
         }
         if m.storage && moderation::may_manage(&v.my_role) {
             let granted = m.storage_granted;
-            acts.push(btn(if granted { "Revoke storage" } else { "Grant storage" }, Some(Msg::Grant { user: m.root_id.clone(), granted: !granted }), style::button::link));
+            acts.push(btn(if granted { "Revoke storage" } else { "Grant storage" }, Some(Msg::Grant { user: m.root_id.clone(), granted: !granted }), B::Link));
         }
         list = list.push(member_row(state, v, m, acts));
     }
@@ -447,7 +408,7 @@ fn bans<'a>(state: &'a State, v: &'a CommunityView) -> El<'a> {
         n += 1;
         let (role, _) = state.member_state(m);
         let unban = moderation::can_unban(&v.my_role, &role)
-            .then(|| btn("Unban", Some(Msg::Moderate { community: c.clone(), user: m.root_id.clone(), action: moderation::Action::Unban }), style::button::secondary));
+            .then(|| btn("Unban", Some(Msg::Moderate { community: c.clone(), user: m.root_id.clone(), action: moderation::Action::Unban }), B::Secondary));
         list = list.push(member_row(state, v, m, unban.into_iter().collect()));
     }
     if n == 0 {
@@ -461,23 +422,23 @@ fn roles<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Community
     let ed = state.editor();
     let mut list = Column::new().spacing(S1);
     for r in state.roles_shown() {
-        let color = role_rules::parse_color(&r.color).map_or(Color::from_rgb8(0x99, 0xaa, 0xb5), rgb);
+        let color = role_rules::parse_color(&r.color).map_or(ROLE_DEFAULT, hex_color);
         let selected = p.role.as_ref().and_then(|f| f.id.as_deref()) == Some(r.id.as_str());
         let count = r.members.iter().filter(|m| state.holds(r, m)).count();
         list = list.push(
-            button(
+            button_with(
                 row![
-                    container(Space::new().width(12).height(12)).style(move |_| container::Style { background: Some(Background::Color(color)), border: border::rounded(6), ..Default::default() }),
+                    container(Space::new().width(12).height(12)).style(style::container::patch_color(color, 6)),
                     text(r.name.clone()).size(FS_UI).width(Length::Fill),
                     text(role_rules::members_label(count)).size(FS_CAPTION).style(style::text::faint),
                 ]
                 .spacing(S2)
                 .align_y(Alignment::Center),
+                B::Row { selected },
             )
             .on_press(Msg::SelectRole(Some(r.id.clone())))
             .width(Length::Fill)
-            .padding([6.0, S3])
-            .style(style::button::row(selected)),
+            .padding([6.0, S3]),
         );
     }
     let honored = card(
@@ -488,18 +449,18 @@ fn roles<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Community
                     Some((off, out)) if !(off.is_empty() && out.is_empty()) => role_rules::gate_summary(off, out),
                     _ => "When on, holders of a custom role may do what it grants.".to_string(),
                 }),
-                btn("Check again", Some(Msg::CheckRolesGate), style::button::link),
+                btn("Check again", Some(Msg::CheckRolesGate), B::Link),
             ]
             .spacing(S1)
             .width(Length::Fill),
-            toggler(rv.honored).on_toggle_maybe((ed.can_manage_roles() && v.my_role == "owner" && !p.gate_busy).then_some(Msg::RolesHonored)).size(20.0).style(style::toggle::default),
+            toggle(rv.honored).on_toggle_maybe((ed.can_manage_roles() && v.my_role == "owner" && !p.gate_busy).then_some(Msg::RolesHonored)),
         ]
         .spacing(S4)
         .align_y(Alignment::Center),
     );
     let top = row![
         text("Custom roles").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),
-        btn("Create Role", ed.can_manage_roles().then_some(Msg::SelectRole(None)), style::button::primary),
+        btn("Create Role", ed.can_manage_roles().then_some(Msg::SelectRole(None)), B::Primary),
     ]
     .align_y(Alignment::Center);
     let mut col = column![honored, top, card(list)].spacing(S4);
@@ -514,7 +475,7 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
     let mut colors = row![].spacing(S2);
     for c in ROLE_COLORS {
         if let Some(hex) = role_rules::parse_color(c) {
-            colors = colors.push(swatch(rgb(hex), f.draft.color.eq_ignore_ascii_case(c), Msg::RoleColor(c.to_string())));
+            colors = colors.push(colour(hex, f.draft.color.eq_ignore_ascii_case(c), Msg::RoleColor(c.to_string())));
         }
     }
     colors = colors.push(input("#rrggbb", &f.draft.color, Msg::RoleColor).width(110));
@@ -525,7 +486,7 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
         perms = perms.push(
             row![
                 column![text(label_).size(FS_UI).style(style::text::strong), text(hint).size(FS_CAPTION).style(style::text::faint)].width(Length::Fill),
-                toggler(on).on_toggle_maybe(can.then_some(move |_| Msg::RolePerm(name.to_string()))).size(20.0).style(style::toggle::default),
+                toggle(on).on_toggle_maybe(can.then_some(move |_| Msg::RolePerm(name.to_string()))),
             ]
             .align_y(Alignment::Center)
             .spacing(S4),
@@ -538,21 +499,16 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
                 let on = state.holds(role, &m.root_id);
                 let user = m.root_id.clone();
                 holders = holders.push(
-                    checkbox(on)
-                        .label(m.display_name.clone())
-                        .on_toggle_maybe(editable.then_some(move |on| Msg::AssignRole { user: user.clone(), on }))
-                        .size(16)
-                        .text_size(FS_UI)
-                        .style(style::checkbox::default),
+                    kit_checkbox(on).label(m.display_name.clone()).on_toggle_maybe(editable.then_some(move |on| Msg::AssignRole { user: user.clone(), on })).text_size(FS_UI),
                 );
             }
         }
     }
-    let mut actions = row![btn(if f.busy { "Saving…" } else { "Save Role" }, (editable && !f.busy).then_some(Msg::SaveRole), style::button::primary)].spacing(S2);
+    let mut actions = row![btn(if f.busy { "Saving…" } else { "Save Role" }, (editable && !f.busy).then_some(Msg::SaveRole), B::Primary)].spacing(S2);
     if f.id.is_some() {
-        actions = actions.push(btn("Delete Role", editable.then_some(Msg::DeleteRole), style::button::danger));
+        actions = actions.push(btn("Delete Role", editable.then_some(Msg::DeleteRole), B::Danger));
     }
-    actions = actions.push(btn("Close", Some(Msg::CloseRole), style::button::ghost));
+    actions = actions.push(btn("Close", Some(Msg::CloseRole), B::Ghost));
     card(
         column![
             text(if f.id.is_some() { "Edit Role" } else { "New Role" }).size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
@@ -588,13 +544,13 @@ fn bots<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, rv: &'a dissent_c
     for r in state.roles_shown() {
         let on = p.bot_roles.contains(&r.id);
         let id = r.id.clone();
-        roles = roles.push(checkbox(on).label(r.name.clone()).on_toggle(move |_| Msg::BotRole(id.clone())).size(16).text_size(FS_SM).style(style::checkbox::default));
+        roles = roles.push(kit_checkbox(on).label(r.name.clone()).on_toggle(move |_| Msg::BotRole(id.clone())).text_size(FS_SM));
     }
     let mut col = column![text("Bots").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong), card(list)].spacing(S3);
     if can {
         col = col.push(
             column![
-                row![input("Bot name", &p.bot_name, Msg::BotName).width(Length::Fill), btn("Add Bot", Some(Msg::AddBot), style::button::primary)].spacing(S2),
+                row![input("Bot name", &p.bot_name, Msg::BotName).width(Length::Fill), btn("Add Bot", Some(Msg::AddBot), B::Primary)].spacing(S2),
                 roles,
             ]
             .spacing(S2),
@@ -607,12 +563,12 @@ fn invite_list<'a>(state: &'a State, kit: &'a Kit, expiry: usize) -> El<'a> {
     let now = super::now_ms();
     let mut picks = row![].spacing(S1);
     for (i, (name, _)) in rules::INVITE_EXPIRY.iter().enumerate() {
-        picks = picks.push(button(text(*name).size(FS_SM)).on_press(Msg::InviteExpiry(i)).padding([S1, S3]).style(style::button::tab(i == expiry)));
+        picks = picks.push(button_with(text(*name).size(FS_SM), B::Tab { selected: i == expiry }).on_press(Msg::InviteExpiry(i)).padding([S1, S3]));
     }
     let make = column![
         label("EXPIRE AFTER"),
         picks,
-        row![btn("Create Invite", Some(Msg::NewInvite { full: false }), style::button::primary), btn("Copy Full Link", Some(Msg::NewInvite { full: true }), style::button::secondary)].spacing(S2),
+        row![btn("Create Invite", Some(Msg::NewInvite { full: false }), B::Primary), btn("Copy Full Link", Some(Msg::NewInvite { full: true }), B::Secondary)].spacing(S2),
         muted("A new link is copied. The full link also works while no member is online."),
     ]
     .spacing(S2);
@@ -661,13 +617,7 @@ fn channel_page<'a>(state: &'a State, kit: &'a Kit, p: &'a ChannelPage) -> El<'a
         }
         nav = nav.push(nav_item(s.label(), p.section == s, Msg::ChannelSection(s)));
     }
-    nav = nav.push(Space::new().height(S4)).push(
-        button(text("Delete Channel").size(FS_UI).font(fonts::MEDIUM).style(style::text::danger))
-            .on_press(Msg::AskDeleteChannel)
-            .width(Length::Fill)
-            .padding([6.0, S3])
-            .style(style::button::row(false)),
-    );
+    nav = nav.push(Space::new().height(S4)).push(NavRow::new("Delete Channel", Msg::AskDeleteChannel).danger());
     let body = match (ch, &p.form) {
         (Some(ch), Some(f)) => match p.section {
             ChannelSection::Overview => overview(ch, f),
@@ -704,7 +654,7 @@ fn overview<'a>(ch: &'a ChannelInfo, f: &'a super::forms::Follow<super::forms::C
         col = col.push(field(
             "SLOWMODE",
             column![
-                pick_list(options, Some(Slow(d.slowmode_s)), |s: Slow| Msg::Slowmode(s.0)).text_size(FS_UI).padding([S2, S3]),
+                select(options, Some(Slow(d.slowmode_s)), |s: Slow| Msg::Slowmode(s.0)).width(Length::Shrink),
                 muted("Members can send one message per this interval. Admins and holders of Bypass slowmode are exempt."),
             ]
             .spacing(S1),
@@ -713,7 +663,7 @@ fn overview<'a>(ch: &'a ChannelInfo, f: &'a super::forms::Follow<super::forms::C
         for (value, name, help) in rules::VISIBILITY {
             vis = vis.push(
                 column![
-                    radio(name, value, Some(d.visibility.as_str()).filter(|v| *v == value).map(|_| value), Msg::Visibility).size(16).text_size(FS_UI).style(style::radio::default),
+                    kit_radio(name, value, Some(d.visibility.as_str()).filter(|v| *v == value).map(|_| value), Msg::Visibility).text_size(FS_UI),
                     container(text(help).size(FS_CAPTION).style(style::text::faint)).padding(iced::Padding { left: S6, ..iced::Padding::ZERO }),
                 ]
                 .spacing(2),
@@ -726,14 +676,14 @@ fn overview<'a>(ch: &'a ChannelInfo, f: &'a super::forms::Follow<super::forms::C
             .push(field(
                 "BITRATE",
                 column![
-                    slider(rules::MIN_BITRATE..=cap, d.bitrate_kbps.clamp(rules::MIN_BITRATE, cap), Msg::Bitrate).style(style::slider::default),
+                    level_slider(rules::MIN_BITRATE..=cap, d.bitrate_kbps.clamp(rules::MIN_BITRATE, cap), Msg::Bitrate),
                     muted(format!("{} kbps", d.bitrate_kbps)),
                 ]
                 .spacing(S1),
             ))
             .push(field(
                 "USER LIMIT",
-                column![slider(0..=rules::MAX_USER_LIMIT, d.user_limit, Msg::UserLimit).style(style::slider::default), muted(rules::user_limit_label(d.user_limit))].spacing(S1),
+                column![level_slider(0..=rules::MAX_USER_LIMIT, d.user_limit, Msg::UserLimit), muted(rules::user_limit_label(d.user_limit))].spacing(S1),
             ))
             .push(field(
                 "RELAY",
@@ -748,12 +698,7 @@ fn access_picker<'a>(state: &'a State, a: &'a Access, on_role: fn(String) -> Msg
     for (role, name) in ACCESS_ROLES {
         let fixed = moderation::access_role_fixed(role);
         roles = roles.push(
-            checkbox(a.has_role(role))
-                .label(name)
-                .on_toggle_maybe((enabled && !fixed).then_some(move |_| on_role(role.to_string())))
-                .size(16)
-                .text_size(FS_UI)
-                .style(style::checkbox::default),
+            kit_checkbox(a.has_role(role)).label(name).on_toggle_maybe((enabled && !fixed).then_some(move |_| on_role(role.to_string()))).text_size(FS_UI),
         );
     }
     let mut members = Column::new().spacing(S2);
@@ -761,12 +706,7 @@ fn access_picker<'a>(state: &'a State, a: &'a Access, on_role: fn(String) -> Msg
         for m in v.members.iter().filter(|m| !m.banned && m.role != "owner" && m.role != "admin") {
             let id = m.root_id.clone();
             members = members.push(
-                checkbox(a.members.contains(&m.root_id))
-                    .label(m.display_name.clone())
-                    .on_toggle_maybe(enabled.then_some(move |_| on_member(id.clone())))
-                    .size(16)
-                    .text_size(FS_UI)
-                    .style(style::checkbox::default),
+                kit_checkbox(a.members.contains(&m.root_id)).label(m.display_name.clone()).on_toggle_maybe(enabled.then_some(move |_| on_member(id.clone()))).text_size(FS_UI),
             );
         }
     }
@@ -787,7 +727,7 @@ fn permissions<'a>(state: &'a State, p: &'a ChannelPage) -> El<'a> {
             ]
             .spacing(S1)
             .width(Length::Fill),
-            toggler(d.private).on_toggle(Msg::AccessPrivate).size(20.0).style(style::toggle::default),
+            toggle(d.private).on_toggle(Msg::AccessPrivate),
         ]
         .spacing(S4)
         .align_y(Alignment::Center),
@@ -816,21 +756,14 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             // The tab list (`server-dialog.tsx`): 40 px tabs, 16 px medium, an accent underline under the open one, and
             // a 1 px line under them all. The underline is as wide as the label (Iced cannot size it to the text).
             let tab = |label: &'static str, t: Tab, on: bool, w: f32| -> El<'a> {
-                let underline = container(Space::new()).width(w).height(2).style(move |th: &iced::Theme| container::Style {
-                    background: on.then(|| Background::Color(Palette::of(th).accent_text)),
-                    ..Default::default()
-                });
-                let label = text(label).size(16).line_height(lh(22.0)).font(fonts::MEDIUM).style(move |th: &iced::Theme| text::Style {
-                    color: Some(if on { Palette::of(th).text_strong } else { Palette::of(th).muted }),
-                });
-                button(column![container(label).height(38).center_y(38), underline]).on_press(Msg::Tab(t)).padding(0).style(|_, _| button::Style::default()).into()
+                let underline = container(Space::new()).width(w).height(2);
+                let underline = if on { underline.style(style::container::patch(|p| p.accent_text, 0)) } else { underline };
+                let label = text(label).size(16).line_height(lh(22.0)).font(fonts::MEDIUM).style(if on { style::text::strong } else { style::text::muted });
+                button_with(column![container(label).height(38).center_y(38), underline], B::Bare).on_press(Msg::Tab(t)).padding(0).into()
             };
             let tabs = column![
                 row![tab("Create server", Tab::Create, !join, 101.0), tab("Join server", Tab::Join, join, 81.0)].spacing(S4),
-                container(Space::new()).width(Length::Fill).height(1).style(|th: &iced::Theme| container::Style {
-                    background: Some(Background::Color(Palette::of(th).border)),
-                    ..Default::default()
-                }),
+                container(Space::new()).width(Length::Fill).height(1).style(style::container::patch(|p| p.border, 0)),
             ];
             let d = dialog("Servers").close(&kit.icons, Msg::DismissDialog).push(tabs);
             if join {
@@ -845,18 +778,11 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     Some(p) => image(p.preview.clone()).width(92).height(92).content_fit(iced::ContentFit::Cover).border_radius(46.0).into(),
                     None => kit.icons.themed(Icon::Camera, 32.0, |p| p.muted).into(),
                 };
-                let tile = container(inner).center(96).style(|th: &iced::Theme| {
-                    let p = Palette::of(th);
-                    container::Style { background: Some(Background::Color(p.elevated)), border: border::rounded(48).width(2).color(p.border_strong), ..Default::default() }
-                });
-                let badge = container(kit.icons.themed(Icon::Plus, 16.0, |p| p.on_accent)).center(28).style(|th: &iced::Theme| {
-                    let p = Palette::of(th);
-                    container::Style { background: Some(Background::Color(p.accent)), border: border::rounded(14).width(2).color(p.chat), ..Default::default() }
-                });
-                let picker = button(stack![tile, container(badge).width(96).height(96).align_right(96).align_bottom(96)])
+                let tile = container(inner).center(96).style(style::container::picture_drop);
+                let badge = container(kit.icons.themed(Icon::Plus, 16.0, |p| p.on_accent)).center(28).style(style::container::plus_badge);
+                let picker = button_with(stack![tile, container(badge).width(96).height(96).align_right(96).align_bottom(96)], B::Bare)
                     .on_press(Msg::Pick(PickFor::NewServerIcon))
-                    .padding(0)
-                    .style(|_, _| button::Style::default());
+                    .padding(0);
                 let form = column![
                     column![
                         text("Customize Your Server").size(FS_HEAD).line_height(lh(24.0)).font(fonts::BOLD).style(style::text::strong),
@@ -867,7 +793,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     column![
                         row![
                             text("SERVER NAME").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
-                            text("*").size(FS_META).font(fonts::SEMIBOLD).style(|th: &iced::Theme| text::Style { color: Some(Palette::of(th).danger_text) }),
+                            text("*").size(FS_META).font(fonts::SEMIBOLD).style(style::text::danger),
                         ]
                         .spacing(S1),
                         modal::input("Server name", &s.name).on_input(Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name"),
@@ -925,24 +851,9 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             // type's icon inside the field, the Private Channel switch, and two buttons sharing the footer.
             let kind_row = |voice: bool, icon: Icon, title: &'static str, desc: &'static str| -> El<'a> {
                 let on = form.voice == voice;
-                let dot = container(if on {
-                    Element::from(container(Space::new()).width(8).height(8).style(|th: &iced::Theme| container::Style {
-                        background: Some(Background::Color(Palette::of(th).text_strong)),
-                        border: border::rounded(4),
-                        ..Default::default()
-                    }))
-                } else {
-                    Space::new().into()
-                })
-                .center(20)
-                .style(move |th: &iced::Theme| {
-                    let p = Palette::of(th);
-                    container::Style {
-                        background: on.then_some(Background::Color(p.accent)),
-                        border: border::rounded(10).width(2).color(if on { p.accent } else { p.faint }),
-                        ..Default::default()
-                    }
-                });
+                let dot = container(if on { Element::from(container(Space::new()).width(8).height(8).style(style::container::patch(|p| p.text_strong, 4))) } else { Space::new().into() })
+                    .center(20)
+                    .style(style::container::radio_mark(on));
                 let head = row![
                     kit.icons.themed(icon, 20.0, |p| p.text_strong),
                     text(title).size(FS_BODY).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong)
@@ -950,19 +861,11 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 .spacing(S2)
                 .align_y(Alignment::Center);
                 let body = column![head, text(desc).size(FS_SM).line_height(lh(17.0)).style(style::text::muted)].spacing(S1);
-                button(row![container(dot).padding(Padding { top: 2.0, ..Padding::ZERO }), body].spacing(S3))
+                button_with(row![container(dot).padding(Padding { top: 2.0, ..Padding::ZERO }), body].spacing(S3), B::Bare)
                     .on_press(Msg::NewChVoice(voice))
                     .padding(S3)
                     .width(Length::Fill)
-                    .style(|th: &iced::Theme, st| {
-                        let p = Palette::of(th);
-                        button::Style {
-                            background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(p.elevated)),
-                            border: border::rounded(8).width(1).color(p.border),
-                            text_color: p.text,
-                            ..Default::default()
-                        }
-                    })
+                    .style(style::button::option_card)
                     .into()
             };
             let heading = |t: &'static str| text(t).size(FS_SM).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong);
@@ -993,7 +896,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     .spacing(S2)
                     .align_y(Alignment::Center),
                     Space::new().width(Length::Fill),
-                    toggler(private).on_toggle_maybe((!form.voice).then_some(Msg::NewChPrivate)).size(20.0).style(style::toggle::default),
+                    toggle(private).on_toggle_maybe((!form.voice).then_some(Msg::NewChPrivate)),
                 ]
                 .spacing(S3)
                 .align_y(Alignment::Center),
@@ -1031,10 +934,8 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 Some(Err(_)) => ("", "Could not create link", None),
                 Some(Ok(l)) => (l.as_str(), "", Some(Msg::Copy(l.clone()))),
             };
-            let field = modal::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(|t, st| {
-                // Read-only, not disabled: the link reads at full strength (`<Input readOnly>`).
-                style::input::default(t, if st == text_input::Status::Disabled { text_input::Status::Active } else { st })
-            });
+            // Read-only, not disabled: the link reads at full strength (`<Input readOnly>`).
+            let field = modal::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(style::input::read_only);
             let mut d = dialog("Invite people")
                 .close(&kit.icons, Msg::DismissDialog)
                 .push(sm_muted("Anyone with this link can join the server. Share it out of band."))
@@ -1064,26 +965,13 @@ fn sm_muted<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
 
 /// A three-row text box (`components/ui/textarea.tsx`, `rows={3}`): 16/22 text, 10 px by 12 px padding, 88 px high.
 fn text_box<'a>(content: &'a text_editor::Content, placeholder: &'a str, on: fn(text_editor::Action) -> Msg) -> El<'a> {
-    text_editor(content)
-        .placeholder(placeholder)
-        .on_action(on)
-        .size(FS_BODY)
-        .line_height(lh(22.0))
-        .padding([10.0, 12.0])
-        .height(88)
-        .style(style::input::editor)
-        .into()
+    text_area(content).placeholder(placeholder).on_action(on).into()
 }
 
 /// A dialog button that takes its share of a footer row (Create Channel's two-column footer).
 fn wide_btn<'a>(label: &'a str, msg: Option<Msg>, kind: B) -> El<'a> {
     let font = if matches!(kind, B::Outline | B::Ghost) { fonts::MEDIUM } else { fonts::SEMIBOLD };
-    button(container(text(label).size(FS_SM).line_height(lh(18.0)).font(font)).center_x(Length::Fill))
-        .on_press_maybe(msg)
-        .padding([11.0, 20.0])
-        .width(Length::Fill)
-        .style(move |t, s| style::button::style(Palette::of(t), kind, s))
-        .into()
+    button_with(container(text(label).size(FS_SM).line_height(lh(18.0)).font(font)).center_x(Length::Fill), kind).on_press_maybe(msg).padding([11.0, 20.0]).width(Length::Fill).into()
 }
 
 /// Screenshots of the area's dialogs for comparing with the web UI, in `target/ui-shots/dialogs/`:

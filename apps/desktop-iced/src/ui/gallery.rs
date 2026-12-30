@@ -248,13 +248,35 @@ impl Gallery {
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
-        let tags = row![        let tags = row![
+        let tags = row![
             atoms::tag(Some(icons.themed(Icon::Lock, 12.0, |p| p.success_text).into()), "End-to-end encrypted", Pill::Success, atoms::TagSize::Md),
             atoms::tag(None, "Direct call", Pill::Muted, atoms::TagSize::Lg),
             atoms::tag(Some(icons.themed(Icon::Check, 14.0, |p| p.success_text).into()), "Approved", Pill::Success, atoms::TagSize::Sm),
             atoms::tag(None, "Waiting", Pill::Rail, atoms::TagSize::Sm),
             container(atoms::select(vec!["System default".to_string(), "USB microphone".into()], Some("System default".to_string()), |_| Msg::Noop).style(style::select::rail)).width(220),
             container(atoms::progress_lg(0.4)).width(160),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+
+        // Batch D: the settings pages' controls (native checkbox and radio, the dropdown box, tiles, swatches, segments).
+        let settings = row![
+            atoms::btn("Remove", Some(Msg::Noop), ButtonKind::DangerOutline),
+            atoms::btn_compact_icon(icons, Icon::RefreshCw, "Refresh", Some(Msg::Noop), ButtonKind::Outline),
+            atoms::btn_compact("Pin", Some(Msg::Noop), ButtonKind::Outline),
+            atoms::native_checkbox(self.check).on_toggle(Msg::Check),
+            atoms::native_radio(1u8, self.radio, Msg::Radio),
+            atoms::dropdown_box(icons, "Standard", Msg::Noop, Length::Shrink),
+            atoms::segment("1 of 2", false, Msg::Noop),
+            atoms::segment("2 of 2", true, Msg::Noop),
+            atoms::tile(icons.themed(Icon::Ban, tokens::ICON, |p| p.muted), true).width(80).height(80).on_press(Msg::Noop),
+            atoms::tile(icons.themed(Icon::Upload, tokens::ICON, |p| p.muted), false).width(80).height(80).on_press(Msg::Noop),
+            atoms::swatch(atoms::gradient(palette::hex_color(0xff4f00), palette::hex_color(0x4f8cff)), atoms::SwatchEdge::Choice { selected: true }, 6.0)
+                .width(80)
+                .height(46)
+                .on_press(Msg::Noop),
+            atoms::swatch(palette::hex_color(0x4f8cff), atoms::SwatchEdge::Ring { selected: true }, 6.0).width(28).height(28).on_press(Msg::Noop),
+            atoms::swatch_box::<Msg>(Some(palette::hex_color(0xd93f00)), atoms::SwatchEdge::Field, tokens::R1).width(64).height(36),
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
@@ -387,6 +409,18 @@ impl Gallery {
             ]
             .width(tokens::MENU_W - 2.0 * tokens::S3),
         );
+        let setting_rows = column![
+            molecules::check_row("Play sounds", self.check, Some(Msg::Check)),
+            molecules::check_row("Ringtone (disabled)", false, None::<fn(bool) -> Msg>),
+            molecules::radio_row("Dark", 0u8, self.radio, Msg::Radio),
+            molecules::radio_row_with("Studio", "No processing, for a good microphone.", 1u8, self.radio, Msg::Radio),
+            molecules::NavRow::new("Voice & Video", Msg::Noop).lead(icons.themed(Icon::Mic, tokens::ICON_SM, |p| p.text_strong)).selected(true).height(36.0).padding([0.0, 10.0]),
+            molecules::NavRow::new("Members", Msg::Noop),
+            molecules::NavRow::new("Leave Server", Msg::Noop).danger(),
+            molecules::banner(atoms::body("Careful — you have unsaved changes!"), vec![atoms::btn("Save Changes", Some(Msg::Noop), ButtonKind::Primary).into()]),
+        ]
+        .spacing(tokens::S1)
+        .width(420);
         // Batch E: the shell's molecules (group picture, split button, error strip, collapsible header, find trigger,
         // count tabs).
         let faces = |a: &'static str, b: &'static str| [Some(molecules::Face { seed: a, name: a, picture: None }), Some(molecules::Face { seed: b, name: b, picture: None })];
@@ -459,6 +493,7 @@ impl Gallery {
             area,
             calls,
             tags,
+            settings,
             shell,
             people,
             choice,
@@ -469,6 +504,7 @@ impl Gallery {
             copy,
             bullets,
             row![heads, menu_rows, cards].spacing(tokens::S6).align_y(Alignment::Start),
+            setting_rows,
             shell_molecules,
             strip,
             row![list_rows, tabs].spacing(tokens::S6).align_y(Alignment::Start),

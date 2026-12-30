@@ -6,26 +6,20 @@ use dissent_ui_model::disclaimer::{self, Block};
 use dissent_ui_model::format::{self, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
 use dissent_ui_model::settings::{self as rules, IpChoice, METER_BARS, SCALE_MAX, SCALE_MIN};
 use dissent_ui_model::ui_prefs::{Density, Look, NotifyContent, UiPrefs, FONT_SCALES, VOLUME_STEP};
-use iced::widget::{button, column, container, row, slider, text, Column, Row, Space};
-use iced::{Alignment, Background, Element, Length};
+use iced::widget::{column, container, row, text, Column, Row, Space};
+use iced::{Alignment, Element, Length};
 
 use super::parts::{self, btn, check, field, heading, hint, line, list, list_row, radio_row, radio_with, select, Kind, Part};
 use super::{account, devices, network, pages, privacy, voice, Msg, Page, Select, ShellEdit, State};
 use crate::areas::Cx;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{self, Layer};
-use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R1, R2, S1, S10, S2, S3, S4, S5, S6};
-use crate::ui::{fonts, style, Avatar, AvatarSize, Kit, Palette};
-
-/// The page column's widest.
-pub const PAGE_MAX_W: f32 = 740.0;
-/// The section list's width, right-aligned in its column.
-pub const NAV_W: f32 = 232.0;
-/// The nav column and the page column share the window as the web UI's 560 px and the rest do at 1600 px wide.
-const NAV_PORTION: u16 = 70;
-const PAGE_PORTION: u16 = 123;
-/// The space above the search field, the title and the close button (`pt-[60px]`).
-const TOP: f32 = 60.0;
+use crate::ui::atoms::{button_with, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
+use crate::ui::molecules::NavRow;
+use crate::ui::palette::{hex_color, rgb8};
+use crate::ui::templates::settings_window;
+use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
+use crate::ui::{fonts, style, Avatar, AvatarSize, Kit};
 
 /// The disclaimer shipped with the app, shown read-only from About.
 pub const DISCLAIMER: &str = include_str!("../../../../../DISCLAIMER.md");
@@ -35,11 +29,8 @@ type E<'a> = Element<'a, Msg>;
 pub fn view<'a>(s: &'a State, cx: &Cx<'a>, kit: &'a Kit) -> E<'a> {
     let icons = &kit.icons;
     let Some(page) = s.page() else { return Space::new().into() };
-    let base = row![nav(s, page, icons), content(s, page, cx, icons), close(icons)].height(Length::Fill);
-    let base = container(base).width(Length::Fill).height(Length::Fill).style(|t: &iced::Theme| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.rail)), text_color: Some(p.text), ..Default::default() }
-    });
+    let title = text(page.label()).size(FS_TITLE).line_height(lh(30.0)).font(fonts::BOLD).style(style::text::strong);
+    let base = settings_window(icons, nav(s, page, icons), title.into(), page_view(s, page, cx, icons), Msg::Close);
     let mut layers: Vec<Layer<'a, Msg>> = Vec::new();
     if s.disclaimer_open() {
         layers.push(disclaimer_layer(icons));
@@ -50,24 +41,9 @@ pub fn view<'a>(s: &'a State, cx: &Cx<'a>, kit: &'a Kit) -> E<'a> {
     modal::host(base, layers)
 }
 
-/// The search field over the section list: the rail's fill and a faint white edge (`bg-rail border-white/[0.06]`).
-fn search_style(t: &iced::Theme, status: iced::widget::text_input::Status) -> iced::widget::text_input::Style {
-    let p = Palette::of(t);
-    let mut st = style::input::style(p, status);
-    st.background = Background::Color(p.rail);
-    if !matches!(status, iced::widget::text_input::Status::Focused { .. }) {
-        st.border.color = iced::Color { a: 0.06, ..iced::Color::WHITE };
-    }
-    st
-}
-
-fn nav<'a>(s: &'a State, page: Page, icons: &Icons) -> E<'a> {
-    let search = iced::widget::text_input("Search", s.query())
-        .on_input(Msg::Search)
-        .padding([0.0, S3])
-        .size(FS_SM)
-        .line_height(text::LineHeight::Absolute(40.into()))
-        .style(search_style);
+/// The search field and the section rows (`bg-rail border-white/[0.06]` search, 36 px rows).
+fn nav<'a>(s: &'a State, page: Page, icons: &Icons) -> Column<'a, Msg> {
+    let search = input("Search", s.query()).on_input(Msg::Search).padding([0.0, S3]).size(FS_SM).line_height(lh(40.0)).style(style::input::settings_search);
     let mut col = Column::new().push(search).push(Space::new().height(S3));
     col = col.push(
         container(text("YOU").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted)).height(32).padding([0.0, 10.0]).align_y(Alignment::Center),
@@ -78,53 +54,10 @@ fn nav<'a>(s: &'a State, page: Page, icons: &Icons) -> E<'a> {
     }
     for p in found {
         let on = p == page;
-        let label = row![
-            icons.themed(p.icon(), ICON_SM, move |c| if on { c.text_strong } else { c.muted }),
-            text(p.label()).size(FS_UI).font(fonts::MEDIUM),
-        ]
-        .spacing(S2)
-        .align_y(Alignment::Center);
-        let label = container(label).height(Length::Fill).align_y(Alignment::Center);
-        col = col.push(button(label).padding([0.0, 10.0]).height(36).width(Length::Fill).style(style::button::row(on)).on_press(Msg::Nav(p)));
+        let glyph = icons.themed(p.icon(), ICON_SM, move |c| if on { c.text_strong } else { c.muted });
+        col = col.push(NavRow::new(p.label(), Msg::Nav(p)).lead(glyph).selected(on).height(36.0).padding([0.0, 10.0]));
     }
-    let list = container(col.width(NAV_W)).width(Length::Fill).align_x(Alignment::End).padding(iced::Padding { top: TOP, right: S4, bottom: S6, left: S4 });
-    container(crate::ui::scroll(list))
-        .width(Length::FillPortion(NAV_PORTION))
-        .height(Length::Fill)
-        .style(|t: &iced::Theme| container::Style { background: Some(Background::Color(Palette::of(t).sidebar)), ..Default::default() })
-        .into()
-}
-
-/// The round close button: a 2 px faint ring, a muted X that turns strong on hover.
-fn close_style(t: &iced::Theme, status: button::Status) -> button::Style {
-    let p = Palette::of(t);
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        background: hovered.then_some(Background::Color(p.hover)),
-        text_color: if hovered { p.text_strong } else { p.muted },
-        border: iced::Border { color: p.faint, width: 2.0, radius: 20.0.into() },
-        ..Default::default()
-    }
-}
-
-fn close<'a>(icons: &Icons) -> E<'a> {
-    let glyph = container(icons.themed(Icon::X, 18.0, |p| p.muted)).center(Length::Fill);
-    let x = button(glyph).width(40).height(40).padding(0).style(close_style).on_press(Msg::Close);
-    container(column![x, text("ESC").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted)].spacing(6).align_x(Alignment::Center))
-        .padding(iced::Padding { top: TOP, right: S4, bottom: 0.0, left: 0.0 })
-        .into()
-}
-
-fn content<'a>(s: &'a State, page: Page, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
-    let title = text(page.label()).size(FS_TITLE).line_height(text::LineHeight::Absolute(30.into())).font(fonts::BOLD).style(style::text::strong);
-    let body = page_view(s, page, cx, icons);
-    let col = column![title, body].spacing(S6).max_width(PAGE_MAX_W);
-    let padded = container(col).width(Length::Fill).padding(iced::Padding { top: TOP, right: S10, bottom: S10, left: S10 });
-    container(crate::ui::scroll(padded))
-        .width(Length::FillPortion(PAGE_PORTION))
-        .height(Length::Fill)
-        .style(|t: &iced::Theme| container::Style { background: Some(Background::Color(Palette::of(t).chat)), ..Default::default() })
-        .into()
+    col
 }
 
 fn page_view<'a>(s: &'a State, page: Page, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
@@ -225,9 +158,8 @@ fn account_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     }
     let mut banner_col = column![grid].spacing(S3).max_width(440);
     if me.banner.is_some() || me.banner_preset.is_some() {
-        let remove = button(text("Remove Banner").size(FS_UI).font(fonts::MEDIUM).style(style::text::danger))
+        let remove = button_with(text("Remove Banner").size(FS_UI).font(fonts::MEDIUM).style(style::text::danger), ButtonKind::Link)
             .padding(0)
-            .style(style::button::link)
             .on_press_maybe((!busy).then(|| am(account::Msg::ClearBanner)));
         banner_col = banner_col.push(remove);
     }
@@ -391,25 +323,13 @@ fn address_row<'a>(icons: &Icons, label: &'static str, full: String) -> E<'a> {
 }
 
 /// A decoration tile: an 80 px square on the elevated fill, a muted glyph; the chosen one has an accent ring.
-fn deco_tile<'a>(icons: &Icons, icon: Option<Icon>, label: Option<String>, on: bool, tip: &'a str, press: Option<Msg>) -> E<'a> {
+fn deco_tile<'a>(icons: &Icons, icon: Option<Icon>, label: Option<String>, on: bool, name: &'a str, press: Option<Msg>) -> E<'a> {
     let face: E<'a> = match (icon, label) {
         (Some(i), _) => icons.themed(i, ICON, |p| p.muted).into(),
         (None, Some(l)) => text(l).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).into(),
         (None, None) => Space::new().into(),
     };
-    let b = button(container(face).center(Length::Fill)).width(80).height(80).padding(0).on_press_maybe(press).style(move |t: &iced::Theme, st| tile_style(t, st, on));
-    crate::ui::popover::tip(b, tip, crate::ui::popover::TipPosition::Top)
-}
-
-fn tile_style(t: &iced::Theme, status: button::Status, on: bool) -> button::Style {
-    let p = Palette::of(t);
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        background: Some(Background::Color(p.elevated)),
-        text_color: if hovered { p.text_strong } else { p.muted },
-        border: iced::Border { color: if on { p.accent } else { p.border }, width: if on { 2.0 } else { 1.0 }, radius: R2.into() },
-        ..Default::default()
-    }
+    tip(tile(face, on).width(80).height(80).on_press_maybe(press), name, TipPosition::Top)
 }
 
 /// The banner grid's Upload Image tile: the picture when there is one, otherwise a glyph and the words.
@@ -421,40 +341,18 @@ fn banner_upload_tile<'a>(icons: &Icons, picture: Option<&iced::widget::image::H
             .align_x(Alignment::Center)
             .into(),
     };
-    let b = button(container(face).center(Length::Fill)).width(Length::Fill).height(46).padding(0).on_press_maybe(press).style(move |t: &iced::Theme, st| tile_style(t, st, on));
-    crate::ui::popover::tip(b, "Upload Image", crate::ui::popover::TipPosition::Top)
+    tip(tile(face, on).width(Length::Fill).height(46).on_press_maybe(press), "Upload Image", TipPosition::Top)
 }
 
-fn rgb(c: u32) -> iced::Color {
-    iced::Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
+/// A banner preset: its gradient, a 1 px border or the accent ring when chosen, 6 px corners.
 fn preset_swatch<'a>(name: &'a str, top: u32, bottom: u32, on: bool, press: Option<Msg>) -> E<'a> {
-    let fill = iced::gradient::Linear::new(std::f32::consts::PI).add_stop(0.0, rgb(top)).add_stop(1.0, rgb(bottom));
-    let face = container(Space::new()).width(Length::Fill).height(46).style(move |t: &iced::Theme| {
-        let p = Palette::of(t);
-        container::Style {
-            background: Some(Background::Gradient(fill.into())),
-            border: iced::Border { color: if on { p.accent } else { p.border }, width: if on { 2.0 } else { 1.0 }, radius: 6.0.into() },
-            ..Default::default()
-        }
-    });
-    crate::ui::popover::tip(button(face).padding(0).style(style::button::ghost).on_press_maybe(press), name, crate::ui::popover::TipPosition::Top)
+    let fill = gradient(hex_color(top), hex_color(bottom));
+    tip(swatch(fill, SwatchEdge::Choice { selected: on }, 6.0).width(Length::Fill).height(46).on_press_maybe(press), name, TipPosition::Top)
 }
 
+/// The colour a profile colour's field holds, beside it (none while the field holds no colour).
 fn colour_swatch<'a>(c: Option<[u8; 3]>) -> E<'a> {
-    container(Space::new())
-        .width(64)
-        .height(36)
-        .style(move |t: &iced::Theme| {
-            let p = Palette::of(t);
-            container::Style {
-                background: c.map(|[r, g, b]| Background::Color(iced::Color::from_rgb8(r, g, b))),
-                border: iced::Border { color: p.input_border, width: 1.0, radius: R1.into() },
-                ..Default::default()
-            }
-        })
-        .into()
+    swatch_box(c.map(rgb8), SwatchEdge::Field, crate::ui::tokens::R1).width(64).height(36).into()
 }
 
 // ---- recovery ----
@@ -496,11 +394,7 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
                 }
             }
         };
-        col = col.push(container(inner).padding(S2).width(Length::Fill).style(|t: &iced::Theme| container::Style {
-            background: Some(Background::Color(Palette::of(t).sidebar)),
-            border: iced::border::rounded(R2),
-            ..Default::default()
-        }));
+        col = col.push(container(inner).padding(S2).width(Length::Fill).style(style::container::patch(|p| p.sidebar, R2)));
     }
     let rows: Vec<E<'a>> = r
         .guardians
@@ -523,13 +417,11 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
             container(line).padding([0.0, S2]).height(56).align_y(Alignment::Center).into()
         })
         .collect();
-    col = col.push(container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(parts::panel_style));
+    col = col.push(container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(style::container::panel_row));
     let count = r.guardians.len().max(1);
     let choices: Vec<E<'a>> = (1..=count)
         .map(|n| {
-            let on = n == r.threshold;
-            let label = container(text(format!("{n} of {count}")).size(FS_BODY).font(fonts::SEMIBOLD)).center(Length::Fill);
-            button(label).height(44).width(112).padding([0.0, S4]).style(move |t: &iced::Theme, st| threshold_style(t, st, on)).on_press(rm(R::Threshold(n))).into()
+            segment(format!("{n} of {count}"), n == r.threshold, rm(R::Threshold(n))).into()
         })
         .collect();
     let gap = || -> E<'a> { Space::new().height(S2).into() };
@@ -551,7 +443,7 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
         )
         .padding([14.0, S4])
         .width(Length::Fill)
-        .style(parts::panel_style),
+        .style(style::container::panel_row),
     );
     col = col.push(gap());
     col = col.push(parts::block(
@@ -586,18 +478,6 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
     col.into()
 }
 
-/// A "n of m" choice: a strong edge; the chosen one an accent edge on an accent wash.
-fn threshold_style(t: &iced::Theme, status: button::Status, on: bool) -> button::Style {
-    let p = Palette::of(t);
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    button::Style {
-        background: if on { Some(Background::Color(iced::Color::from_rgba8(255, 79, 0, 0.18))) } else { hovered.then_some(Background::Color(p.hover)) },
-        text_color: p.text_strong,
-        border: iced::Border { color: if on { p.accent_text } else { p.border_strong }, width: 1.0, radius: R2.into() },
-        ..Default::default()
-    }
-}
-
 // ---- devices ----
 
 fn devices_page<'a>(d: &'a devices::State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
@@ -623,7 +503,7 @@ fn devices_page<'a>(d: &'a devices::State, cx: &Cx<'a>, icons: &'a Icons) -> E<'
                     container(r).padding([0.0, S2]).height(56).align_y(Alignment::Center).into()
                 })
                 .collect();
-            container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(parts::panel_style).into()
+            container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(style::container::panel_row).into()
         }
     };
     let has = cx.services.is_some();
@@ -827,18 +707,7 @@ fn inbox_page<'a>(i: &'a pages::Inbox, icons: &'a Icons) -> E<'a> {
                 _ => format!("Hold messages for {name}"),
             };
             let root = root.clone();
-            rows.push(
-                container(iced::widget::checkbox(hosted.is_some())
-                    .label(label)
-                    .size(20)
-                    .spacing(S3)
-                    .text_size(FS_BODY)
-                    .on_toggle_maybe((!at_cap).then_some(move |on| Msg::Inbox(I::HostFor(root.clone(), on))))
-                    .style(parts::native_check))
-                .height(32)
-                .align_y(Alignment::Center)
-                .into(),
-            );
+            rows.push(parts::check_row(label, hosted.is_some(), (!at_cap).then_some(move |on| Msg::Inbox(I::HostFor(root.clone(), on)))));
         }
         blocks.push((Some("Hold messages for others"), rows));
     }
@@ -916,7 +785,7 @@ fn sounds_page<'a>(s: &'a State) -> E<'a> {
     shown.push(hint("Notifications can show on the lock screen and stay in the system's notification history. Reminders follow this too."));
     let volume = parts::level_row(
         "Level",
-        slider(0..=100u8, snd.volume, move |v| with(dissent_ui_model::ui_prefs::Sounds { volume: v, ..snd })).step(VOLUME_STEP).style(style::slider::default).width(Length::Fill),
+        level_slider(0..=100u8, snd.volume, move |v| with(dissent_ui_model::ui_prefs::Sounds { volume: v, ..snd })).step(VOLUME_STEP).width(Length::Fill),
         format!("{}%", snd.volume),
     );
     parts::page(
@@ -969,7 +838,7 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     blocks.push((Some("Devices"), vec![devices]));
 
     let volume = |label: &'a str, value: u32, f: fn(u32) -> V| -> E<'a> {
-        parts::level_row(label, slider(0..=MAX_VOLUME, value, move |x| Msg::Voice(f(x))).style(style::slider::default).width(Length::Fill), format!("{value}%"))
+        parts::level_row(label, level_slider(0..=MAX_VOLUME, value, move |x| Msg::Voice(f(x))).width(Length::Fill), format!("{value}%"))
     };
     blocks.push((
         Some("Volume"),
@@ -982,20 +851,12 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     let db = if v.running { v.db } else { rules::SILENT_DB };
     let lit = rules::lit_bars(db);
     let bars = (0..METER_BARS).map(|i| {
-        let on = i < lit;
-        container(Space::new())
-            .width(Length::Fill)
-            .height(22)
-            .style(move |t: &iced::Theme| {
-                let p = Palette::of(t);
-                container::Style { background: Some(Background::Color(if on { p.success } else { p.input_border })), border: iced::border::rounded(1), ..Default::default() }
-            })
-            .into()
+        let bar = if i < lit { style::container::patch(|p| p.success, 1) } else { style::container::patch(|p| p.input_border, 1) };
+        container(Space::new()).width(Length::Fill).height(22).style(bar).into()
     });
-    let test = button(container(text(if v.testing { "Stop Mic Test" } else { "Mic Test" }).size(FS_UI).font(fonts::SEMIBOLD)).height(Length::Fill).align_y(Alignment::Center))
+    let test = button_with(container(text(if v.testing { "Stop Mic Test" } else { "Mic Test" }).size(FS_UI).font(fonts::SEMIBOLD)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
         .height(36)
         .padding([0.0, S4])
-        .style(style::button::outline)
         .on_press_maybe(v.running.then(|| vm(V::ToggleTest)));
     mic.push(row![test, Row::with_children(bars).spacing(2).width(Length::Fill)].spacing(S3).align_y(Alignment::Center).into());
     if let Some(e) = v.error.as_deref() {
@@ -1055,22 +916,16 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     let lit = (rules::level_position(db) * 100.0).round() as u16;
     let mut level = Row::new().width(Length::Fill).height(Length::Fill);
     if lit > 0 {
-        level = level.push(container(Space::new()).width(Length::FillPortion(lit)).height(Length::Fill).style(|t: &iced::Theme| container::Style {
-            background: Some(Background::Color(Palette::of(t).success)),
-            ..Default::default()
-        }));
+        level = level.push(container(Space::new()).width(Length::FillPortion(lit)).height(Length::Fill).style(style::container::patch(|p| p.success, 0)));
     }
     if lit < 100 {
         level = level.push(Space::new().width(Length::FillPortion(100 - lit)));
     }
-    let track = container(level).height(8).width(Length::Fill).clip(true).style(|t: &iced::Theme| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.input)), border: iced::Border { color: p.input_border, width: 1.0, radius: 4.0.into() }, ..Default::default() }
-    });
+    let track = container(level).height(8).width(Length::Fill).clip(true).style(style::container::level_track);
     let sens_slider = if auto {
-        slider(SCALE_MIN..=SCALE_MAX, shown, |_| Msg::Dismiss).style(sensitivity_slider)
+        level_slider(SCALE_MIN..=SCALE_MAX, shown, |_| Msg::Dismiss).style(style::slider::over_meter)
     } else {
-        slider(SCALE_MIN..=SCALE_MAX, set.threshold_db.round(), |x| Msg::Voice(V::Threshold(x))).step(1.0f32).style(sensitivity_slider)
+        level_slider(SCALE_MIN..=SCALE_MAX, set.threshold_db.round(), |x| Msg::Voice(V::Threshold(x))).step(1.0f32).style(style::slider::over_meter)
     };
     let meter = iced::widget::stack![container(track).height(32).center_y(32), container(sens_slider).height(32).center_y(32)].height(32);
     parts_list.push(Part::Block(
@@ -1092,18 +947,10 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
         let binding = v.binding;
         let label = if binding { "Press a key (Esc cancels)".to_string() } else { rules::key_label(set.ptt_key.as_deref()) };
         ptt.push(
-            button(container(text(label).size(FS_UI).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center))
+            button_with(container(text(label).size(FS_UI).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Bare)
                 .height(32)
                 .padding([0.0, S3])
-                .style(move |t: &iced::Theme, _| {
-                    let p = Palette::of(t);
-                    button::Style {
-                        background: Some(Background::Color(p.input)),
-                        text_color: if binding { p.accent_text } else { p.text_strong },
-                        border: iced::Border { color: if binding { p.accent } else { p.input_border }, width: 1.0, radius: R2.into() },
-                        ..Default::default()
-                    }
-                })
+                .style(style::button::key_bind(binding))
                 .on_press(vm(if binding { V::BindCancel } else { V::Bind }))
                 .into(),
         );
@@ -1111,15 +958,6 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     ptt.push(hint("Hold the key to talk. It works while Dissent is in the background."));
     parts_list.push(Part::Block(Some("Push to Talk"), ptt));
     parts::page(parts_list, S6)
-}
-
-/// The sensitivity's slider: no rail of its own (the level track shows under it), a strong round handle.
-fn sensitivity_slider(t: &iced::Theme, status: slider::Status) -> slider::Style {
-    let p = Palette::of(t);
-    let mut st = style::slider::default(t, status);
-    st.rail.backgrounds = (Background::Color(iced::Color::TRANSPARENT), Background::Color(iced::Color::TRANSPARENT));
-    st.handle.background = Background::Color(p.text_strong);
-    st
 }
 
 // ---- keybinds ----
@@ -1183,17 +1021,10 @@ fn downloads_page<'a>(s: &'a State, icons: &'a Icons) -> E<'a> {
             Ok(_) if upload => small("A server can set a lower limit for what its members share.".into()),
             Ok(_) => small("Larger files never download on their own. You can still choose to download one.".into()),
         };
-        let input = iced::widget::text_input("10", &f.text)
-            .on_input(move |v| Msg::Downloads(Dl::Text(upload, v)))
-            .padding([0.0, S3])
-            .size(FS_UI)
-            .line_height(text::LineHeight::Absolute(30.into()))
-            .style(style::input::default)
-            .width(112);
-        let save = button(container(text("Save").size(FS_SM).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center))
+        let input = input("10", &f.text).on_input(move |v| Msg::Downloads(Dl::Text(upload, v))).padding([0.0, S3]).line_height(lh(30.0)).width(112);
+        let save = button_with(container(text("Save").size(FS_SM).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
             .height(32)
             .padding([0.0, S5])
-            .style(style::button::outline)
             .on_press_maybe(f.changed(saved).then(|| dlm(Dl::SaveLimit(upload))));
         column![
             label(name),
@@ -1480,7 +1311,7 @@ fn disclaimer_layer<'a>(icons: &Icons) -> Layer<'a, Msg> {
         });
     }
     let body = container(crate::ui::scroll(col.padding([0.0, S2]))).height(420);
-    let close = button(text("Close").font(fonts::SEMIBOLD).size(14)).padding([10.0, 20.0]).style(style::button::primary).on_press(Msg::Disclaimer(false));
+    let close = button_with(text("Close").font(fonts::SEMIBOLD).size(14), ButtonKind::Primary).padding([10.0, 20.0]).on_press(Msg::Disclaimer(false));
     let d = modal::dialog(disclaimer::TITLE).push(body).action(close).close(icons, Msg::Disclaimer(false)).wide();
     Layer::new(d, Some(Msg::Disclaimer(false)))
 }

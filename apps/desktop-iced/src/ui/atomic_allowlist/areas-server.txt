@@ -1,4 +1,0 @@
-# Atomic Design allowlist (docs/design/21-atomic-ui.md): `<rule> <path> <count>`, today's offenders only.
-# Lower a count as a file moves to atoms and molecules; remove the line at zero. Never raise one.
-raw areas/server/view.rs 60
-colour areas/server/view.rs 2

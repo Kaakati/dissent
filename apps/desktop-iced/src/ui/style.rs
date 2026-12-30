@@ -37,6 +37,8 @@ pub mod button {
         Ghost,
         /// Danger fill, white label.
         Danger,
+        /// An outline in the danger colour: danger edge and label, the danger tint on hover (Remove, Import phrase).
+        DangerOutline,
         /// A 32 px square icon button: muted glyph, hover tint.
         Icon,
         /// Link-coloured text, no box.
@@ -119,6 +121,7 @@ pub mod button {
             Button::Danger => (Some(if hovered { p.danger_hover } else { p.danger }), p.on_accent, None, R2),
             Button::Secondary => (Some(if hovered { p.elevated_hover } else { p.elevated }), p.text_strong, None, R2),
             Button::Outline => (hovered.then_some(p.hover), p.text_strong, Some(p.border_strong), R2),
+            Button::DangerOutline => (hovered.then_some(p.danger_tint), p.danger_text, Some(p.danger_text), R2),
             Button::Ghost => (hovered.then_some(p.hover), if hovered { p.text } else { p.muted }, None, R2),
             Button::Icon => (hovered.then_some(p.hover), if hovered { p.text } else { p.muted }, None, R1),
             Button::Link => (None, if hovered { p.link_hover } else { p.link }, None, 0.0),
@@ -573,6 +576,26 @@ pub mod checkbox {
             text_color: Some(alpha(p.text_strong)),
         }
     }
+
+    /// The web UI's native checkbox with `accent-color` (the settings pages): a grey filled box; accent with a white
+    /// tick when on. Use with `.size(20)`.
+    pub fn native(theme: &Theme, status: Status) -> Style {
+        use super::super::palette::{NATIVE_EDGE, NATIVE_FILL, NATIVE_ON};
+        let p = Palette::of(theme);
+        let (on, hovered, disabled) = match status {
+            Status::Active { is_checked } => (is_checked, false, false),
+            Status::Hovered { is_checked } => (is_checked, true, false),
+            Status::Disabled { is_checked } => (is_checked, false, true),
+        };
+        let alpha = |c: Color| if disabled { dim(c) } else { c };
+        let fill = if on { if hovered { p.accent_hover } else { p.accent } } else { NATIVE_FILL };
+        Style {
+            background: Background::Color(alpha(fill)),
+            icon_color: alpha(NATIVE_ON),
+            border: Border { color: alpha(if on { fill } else if hovered { p.muted } else { NATIVE_EDGE }), width: 1.0, radius: 3.0.into() },
+            text_color: Some(alpha(p.text_strong)),
+        }
+    }
 }
 
 pub mod radio {
@@ -597,6 +620,24 @@ pub mod radio {
 
     pub fn default(theme: &Theme, status: Status) -> Style {
         style(Palette::of(theme), status)
+    }
+
+    /// The web UI's native radio (the settings pages): a grey filled disc; chosen, an accent ring, a white gap and an
+    /// accent dot. Use with `.size(20)`.
+    pub fn native(theme: &Theme, status: Status) -> Style {
+        use super::super::palette::{NATIVE_EDGE, NATIVE_FILL, NATIVE_ON};
+        let p = Palette::of(theme);
+        let (on, hovered) = match status {
+            Status::Active { is_selected } => (is_selected, false),
+            Status::Hovered { is_selected } => (is_selected, true),
+        };
+        Style {
+            background: Background::Color(if on { NATIVE_ON } else { NATIVE_FILL }),
+            dot_color: p.accent,
+            border_width: if on { 1.5 } else { 1.0 },
+            border_color: if on { p.accent } else if hovered { p.muted } else { NATIVE_EDGE },
+            text_color: Some(p.text_strong),
+        }
     }
 }
 
@@ -625,6 +666,15 @@ pub mod slider {
 
     pub fn default(theme: &Theme, status: Status) -> Style {
         style(Palette::of(theme), status)
+    }
+
+    /// A handle with no rail of its own, over a level meter that shows under it (Input Sensitivity).
+    pub fn over_meter(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        let mut st = style(p, status);
+        st.rail.backgrounds = (Background::Color(Color::TRANSPARENT), Background::Color(Color::TRANSPARENT));
+        st.handle.background = Background::Color(p.text_strong);
+        st
     }
 }
 
@@ -880,6 +930,36 @@ pub mod container {
     /// A toast: like a menu panel.
     pub fn toast(theme: &Theme) -> Style {
         menu(theme)
+    }
+
+    /// A level meter's track (Input Sensitivity): the field fill and edge, 4 px corners.
+    pub fn level_track(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.input), border: Border { color: p.input_border, width: 1.0, radius: 4.0.into() }, ..Default::default() }
+    }
+
+    /// A round picture drop (Create server's icon): elevated fill, a 2 px strong ring.
+    pub fn picture_drop(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.elevated), border: border::rounded(48).width(2).color(p.border_strong), ..Default::default() }
+    }
+
+    /// The accent "+" badge on a picture drop's corner: accent fill, a 2 px ring in the dialog's colour.
+    pub fn plus_badge(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.accent), border: border::rounded(14).width(2).color(p.chat), ..Default::default() }
+    }
+
+    /// An option card's radio mark (Create Channel): a 2 px faint ring; chosen, accent filled.
+    pub fn radio_mark(selected: bool) -> impl Fn(&Theme) -> Style {
+        move |theme| {
+            let p = Palette::of(theme);
+            Style {
+                background: selected.then_some(Background::Color(p.accent)),
+                border: border::rounded(10).width(2).color(if selected { p.accent } else { p.faint }),
+                ..Default::default()
+            }
+        }
     }
 
     /// The ink well a call's stage sits in: ink fill, 8 px corners.
