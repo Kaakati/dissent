@@ -287,6 +287,12 @@ impl App {
             Message::FirstRun(msg) => with_cx!(self, cx => self.first_run.update(msg, &cx).map(Message::FirstRun)),
             Message::Recovery(recovery::Msg::Out(out)) => self.recovery_out(out),
             Message::Recovery(msg) => with_cx!(self, cx => self.recovery.update(msg, &cx).map(Message::Recovery)),
+            // The update dialog's portable button: the release page, through the external-link confirm.
+            Message::Updates(crate::areas::updates::Msg::ReleasePage) => {
+                self.updates.dialog = None;
+                let href = dissent_app::updates::RELEASES_PAGE.to_string();
+                self.update(Message::Dialogs(dialogs::Msg::OpenLink { label: href.clone(), href }))
+            }
             Message::Updates(msg) => {
                 let was_failed = matches!(self.updates.phase, crate::areas::updates::Phase::Failed(_));
                 let task = with_cx!(self, cx => self.updates.update(msg, &cx).map(Message::Updates));

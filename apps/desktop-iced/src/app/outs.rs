@@ -37,7 +37,7 @@ impl App {
             }
             // The header shows the button only while a found update is held, so this installs that one.
             chat::Out::ViewUpdate => match self.settings.updates.found.clone() {
-                Some(info) => self.settings_out(settings::Out::ViewUpdate(info)),
+                Some(info) => self.update(Message::Updates(crate::areas::updates::Msg::OpenDialog(info))),
                 None => Task::none(),
             },
             chat::Out::StartCall { video } => match (video, calls::Place::of_route(&self.store.route)) {
@@ -134,20 +134,9 @@ impl App {
                 Some(s) => Task::perform(async move { dissent_app::updates::check(&s).await.map_err(|e| e.to_string()) }, Message::UpdateChecked),
                 None => Task::done(Message::UpdateChecked(Err("Update checks need a profile.".into()))),
             },
-            settings::Out::ViewUpdate(info) => match crate::areas::updates::can_install() {
-                // Downloaded and checked against the release key off the UI thread; the app restarts into it.
-                Ok(_) if !self.updates.busy() => {
-                    let note = self.toast(ToastKind::Info, format!("Downloading Dissent {}…", info.version));
-                    Task::batch([note, self.update(Message::Updates(crate::areas::updates::Msg::Install))])
-                }
-                Ok(_) => self.toast(ToastKind::Info, self.updates.status().unwrap_or_else(|| "The update is already on its way.".into())),
-                // Portable copies and source builds update by hand from the releases page.
-                Err(why) => {
-                    let note = self.toast(ToastKind::Info, why);
-                    let href = dissent_app::updates::RELEASES_PAGE.to_string();
-                    Task::batch([note, self.update(Message::Dialogs(dialogs::Msg::OpenLink { label: href.clone(), href }))])
-                }
-            },
+            // The update dialog (`update-dialog.tsx`): Update and restart, or the release page for a copy that can't
+            // update itself.
+            settings::Out::ViewUpdate(info) => self.update(Message::Updates(crate::areas::updates::Msg::OpenDialog(info))),
             settings::Out::OpenLink(href) => self.update(Message::Dialogs(dialogs::Msg::OpenLink { label: href.clone(), href })),
             settings::Out::RecoverAccount => self.update(Message::Recovery(recovery::Msg::OpenRecover { start: String::new() })),
             settings::Out::OpenRecoveryLink(link) => self.update(Message::Recovery(recovery::Msg::OpenLink(link))),

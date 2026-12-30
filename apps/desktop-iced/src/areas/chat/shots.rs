@@ -130,7 +130,7 @@ fn shot(s: &State, name: &str) {
 /// `update` says one is ready.
 fn shot_with(s: &State, name: &str, update: bool) {
     let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
-    let chrome = super::Chrome { members_open: members, update_ready: update, calls: true, ..Default::default() };
+    let chrome = super::Chrome { members_open: members, update: update.then_some("0.1.50"), calls: true, ..Default::default() };
     let kit = Kit::default();
     let images = avatar_cache();
     let chrome = super::Chrome { images: Some(&images), ..chrome };
@@ -255,4 +255,19 @@ fn pictures() {
     b.attachments = vec![file("z", "schematics.zip", 8_000_000, "application/zip", "available"), file("y", "bom.csv", 4_000, "text/csv", "available")];
     let s = state(channel(), "general", vec![a, b], false);
     shot(&s, "iced-pictures");
+}
+
+/// The header's update button shows the found version and asks the app to open the update dialog.
+#[test]
+fn the_header_update_button_asks_for_the_update_dialog() {
+    let s = state(channel(), "general", vec![msg("a", MAYA, "Maya", today(9, 27), "hello")], true);
+    let kit = Kit::default();
+    let chrome = super::Chrome { update: Some("0.1.50"), ..Default::default() };
+    let mut ui = iced_test::simulator(super::view::pane(&s, &kit, chrome));
+    ui.click(super::view::update_button_id()).expect("the update button shows");
+    let msgs: Vec<super::Msg> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, super::Msg::Out(super::Out::ViewUpdate))), "{msgs:?}");
+    let s2 = state(channel(), "general", Vec::new(), true);
+    let mut ui = iced_test::simulator(super::view::pane(&s2, &kit, super::Chrome::default()));
+    assert!(ui.find(super::view::update_button_id()).is_err(), "no update, no button");
 }

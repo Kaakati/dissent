@@ -65,6 +65,7 @@ impl App {
         layers.extend(self.server.layers(&cx, &self.kit).into_iter().map(|l| shell::map_layer(l, Message::Server)));
         layers.extend(self.people.layers(look).into_iter().map(|l| shell::map_layer(l, Message::People)));
         layers.extend(self.chat.layers().into_iter().map(|l| shell::map_layer(l, Message::Chat)));
+        layers.extend(self.updates.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Updates)));
         layers.extend(self.recovery.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Recovery)));
         // The ringing dialog comes last among them, so it is on top.
         layers.extend(self.calls.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Calls)));
@@ -87,12 +88,17 @@ impl App {
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
                 let in_call = matches!(self.store.route, Route::Dm { .. } | Route::Group { .. })
                     && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
-                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update_ready: self.settings.updates.found.is_some(), images: Some(&self.shell.images),
+                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update: self.update_shown(), images: Some(&self.shell.images),
                     // No call of this conversation on screen (its stage, lobby or join), so the header may start one.
                     calls: self.calls.board(&self.store.route, false).is_none() };
                 self.chat.view(cx, &self.kit, chrome).map(Message::Chat)
             }
         }
+    }
+
+    /// The version the chat header's update button offers: a found update not put off with Later.
+    pub(super) fn update_shown(&self) -> Option<&str> {
+        self.settings.updates.found.as_ref().filter(|i| self.updates.button_shown(&i.version)).map(|i| i.version.as_str())
     }
 
     /// The route's channel name when it is a voice channel.

@@ -101,8 +101,8 @@ pub struct Chrome<'a> {
     /// Whether the member list beside the conversation is open, for the header's toggle; `None` where there is no
     /// member list, which hides the toggle.
     pub members_open: Option<bool>,
-    /// An update is ready to install: the header shows its green download button.
-    pub update_ready: bool,
+    /// The version of an update ready to install: the header shows its green download button.
+    pub update: Option<&'a str>,
     /// The app's decoded pictures, where people's avatars are (the shell loads them); `None` shows initials.
     pub images: Option<&'a ImageCache>,
     /// A direct conversation or group may be called from here: no call of it is on screen already.
@@ -111,12 +111,17 @@ pub struct Chrome<'a> {
 
 impl Default for Chrome<'_> {
     fn default() -> Self {
-        Self { header: true, members_open: None, update_ready: false, images: None, calls: false }
+        Self { header: true, members_open: None, update: None, images: None, calls: false }
     }
 }
 
 /// The id the header's More menu is kept under, among the message menus (no message has it).
 pub(super) const HEADER_MENU: &str = "\u{0}header";
+
+/// The header's update button, for finding it in tests.
+pub(super) fn update_button_id() -> iced::widget::Id {
+    iced::widget::Id::new("chat-update-button")
+}
 
 /// A header button with its tooltip below it (`tipSide="bottom"`).
 fn tip<'a>(el: impl Into<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
@@ -254,9 +259,9 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
             }
         }
     }
-    if chrome.update_ready {
-        // `.update-btn`: a round button on the success tint, the download glyph in the success colour.
-        let get = button(container(kit.icons.themed(Icon::Download, 20.0, |p| p.success)).center(32)).padding(0).width(32).height(32).style(|t: &Theme, s| {
+    if let Some(version) = chrome.update {
+        // `UpdateButton`: a round button on the success tint, the 18 px download glyph in the success colour.
+        let get = button(container(kit.icons.themed(Icon::Download, 18.0, |p| p.success)).center(32)).padding(0).width(32).height(32).style(|t: &Theme, s| {
             let p = Palette::of(t);
             let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
             button::Style {
@@ -265,7 +270,8 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
                 ..Default::default()
             }
         });
-        tools = tools.push(get.on_press(Msg::Out(super::Out::ViewUpdate)));
+        let get = container(get.on_press(Msg::Out(super::Out::ViewUpdate))).id(update_button_id());
+        tools = tools.push(tip(get, format!("Update available: v{}", version.trim_start_matches('v'))));
     }
     let hint = if target.is_channel() { "Search".to_string() } else { format!("Search {title}") };
     let input = text_input(&hint, &state.filter)
