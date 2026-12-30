@@ -79,7 +79,7 @@ impl App {
     /// The open place's pane before the calls area wraps it: a files page, the Friends page at Home, or the chat.
     fn place_pane<'a>(&'a self, cx: &Cx<'a>, look: people::Look<'a>) -> Element<'a, Message> {
         if self.files.page().is_some() {
-            return self.files.view(cx).map(Message::Files);
+            return self.files.view(cx, &self.kit, Some(&self.shell.images)).map(Message::Files);
         }
         match &self.store.route {
             Route::Home => people::view(&self.people, look).map(Message::People),

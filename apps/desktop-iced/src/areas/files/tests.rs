@@ -21,6 +21,9 @@ use crate::areas::Cx;
 use crate::store::Route;
 use crate::testing;
 
+/// The look the views draw with in these tests.
+static KIT: std::sync::LazyLock<crate::ui::Kit> = std::sync::LazyLock::new(crate::ui::Kit::default);
+
 fn listing(i: usize, seeders: u32, tags: &[&str]) -> ListingView {
     ListingView {
         id: format!("l{i:05}"),
@@ -250,7 +253,7 @@ fn land_query<V>(q: &mut crate::store::query::Query<V>, v: V) {
 fn the_transfers_page_shows_tabs_rows_and_the_storage_panel() {
     let mut s = ui_with(Page::Transfers);
     land_query(&mut s.transfers, Arc::new(vec![transfer("a", "active"), transfer("d", "done")]));
-    let mut ui = iced_test::simulator(view::view(&s));
+    let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
     assert!(ui.find("Active").is_ok() && ui.find("Completed").is_ok() && ui.find("Failed").is_ok());
     assert!(ui.find("a.zip").is_ok(), "the active one shows on the Active tab");
     assert!(ui.find("d.zip").is_err(), "the done one is on its own tab");
@@ -260,7 +263,7 @@ fn the_transfers_page_shows_tabs_rows_and_the_storage_panel() {
     drop(ui);
 
     s.transfer_tab = transfers::Tab::Failed;
-    let mut ui = iced_test::simulator(view::view(&s));
+    let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
     assert!(ui.find("No failed transfers.").is_ok());
 }
 
@@ -269,7 +272,7 @@ fn the_tracker_page_lists_filters_and_pages() {
     let mut s = ui_with(Page::Tracker { community: "c".into() });
     s.catalogs.touch("c".into(), Default::default);
     land_query(s.catalogs.get_mut(&"c".to_string()).unwrap(), Arc::new(catalog(60)));
-    let mut ui = iced_test::simulator(view::view(&s));
+    let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
     assert!(ui.find("Browse").is_ok() && ui.find("My seeding").is_ok() && ui.find("Uploads").is_ok());
     assert!(ui.find("Showing 1–25 of 60").is_ok());
     assert!(ui.find("YOUR STANDING").is_ok());
@@ -282,7 +285,7 @@ fn the_tracker_page_lists_filters_and_pages() {
 fn the_saved_page_says_when_nothing_is_saved() {
     let mut s = ui_with(Page::Saved);
     land_query(&mut s.saved, Arc::new(super::saved::Saved::default()));
-    let mut ui = iced_test::simulator(view::view(&s));
+    let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
     assert!(ui.find("No saved messages").is_ok());
 }
 
@@ -474,7 +477,7 @@ async fn files_adds_a_category_files_and_a_folder_from_the_files_page() {
     let id = engine.create_community("Riverside".into()).await.expect("community").id;
     act(&mut s, &engine, Msg::Show(Some(Page::Tracker { community: id.clone() }))).await;
     {
-        let mut ui = iced_test::simulator(view::view(&s));
+        let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
         assert!(ui.find("Create the first category").is_ok(), "a manager with no categories is offered one");
     }
 
@@ -512,7 +515,7 @@ async fn files_adds_a_category_files_and_a_folder_from_the_files_page() {
     assert_eq!(s.adding.as_ref().unwrap().title, "Add files to Releases");
     assert_eq!(f.cta(), "Add 2 files", "both checked and ready");
     {
-        let mut ui = iced_test::simulator(view::view(&s));
+        let mut ui = iced_test::simulator(view::view(&s, &KIT, None));
         assert!(ui.find("notes.txt").is_ok() && ui.find("Add 2 files").is_ok());
     }
     act(&mut s, &engine, Msg::Add(Add::Tags("#docs".into()))).await;

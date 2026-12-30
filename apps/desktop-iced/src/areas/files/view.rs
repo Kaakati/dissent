@@ -37,11 +37,11 @@ fn muted<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
     text(label).size(tokens::FS_SM).style(style::text::muted).into()
 }
 
-pub fn view(state: &State) -> Element<'_, Msg> {
-    let page: Element<'_, Msg> = match &state.page {
+pub fn view<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::images::ImageCache>) -> Element<'a, Msg> {
+    let page: Element<'a, Msg> = match &state.page {
         None => Space::new().into(),
         Some(Page::Transfers) => transfers_page(state),
-        Some(Page::Saved) => saved_page(state),
+        Some(Page::Saved) => saved_page(state, kit, images),
         Some(Page::Tracker { community }) => tracker_page(state, community),
     };
     let mut body = column![].height(Length::Fill);
@@ -322,7 +322,7 @@ fn storage(state: &State) -> Element<'_, Msg> {
 
 // ---- Saved ----
 
-fn saved_page(state: &State) -> Element<'_, Msg> {
+fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::images::ImageCache>) -> Element<'a, Msg> {
     let header = page_header("Saved Messages", Space::new().into());
     let Some(saved) = state.saved() else { return header };
     let bookmarks: Vec<&saved::Row> = saved.bookmarks.iter().filter(|b| state.shows_bookmark(&b.id)).collect();
@@ -344,32 +344,26 @@ fn saved_page(state: &State) -> Element<'_, Msg> {
     }
     for b in bookmarks {
         let jump = b.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: b.message_id.clone() }));
-        col = col.push(saved_row(b, row![small("Jump", jump), ghost("Remove", Some(Msg::Unsave(b.id.clone())))].spacing(tokens::S2).into()));
+        col = col.push(saved_row(b, row![small("Jump", jump), ghost("Remove", Some(Msg::Unsave(b.id.clone())))].spacing(tokens::S2).into(), kit, images));
     }
     if !saved.reminders.is_empty() {
         col = col.push(container(head("Reminders")).padding([tokens::S3, 0.0]));
         for r in &saved.reminders {
             let jump = r.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: r.message_id.clone() }));
             let due = text(format!("Due {}", saved::when(r.when_ms))).size(tokens::FS_META).style(style::text::accent);
-            col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into()));
+            col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into(), kit, images));
         }
     }
     column![header, ui::scroll(col).height(Length::Fill)].into()
 }
 
-fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>) -> Element<'a, Msg> {
-    let meta = row![
-        text(&r.author).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-        text(saved::when(r.ms)).size(tokens::FS_META).style(style::text::muted),
-        text(&r.where_label).size(tokens::FS_META).style(style::text::muted),
-    ]
-    .spacing(tokens::S2)
-    .align_y(Alignment::Center);
-    // The saved text, as text: it is never formatted outside the markdown parser.
-    let body = column![meta, text(&r.text).size(tokens::FS_BODY)].spacing(tokens::S1).width(Length::Fill);
-    // `rounded-lg bg-panel py-s-2 pr-s-3`, the actions on the message's first line.
-    container(row![body, container(actions).padding(iced::Padding { top: tokens::S1, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start))
-        .padding([tokens::S2, tokens::S3])
+/// A saved message as the chat draws it, read-only (`<MessageRow readOnly start />` in a `bg-panel` row), with its
+/// actions at the right.
+fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>, kit: &'a ui::Kit, images: Option<&'a ui::images::ImageCache>) -> Element<'a, Msg> {
+    // The row sends nothing; the map only gives it this area's message type.
+    let message = crate::areas::chat::saved_row(&r.item, &r.item.author_name, kit, images, None).map(|()| Msg::Opened(Ok(())));
+    container(row![container(message).width(Length::Fill), container(actions).padding(iced::Padding { top: tokens::S2, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start))
+        .padding(iced::Padding { top: tokens::S2, right: tokens::S3, bottom: tokens::S2, left: 0.0 })
         .width(Length::Fill)
         .style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).panel)), border: iced::border::rounded(tokens::R2), ..Default::default() })
         .into()

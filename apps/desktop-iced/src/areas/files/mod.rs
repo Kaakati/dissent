@@ -652,8 +652,9 @@ impl State {
         }
     }
 
-    pub fn view<'a>(&'a self, _cx: &Cx<'a>) -> Element<'a, Msg> {
-        view::view(self)
+    /// The shown page. `kit` and `images` draw the Saved page's messages as the chat draws them.
+    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a crate::ui::Kit, images: Option<&'a crate::ui::images::ImageCache>) -> Element<'a, Msg> {
+        view::view(self, kit, images)
     }
 
     /// A one-second tick while the Transfers page or a file page shows a running transfer, for its rate.

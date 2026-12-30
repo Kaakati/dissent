@@ -7,8 +7,14 @@ use std::collections::HashMap;
 use dissent_core::{Engine, MessageRef};
 use dissent_ui_model::links::MessagePlace;
 
+use crate::areas::chat::item::Item;
+use crate::areas::chat::target::Target;
+
+/// How far back each conversation is read for the saved messages' current form (`readConversation` on the web).
+const LIVE_WINDOW: usize = 500;
+
 /// One saved message or reminder, ready to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Row {
     /// The bookmark's key, or the reminder's id.
     pub id: String,
@@ -21,9 +27,12 @@ pub struct Row {
     pub ms: u64,
     /// When it was saved, or when the reminder is due.
     pub when_ms: u64,
+    /// The message as the conversation has it now (attachments, edits, mentions), or as it was saved when it is no
+    /// longer in the conversation's recent messages.
+    pub item: Item,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Saved {
     /// Newest first.
     pub bookmarks: Vec<Row>,
@@ -91,9 +100,25 @@ impl Saved {
     /// Reads the bookmarks and reminders. Blocking: run it on the blocking pool.
     pub fn read(engine: &Engine) -> Self {
         let mut names = Names::read(engine);
+        // Each conversation is read once, however many of its messages are saved.
+        let mut reads: HashMap<Target, Vec<Item>> = HashMap::new();
         let mut row = |id: String, m: &MessageRef, when_ms: u64| {
             let (place, where_label) = names.place(engine, m);
-            Row { id, place, message_id: m.message_id.clone(), where_label, author: m.author_name.clone(), text: m.text.clone(), ms: m.ms, when_ms }
+            let live = place.as_ref().and_then(|p| {
+                let target = match p {
+                    MessagePlace::Channel { community, channel } => Target::Channel { community: community.clone(), channel: channel.clone() },
+                    MessagePlace::Dm { peer } => Target::Dm { peer: peer.clone() },
+                    MessagePlace::Group { group } => Target::Group { id: group.clone() },
+                };
+                let items = reads.entry(target.clone()).or_insert_with(|| target.page(engine, None, LIVE_WINDOW).unwrap_or_default());
+                items.iter().find(|i| i.id == m.message_id && !i.deleted).cloned()
+            });
+            // A bookmark has the author's name but not their id: the name colours the fallback avatar.
+            let mut item = live.unwrap_or_else(|| Item::saved(m.message_id.clone(), m.author_name.clone(), m.author_name.clone(), m.text.clone(), m.ms));
+            if item.author_name.is_empty() {
+                item.author_name = m.author_name.clone();
+            }
+            Row { id, place, message_id: m.message_id.clone(), where_label, author: m.author_name.clone(), text: m.text.clone(), ms: m.ms, when_ms, item }
         };
         let mut bookmarks: Vec<Row> = engine.list_bookmarks().into_iter().map(|b| row(b.key, &b.message, b.saved_ms)).collect();
         bookmarks.sort_by_key(|r| std::cmp::Reverse(r.when_ms));
