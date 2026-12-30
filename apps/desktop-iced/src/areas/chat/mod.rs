@@ -791,7 +791,7 @@ impl State {
             text: self.find(&r.id).map(|m| m.text.chars().take(120).collect()),
             locked: false,
         });
-        let shown = if files.is_empty() { text.clone() } else if text.is_empty() { format!("Sending {} files…", files.len()) } else { text.clone() };
+        let shown = if files.is_empty() { text.clone() } else if text.is_empty() { item::files_label(files.len()) } else { text.clone() };
         if let Some(tl) = self.timeline_mut() {
             tl.push_sending(local, &me, shown, now, preview);
         }

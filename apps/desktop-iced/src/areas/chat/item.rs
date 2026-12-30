@@ -131,6 +131,15 @@ impl From<DmItem> for Item {
 }
 
 impl Item {
+    /// Whether `listed`, a message the engine lists, is this send on its way: the same author (when known), the same
+    /// text (or the files of a files-only send) and a time close to the send's.
+    pub fn is_listed_as(&self, listed: &Item) -> bool {
+        const CLOSE_MS: u64 = 60_000;
+        let author = self.author.is_empty() || self.author == listed.author;
+        let text = listed.text == self.text || (!listed.attachments.is_empty() && self.text == files_label(listed.attachments.len()));
+        author && text && self.ms.abs_diff(listed.ms) <= CLOSE_MS
+    }
+
     /// A message of ours on its way, shown until the engine lists it.
     pub fn sending(local: u64, author: &str, text: String, now_ms: u64, reply_to: Option<ReplyPreview>) -> Self {
         Self {
@@ -197,4 +206,9 @@ impl Hash for Local {
             Self::Sent { local, id } => (1u8, local, id).hash(state),
         }
     }
+}
+
+/// What a files-only send shows until the engine lists it.
+pub fn files_label(n: usize) -> String {
+    format!("Sending {n} files…")
 }

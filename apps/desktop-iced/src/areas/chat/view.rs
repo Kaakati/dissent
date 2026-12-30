@@ -31,7 +31,8 @@ use crate::ui::avatar::{hue_of, oklch};
 use crate::ui::menu::{self, Entry, Item as MenuItem};
 use crate::ui::molecules::{avatar_group, empty_state, labelled_rule, search_field, Face};
 use crate::ui::palette::hex_color;
-use crate::ui::{fonts, style, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Icons, Kit, Mode, Palette, Pill, Placement};
+use crate::ui::organisms::popover;
+use crate::ui::{fonts, style, Align, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Icons, Kit, Mode, Palette, Pill, Placement, Side};
 
 /// `--msg-gutter`, `--msg-right`: the avatar column and the room kept right of the text for the hover bar.
 const GUTTER: f32 = 72.0;
@@ -514,9 +515,6 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     if let Some(x) = extras(state, m, hovered, kit, faces.images) {
         col = col.push(x);
     }
-    if picker_open {
-        col = col.push(picker(state, |e| Msg::React(m.id.clone(), e), kit));
-    }
 
     // The gutter: the author's avatar at the head of a group, else the time while the row is hovered.
     let gutter_el: Element<'a, Msg> = if start {
@@ -560,7 +558,8 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     } else {
         Color::TRANSPARENT
     };
-    let bar = ((hovered || menu_open) && real && editing.is_none()).then(|| toolbar(state, place, m, kit));
+    // The toolbar stays while its reaction picker is open: the picker floats from its button.
+    let bar = ((hovered || menu_open || picker_open) && real && editing.is_none()).then(|| toolbar(state, place, m, kit));
     let row_el = Overhang::new(container(inner).width(Length::Fill).style(style::container::fixed(style::container::surface(p, bg))), bar, 16.0, -16.0);
     let id = m.id.clone();
     let right = m.id.clone();
@@ -604,6 +603,12 @@ fn head<'a>(m: &Item, name: &str, p: &'static Palette) -> Element<'a, Msg> {
     .into()
 }
 
+/// Whether a message's text is drawn gray: a send on its way (shown before the engine lists it, or listed but not yet
+/// sent) or one waiting for its recipients to come online. Sent, it is drawn in the normal ink.
+pub(super) fn faint(m: &Item) -> bool {
+    m.local.is_some() || m.pending || m.delivery == "queued"
+}
+
 /// The part of a message that is laid out once per change: header, text, link previews and files.
 fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictures::Pictures, look: Look<'_>) -> Element<'static, Msg> {
     let p = look.p;
@@ -611,7 +616,7 @@ fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictu
     if start {
         col = col.push(head(m, name, p));
     }
-    let faint = m.local.is_some() || m.pending || m.delivery == "queued";
+    let faint = faint(m);
     let italic = iced::Font { style: iced::font::Style::Italic, ..fonts::SANS };
     let files = !m.attachments.is_empty() && !m.deleted;
     let content: Option<Element<'static, Msg>> = if m.deleted {
@@ -717,10 +722,8 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images
             .spacing(4)
             .align_y(Alignment::Center)
     };
-    if m.local.is_some() || m.pending {
-        any = true;
-        col = col.push(note(Icon::Clock, "sending…".into(), p.muted));
-    } else if m.failed() {
+    // A send on its way shows in gray (see `body`), with no note of its own.
+    if m.failed() {
         any = true;
         let reason = m.failed_reason.as_deref().map_or_else(|| "Not delivered.".to_string(), |r| format!("Not delivered: {r}."));
         let mut r = note(Icon::CircleAlert, reason, p.danger_text);
@@ -769,7 +772,12 @@ fn toolbar<'a>(state: &'a State, place: Option<&'a PlaceInfo>, m: &'a Item, kit:
     let mine = state.is_mine(m);
     let mut r = IRow::new().spacing(0).align_y(Alignment::Center);
     r = r.push(icon_button(&kit.icons, Icon::Reply, Msg::Reply(m.id.clone())));
-    r = r.push(icon_button(&kit.icons, Icon::SmilePlus, Msg::Picker(Some(m.id.clone()))));
+    let react = icon_button(&kit.icons, Icon::SmilePlus, Msg::Picker(Some(m.id.clone())));
+    let picking = state.picker.as_deref() == Some(m.id.as_str());
+    let id = m.id.clone();
+    let panel = picking.then(|| picker(state, move |e| Msg::React(id.clone(), e), kit));
+    // Below the button, flipping above when the window has no room under it; it floats over the rows.
+    r = r.push(popover(react, panel, Placement::Side { side: Side::Below, align: Align::End, gap: 4.0 }, Msg::Picker(None)));
     if mine && !m.locked {
         r = r.push(icon_button(&kit.icons, Icon::Pencil, Msg::StartEdit(m.id.clone())));
     }
@@ -813,7 +821,8 @@ pub(super) fn menu_entries(state: &State, id: &str) -> Option<Vec<Entry<Msg>>> {
     Some(out)
 }
 
-/// `.emoji-picker`: a search field over an 8-wide grid of 36 px cells. `pick` says what a chosen emoji does.
+/// `.emoji-picker`: a search field over an 8-wide grid of 36 px cells, a popover panel. `pick` says what a chosen
+/// emoji does.
 fn picker<'a>(state: &'a State, pick: impl Fn(String) -> Msg, kit: &'a Kit) -> Element<'a, Msg> {
     let found = if state.picker_query.trim().is_empty() { emoji::EMOJI.iter().map(|(e, _)| *e).collect() } else { emoji::search_emoji(&state.picker_query) };
     let mut grid = Column::new();
@@ -827,7 +836,6 @@ fn picker<'a>(state: &'a State, pick: impl Fn(String) -> Msg, kit: &'a Kit) -> E
     if found.is_empty() {
         grid = grid.push(container(text("No emoji found").size(13).style(style::text::muted)).padding(8));
     }
-    let p = kit.palette();
     container(
         column![
             row![
@@ -843,7 +851,7 @@ fn picker<'a>(state: &'a State, pick: impl Fn(String) -> Msg, kit: &'a Kit) -> E
     .padding(8)
     .width(304)
     .max_height(340)
-    .style(style::container::block(p.ink, 8.0))
+    .style(style::container::menu)
     .into()
 }
 
@@ -873,9 +881,6 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
     let mut stack_col = Column::new();
     let has_top = c.reply.is_some() || !c.staged.is_empty();
     let top_radius = border::Radius { top_left: 8.0, top_right: 8.0, bottom_right: 0.0, bottom_left: 0.0 };
-    if state.composer_picker {
-        stack_col = stack_col.push(container(picker(state, Msg::InsertEmoji, kit)).align_right(Length::Fill).padding(Padding { bottom: 8.0, ..Padding::ZERO }));
-    }
     if let Some(list) = &c.mention {
         let mut rows = Column::new();
         for (i, cand) in list.rows.iter().enumerate() {
@@ -943,7 +948,14 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         row![
             container(lg(Icon::Plus, Msg::Attach)).padding([6, 0]),
             editor,
-            container(lg(Icon::Smile, Msg::ComposerPicker(!state.composer_picker))).padding([6, 0]),
+            container(popover(
+                lg(Icon::Smile, Msg::ComposerPicker(!state.composer_picker)),
+                state.composer_picker.then(|| picker(state, Msg::InsertEmoji, kit)),
+                // Above the button, at the composer's right, over the messages.
+                Placement::Side { side: Side::Above, align: Align::End, gap: 8.0 },
+                Msg::ComposerPicker(false),
+            ))
+            .padding([6, 0]),
             container(send).padding([6, 0]),
         ]
         .align_y(Alignment::End),

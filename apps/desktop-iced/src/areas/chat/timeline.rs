@@ -64,6 +64,7 @@ impl Timeline {
             return false;
         }
         let before = self.newest_id().map(str::to_owned);
+        let shown: std::collections::HashSet<String> = self.items.iter().map(|m| m.id.clone()).collect();
         let (items, start) = if self.items.is_empty() {
             history::first_page(page)
         } else {
@@ -80,7 +81,27 @@ impl Timeline {
             Some(Local::Sent { id, .. }) => !listed(id),
             _ => true,
         });
+        self.drop_listed_sends(&shown);
         self.newest_id().map(str::to_owned) != before
+    }
+
+    /// A send still on its way can be listed before the engine names it (the engine stores and announces a message
+    /// before its network flush returns), so a row new in this page that reads as one of them takes its place: its
+    /// own, the same text, sent around the same time. Each new row stands for one send at most.
+    fn drop_listed_sends(&mut self, shown: &std::collections::HashSet<String>) {
+        let mut fresh: Vec<&Item> = self.items.iter().filter(|m| !shown.contains(&m.id)).collect();
+        self.sending.retain(|send| {
+            if !matches!(send.local, Some(Local::Sending { .. })) {
+                return true;
+            }
+            match fresh.iter().position(|m| send.is_listed_as(m)) {
+                Some(at) => {
+                    fresh.remove(at);
+                    false
+                }
+                None => true,
+            }
+        });
     }
 
     /// Lands an older page above the window. A short page reaches the start; [`HISTORY_CAP`] loaded stops paging.
@@ -315,6 +336,49 @@ pub(crate) mod tests {
         assert_eq!(t.sending.len(), 1, "still shown until a read lists it");
         land(&mut t, page(0..3));
         assert!(t.sending.is_empty(), "the engine lists it now");
+    }
+
+    fn mine(id: &str, text: &str, ms: u64) -> Item {
+        let mut m = item(id, ms);
+        m.author = "me".into();
+        m.text = text.into();
+        m
+    }
+
+    #[test]
+    fn a_send_listed_before_the_engine_names_it_shows_once() {
+        let mut t = Timeline::new(None);
+        land(&mut t, page(0..2));
+        t.push_sending(1, "me", "tamem".into(), 9_000, None);
+        t.push_sending(2, "me", "tamem".into(), 9_100, None);
+        // The engine lists the first while its send is still on its way.
+        let mut p = page(0..2);
+        p.push(mine("m00002", "tamem", 9_010));
+        land(&mut t, p.clone());
+        let rows: Vec<&str> = t.items.iter().chain(&t.sending).map(|m| m.text.as_str()).filter(|x| *x == "tamem").collect();
+        assert_eq!(rows.len(), 2, "one listed row and the second send, not three");
+        assert_eq!(t.sending.len(), 1, "the second send still shows as on its way");
+        // The name the engine then gives the first changes nothing; the second lands the same way.
+        t.sent(1, "m00002".into());
+        p.push(mine("m00003", "tamem", 9_120));
+        land(&mut t, p);
+        assert!(t.sending.is_empty(), "each send matched one listed row");
+        assert_eq!(t.items.iter().filter(|m| m.text == "tamem").count(), 2);
+    }
+
+    #[test]
+    fn an_older_message_with_the_same_text_does_not_take_a_sends_place() {
+        let mut t = Timeline::new(None);
+        let mut p = page(0..2);
+        p.push(mine("m00002", "ok", 1_000));
+        land(&mut t, p.clone());
+        t.push_sending(1, "me", "ok".into(), 9_000, None);
+        land(&mut t, p.clone());
+        assert_eq!(t.sending.len(), 1, "already listed before the send: not its row");
+        p.push(mine("m00003", "ok", 600_000));
+        p.push(item("m00004", 9_001));
+        land(&mut t, p);
+        assert_eq!(t.sending.len(), 1, "too late to be it, or someone else's");
     }
 
     #[test]

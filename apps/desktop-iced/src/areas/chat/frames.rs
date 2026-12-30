@@ -113,9 +113,10 @@ fn land_newest(s: &mut State, p: Vec<Item>) {
 }
 
 /// The list in the app's overlay host, as the app draws it, with a dialog over it when `dialog`.
-fn hosted<'a>(state: &'a State, kit: &'a Kit, dialog: bool) -> iced::Element<'a, Msg> {
+fn hosted<'a>(state: &'a State, kit: &'a Kit, dialog: bool, pane: bool) -> iced::Element<'a, Msg> {
     let layers = if dialog { vec![crate::ui::modal::Layer::new(iced::widget::text("A dialog"), Some(Msg::Dismiss))] } else { Vec::new() };
-    crate::ui::modal::host(super::view::timeline_for_tests(state, kit), layers)
+    let base = if pane { super::view::pane(state, kit, super::Chrome::default()) } else { super::view::timeline_for_tests(state, kit) };
+    crate::ui::modal::host(base, layers)
 }
 
 struct Frames {
@@ -125,17 +126,19 @@ struct Frames {
     kit: Kit,
     /// A dialog over the list, as the app's overlay host draws one.
     dialog: bool,
+    /// The whole pane (header, list, composer), not the list alone.
+    pane: bool,
 }
 
 impl Frames {
     fn new() -> Self {
         let renderer = iced::futures::executor::block_on(iced::Renderer::new(crate::ui::fonts::SANS, iced::Pixels(16.0), None)).expect("headless renderer");
-        Self { renderer, cache: user_interface::Cache::default(), size: Size::new(1000.0, 800.0), kit: Kit::default(), dialog: false }
+        Self { renderer, cache: user_interface::Cache::default(), size: Size::new(1000.0, 800.0), kit: Kit::default(), dialog: false, pane: false }
     }
 
     /// One frame: build on the last frame's tree, feed `events`, draw. Returns the list's scroll messages.
     fn frame(&mut self, state: &State, events: &[Event]) -> Vec<Msg> {
-        let element = hosted(state, &self.kit, self.dialog);
+        let element = hosted(state, &self.kit, self.dialog, self.pane);
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(element, self.size, cache, &mut self.renderer);
         let cursor = mouse::Cursor::Available(Point::new(500.0, 400.0));
@@ -210,7 +213,7 @@ impl Frames {
     }
 
     fn operate(&mut self, state: &State, op: &mut dyn iced::advanced::widget::Operation) {
-        let element = hosted(state, &self.kit, self.dialog);
+        let element = hosted(state, &self.kit, self.dialog, self.pane);
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(element, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, op);
@@ -219,16 +222,21 @@ impl Frames {
 
     /// How far the drawn list is from the bottom of its rows, in pixels; `None` while no list is drawn.
     fn above_newest(&mut self, state: &State) -> Option<f32> {
+        self.list(state).map(|l| (l.content.height - l.bounds.height).max(0.0) - l.translation.y)
+    }
+
+    /// The drawn list: its bounds, its rows' bounds and how far they are scrolled.
+    fn list(&mut self, state: &State) -> Option<ListLayout> {
         use iced::advanced::widget::{operation::Scrollable, Id, Operation};
         use iced::{Rectangle, Vector};
-        struct Probe(Id, Option<f32>);
+        struct Probe(Id, Option<ListLayout>);
         impl Operation for Probe {
             fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
                 operate(self);
             }
-            fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, content: Rectangle, t: Vector, _: &mut dyn Scrollable) {
+            fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, content: Rectangle, translation: Vector, _: &mut dyn Scrollable) {
                 if id == Some(&self.0) {
-                    self.1 = Some((content.height - bounds.height).max(0.0) - t.y);
+                    self.1 = Some(ListLayout { bounds, content, translation });
                 }
             }
         }
@@ -236,6 +244,13 @@ impl Frames {
         self.operate(state, &mut probe);
         probe.1
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ListLayout {
+    bounds: iced::Rectangle,
+    content: iced::Rectangle,
+    translation: iced::Vector,
 }
 
 fn dm() -> Target {
@@ -384,4 +399,108 @@ fn a_dialog_over_the_chat_keeps_its_scroll_and_lets_it_scroll() {
     frames.dialog = false;
     frames.frame(&state, &[]);
     at_newest(&mut frames, &state, "after the dialog closed");
+}
+
+
+/// A send the engine lists before it names it turns from on-its-way into the listed message in place: one row
+/// throughout, gray until it is sent and then in the normal ink, with no "sending" line, the list as tall as before
+/// and still on its newest message.
+#[test]
+fn a_send_turns_into_its_listed_message_in_place() {
+    let total = 1000 + MSG_LIMIT;
+    let mut state = opened(page(1000..total));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    let last = state.timeline().expect("open").items.last().cloned().expect("a message");
+    let ms = last.ms + 1_000;
+    state.timeline_mut().expect("open").push_sending(1, &last.author, "tamem".into(), ms, None);
+    assert!(state.timeline().expect("open").sending.iter().all(super::view::faint), "on its way: gray");
+    frames.frame(&state, &[]);
+    let pending = frames.list(&state).expect("drawn");
+    at_newest(&mut frames, &state, "the send shows");
+
+    let mut listed = Item::sending(0, &last.author, "tamem".into(), ms + 5, None);
+    listed.id = format!("m{total:06}");
+    listed.local = None;
+    listed.author_name = last.author_name.clone();
+    let mut p = page(1001..total);
+    p.push(listed);
+    land_newest(&mut state, p);
+    let tl = state.timeline().expect("open");
+    assert_eq!(tl.items.iter().chain(&tl.sending).filter(|m| m.text == "tamem").count(), 1, "one row for the send");
+    assert!(tl.items.last().is_some_and(super::view::faint), "listed while still on its way: still gray");
+    frames.frame(&state, &[]);
+    let after = frames.list(&state).expect("drawn");
+    assert_eq!(after.content.height, pending.content.height, "the listed message takes the send's place, no taller");
+    at_newest(&mut frames, &state, "the send was listed");
+
+    // Sent: the next read lists it delivered, and its text turns to the normal ink in the same row.
+    let mut sent = state.timeline().expect("open").items.last().cloned().expect("listed");
+    sent.pending = false;
+    sent.delivery = "sent".into();
+    let mut p = page(1001..total);
+    p.push(sent);
+    land_newest(&mut state, p);
+    assert!(state.timeline().expect("open").items.last().is_some_and(|m| m.text == "tamem" && !super::view::faint(m)), "sent: normal ink");
+    frames.frame(&state, &[]);
+    assert_eq!(frames.list(&state).expect("drawn").content.height, pending.content.height, "the same row, no taller");
+    at_newest(&mut frames, &state, "the send was sent");
+}
+
+/// Whether `text` is drawn anywhere, overlays included.
+fn shows(frames: &mut Frames, state: &State, text: &str) -> bool {
+    use iced::advanced::widget::{Id, Operation};
+    struct Find<'t>(&'t str, bool);
+    impl Operation for Find<'_> {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _: Option<&Id>, _: iced::Rectangle, text: &str) {
+            self.1 |= text == self.0;
+        }
+    }
+    let mut find = Find(text, false);
+    frames.operate(state, &mut find);
+    find.1
+}
+
+/// The emoji pickers float over the messages: opening the composer's or a message's leaves the list's rows exactly
+/// where they were (no row pushed down, the list no shorter), and the picker shows.
+#[test]
+fn the_emoji_pickers_open_over_the_list_without_moving_it() {
+    // An emoji of the picker's that no message here shows (they react with 👍 and wave with 👋).
+    let first_emoji = dissent_ui_model::emoji::EMOJI.iter().map(|(e, _)| *e).find(|e| !matches!(*e, "👍" | "👋")).expect("an emoji");
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    let mut frames = Frames::new();
+    frames.pane = true;
+    frames.frame(&state, &[]);
+    frames.frame(&state, &[]);
+    let before = frames.list(&state).expect("drawn");
+    assert!(!shows(&mut frames, &state, first_emoji), "no picker yet");
+
+    state.composer_picker = true;
+    frames.frame(&state, &[]);
+    assert!(shows(&mut frames, &state, first_emoji), "the composer's picker shows");
+    assert_eq!(frames.list(&state), Some(before), "the composer's picker leaves the list as it was");
+    state.composer_picker = false;
+    frames.frame(&state, &[]);
+
+    // A message's picker, opened from its toolbar: the newest row, so a picker in the list would push nothing below
+    // it but grow the rows; and one further up, which would push the rows under it down.
+    let ids: Vec<String> = state.timeline().expect("open").items.iter().rev().take(5).map(|m| m.id.clone()).collect();
+    for id in [&ids[0], &ids[4]] {
+        state.hovered = Some(id.clone());
+        frames.frame(&state, &[]);
+        let hovered = frames.list(&state).expect("drawn");
+        state.picker = Some(id.clone());
+        frames.frame(&state, &[]);
+        assert!(shows(&mut frames, &state, first_emoji), "{id}: the reaction picker shows");
+        assert_eq!(frames.list(&state), Some(hovered), "{id}: the reaction picker leaves the rows where they were");
+        // The pointer moving on keeps the picker and its toolbar.
+        state.hovered = None;
+        frames.frame(&state, &[]);
+        assert!(shows(&mut frames, &state, first_emoji), "{id}: the picker stays while open");
+        state.picker = None;
+        frames.frame(&state, &[]);
+    }
 }
