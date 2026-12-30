@@ -37,6 +37,7 @@ Current feature design: `docs/design/02-communities-and-dms.md`.
 - Hashing: `blake3`. IDs are `[u8; 32]` newtypes with lowercase base32 (no pad) `Display`/`FromStr` (see `dissent-identity`).
 - Domain-separate every signature/hash: prefix bytes with `b"dissent/<thing>/v1"`.
 - Async: tokio. Keep crate APIs `Send + Sync`, no global state.
+- Desktop UI (`apps/desktop-iced/src/ui`) follows Atomic Design: tokens, atoms, molecules, organisms, templates; areas and views build from them, and `ui/atomic_rules.rs` checks the imports and counts raw widgets and literal colours against `ui/atomic_allowlist/`. See `docs/design/21-atomic-ui.md`.
 - Tests live beside code (`#[cfg(test)]`) or in `crates/*/tests/`. Anything needing network/DHT is `#[ignore]`.
 - Verify with `cargo test -p <crate>` and `cargo clippy -p <crate> -- -D warnings` before finishing.
 - Crate sources for API lookup (do not guess APIs, read these):
