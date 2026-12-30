@@ -17,7 +17,7 @@ pub mod timeline;
 pub mod typing;
 mod view;
 
-pub use view::Chrome;
+pub use view::{saved_row, Chrome};
 
 #[cfg(test)]
 mod frames;

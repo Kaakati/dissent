@@ -271,3 +271,12 @@ fn the_header_update_button_asks_for_the_update_dialog() {
     let mut ui = iced_test::simulator(super::view::pane(&s2, &kit, super::Chrome::default()));
     assert!(ui.find(super::view::update_button_id()).is_err(), "no update, no button");
 }
+
+/// The read-only row the Saved Messages page draws: the head and the text, nothing to click into.
+#[test]
+fn a_saved_row_shows_the_author_time_and_text() {
+    let kit = Kit::default();
+    let m = super::item::Item::saved("m1", MAYA, "Maya", "see you at the meetup", today(9, 27));
+    let mut ui = iced_test::simulator(super::saved_row(&m, "Maya", &kit, None, None));
+    assert!(ui.find("Maya").is_ok() && ui.find("see you at the meetup").is_ok());
+}

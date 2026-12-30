@@ -640,6 +640,20 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     }
 }
 
+/// A message drawn read-only, as React's `<MessageRow readOnly start />` on the Saved Messages page: the avatar gutter,
+/// the name and time, the text, link previews and file cards. No toolbar, menu, picker or editing; attachments show
+/// as cards without their pictures. `avatar` is the author's picture path in `images`, when they have one.
+pub fn saved_row<'a>(m: &'a Item, name: &'a str, kit: &'a Kit, images: Option<&'a ImageCache>, avatar: Option<&'a str>) -> Element<'a, ()> {
+    let p = kit.palette();
+    let pic = images.zip(avatar).and_then(|(c, path)| c.get(ImageKind::Avatar, std::path::Path::new(path)));
+    let face = Avatar::new(&m.author, name).picture(pic).size(AvatarSize::Lg);
+    let look = Look { p, icons: &kit.icons };
+    let content = body(m, name, true, &[], &super::pictures::Pictures::default(), look).map(|_| ());
+    let (_, pad) = row_padding(Density::Cozy, false);
+    let line = IRow::new().push(container(container(face).padding(Padding { left: 16.0, ..Padding::ZERO })).width(gutter_w(Density::Cozy))).push(content);
+    container(line).width(Length::Fill).padding(Padding { top: pad, bottom: pad, left: 0.0, right: MSG_RIGHT }).into()
+}
+
 /// `.msg-head`: the author's name in their colour, and the time.
 fn head<'a>(m: &Item, name: &str, p: &'static Palette) -> Element<'a, Msg> {
     let who = if name.is_empty() { "unknown".to_string() } else { name.to_string() };

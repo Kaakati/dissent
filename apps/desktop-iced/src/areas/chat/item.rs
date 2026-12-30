@@ -29,7 +29,7 @@ pub struct Preview {
     pub theme: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Item {
     pub id: String,
     pub author: String,
@@ -57,6 +57,13 @@ pub struct Item {
     /// A line this device wrote itself (a missed call), shown as a quiet notice.
     pub notice: Option<String>,
     pub local: Option<Local>,
+}
+
+impl Item {
+    /// A message known only from a bookmark (it has since been deleted or isn't loaded): its author, text and time.
+    pub fn saved(id: impl Into<String>, author: impl Into<String>, author_name: impl Into<String>, text: impl Into<String>, ms: u64) -> Self {
+        Self { id: id.into(), author: author.into(), author_name: author_name.into(), text: text.into(), ms, ..Self::default() }
+    }
 }
 
 impl HasId for Item {
