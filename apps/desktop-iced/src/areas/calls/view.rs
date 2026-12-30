@@ -4,7 +4,7 @@
 
 use dissent_core::{CallScope, CallView, ParticipantView, VoiceChannelView};
 use iced::widget::{
-    button, checkbox, column, container, image, mouse_area, pick_list, row, scrollable, sensor, slider, stack, text, Space,
+    button, checkbox, column, container, image, mouse_area, pick_list, rich_text, row, scrollable, sensor, slider, span, stack, text, Space,
 };
 use iced::{border, Alignment, Background, Border, Color, Element, Length, Size, Theme};
 
@@ -30,17 +30,6 @@ pub fn stream_window_settings() -> iced::window::Settings {
         min_size: Some(Size::new(320.0, 180.0)),
         exit_on_close_request: false,
         ..Default::default()
-    }
-}
-
-/// "4:05", "1:02:03".
-pub fn clock(ms: u64) -> String {
-    let s = ms / 1000;
-    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
     }
 }
 
@@ -130,6 +119,93 @@ fn control<'a>(kit: &'a Kit, icon: Icon, label: &'static str, pressed: bool, on:
     tip(b, if disabled { disabled_reason.unwrap_or(label) } else { label }, TipPosition::Top)
 }
 
+/// The call's header in the chat header's place (`CallHeader`, `.chat-header`): the speaker, the name, the count and
+/// the end-to-end pill, 56 px tall over a 1 px border.
+fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String) -> Element<'a, Msg> {
+    let p = kit.palette();
+    let pill = container(
+        row![kit.icons.view(Icon::Lock, 12.0, p.success_text), text("End-to-end encrypted").size(tokens::FS_META).font(fonts::SEMIBOLD).color(p.success_text)]
+            .spacing(tokens::S1)
+            .align_y(Alignment::Center),
+    )
+    .padding([0.0, tokens::S2])
+    .height(22)
+    .center_y(22)
+    .style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(Palette::of(theme).success_tint)),
+        border: border::rounded(tokens::PILL),
+        ..Default::default()
+    });
+    let title = row![
+        kit.icons.view(Icon::Volume2, tokens::ICON_LG, p.muted),
+        text(name).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
+        text(meta).size(tokens::FS_META).style(style::text::muted),
+        pill,
+    ]
+    .spacing(tokens::S2)
+    .align_y(Alignment::Center);
+    header_bar(title.into(), None)
+}
+
+/// A header in the chat header's place (`.chat-header`): `title` at the left, `tools` at the right, 56 px tall over
+/// a 1 px border.
+fn header_bar<'a>(title: Element<'a, Msg>, tools: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let mut r = row![container(title).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
+    if let Some(t) = tools {
+        r = r.push(t);
+    }
+    let bar = container(r).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: 0.0, left: tokens::S4 }).height(tokens::HEADER_H - 1.0).center_y(tokens::HEADER_H - 1.0).width(Length::Fill);
+    let line = container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
+    column![bar, line].into()
+}
+
+/// `.pill.ok`: 22 px, success tint, 11 px semibold, with an optional leading mark.
+fn ok_pill<'a>(mark: Option<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
+    let mut r = row![].spacing(tokens::S1).align_y(Alignment::Center);
+    if let Some(m) = mark {
+        r = r.push(m);
+    }
+    r = r.push(text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).style(|theme: &Theme| text::Style { color: Some(Palette::of(theme).success_text) }).wrapping(text::Wrapping::None));
+    container(r)
+        .padding([0.0, tokens::S2])
+        .height(22)
+        .center_y(22)
+        .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).success_tint)), border: border::rounded(tokens::PILL), ..Default::default() })
+        .into()
+}
+
+/// The time of day `ms` fell on, as the web UI's `clockLabel` ("10:08 AM"); empty for no time.
+fn clock_label(ms: u64) -> String {
+    use chrono::TimeZone;
+    if ms == 0 {
+        return String::new();
+    }
+    chrono::Local.timestamp_millis_opt(ms as i64).single().map_or_else(String::new, |t| t.format("%-I:%M %p").to_string())
+}
+
+/// `bg-success text-white hover:bg-success/90`, 8 px corners.
+fn success_button(theme: &Theme, status: button::Status) -> button::Style {
+    let p = Palette::of(theme);
+    let bg = match status {
+        button::Status::Hovered | button::Status::Pressed => Color { a: 0.9, ..p.success },
+        button::Status::Disabled => Color { a: 0.5, ..p.success },
+        button::Status::Active => p.success,
+    };
+    button::Style { background: Some(Background::Color(bg)), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..Default::default() }
+}
+
+/// The lobby's device selects: 36 px, rail fill, 1 px border, 8 px corners.
+fn select_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let p = Palette::of(theme);
+    pick_list::Style {
+        text_color: p.text,
+        placeholder_color: p.muted,
+        handle_color: p.text,
+        background: Background::Color(p.rail),
+        border: Border { color: if matches!(status, pick_list::Status::Hovered | pick_list::Status::Opened { .. }) { p.text_strong } else { p.border }, width: 1.0, radius: tokens::R2.into() },
+    }
+}
+
 fn section_title<'a>(t: &'a str) -> Element<'a, Msg> {
     text(t).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted).into()
 }
@@ -169,7 +245,7 @@ impl State {
         match board {
             Board::Joining => {
                 let name = self.joining.as_ref().map_or("", |(_, n)| n.as_str());
-                let line = if name.starts_with('#') { format!("Joining {name}") } else { "Joining the call".into() };
+                let line = if name.starts_with('#') { format!("Joining {name}") } else { "Joining the voice channel".into() };
                 let body: Element<'a, Msg> = container(
                     column![kit.icons.view(Icon::Volume2, 40.0, kit.palette().faint), text(line).size(tokens::FS_BODY).style(style::text::muted)]
                         .spacing(tokens::S2)
@@ -177,7 +253,8 @@ impl State {
                 )
                 .center(Length::Fill)
                 .into();
-                body.map(map)
+                let title = voice_channel.unwrap_or_else(|| name.trim_start_matches('#'));
+                Element::from(column![call_header(kit, title, "Joining".into()), body]).map(map)
             }
             Board::Idle => {
                 let name = voice_channel.unwrap_or("");
@@ -187,8 +264,7 @@ impl State {
                 };
                 let join = button(text("Join Voice").font(fonts::SEMIBOLD))
                     .padding([10.0, tokens::S5])
-                    .style(style::button::primary)
-                    .on_press(map(Msg::JoinChannel { community, channel, name: name.to_owned() }));
+                    .style(style::button::primary);
                 let body: Element<'a, Msg> = column![
                     kit.icons.view(Icon::Volume2, 40.0, kit.palette().faint),
                     text(format!("#{name}")).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
@@ -197,14 +273,24 @@ impl State {
                 .spacing(tokens::S2)
                 .align_x(Alignment::Center)
                 .into();
-                container(column![body.map(map), join].spacing(tokens::S4).align_x(Alignment::Center)).center(Length::Fill).into()
+                let idle: Element<'a, Msg> = container(column![body, join.on_press(Msg::JoinChannel { community, channel, name: name.to_owned() })].spacing(tokens::S4).align_x(Alignment::Center))
+                    .center(Length::Fill)
+                    .into();
+                Element::from(column![call_header(kit, name, "No one here".into()), idle]).map(map)
             }
-            Board::Lobby => self.lobby(kit).map(map),
+            Board::Lobby => self.lobby(cx, kit).map(map),
             Board::Call => {
                 let Some(call) = self.call() else { return chat };
-                if call.scope == CallScope::Channel || self.fullscreen {
+                if self.fullscreen {
                     let full: Element<'a, Msg> = container(self.stage_view(cx, kit, video, false)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).into();
                     return full.map(map);
+                }
+                if call.scope == CallScope::Channel {
+                    // The channel's header (`CallHeader`), then the stage filling the pane: a voice channel's text is not
+                    // shown beside it.
+                    let name = call.channel_name.as_deref().or(voice_channel).unwrap_or("");
+                    let stage = container(self.stage_view(cx, kit, video, false)).padding(tokens::S2).width(Length::Fill).height(Length::Fill);
+                    return Element::from(column![call_header(kit, name, format!("{} in call", call.participants.len() + 1)), stage]).map(map);
                 }
                 self.split_view(cx, kit, video, chat, map)
             }
@@ -215,7 +301,7 @@ impl State {
         let compact = self.collapsed;
         let stage = self.stage_view(cx, kit, video, compact).map(map);
         if compact {
-            return column![container(stage).padding([tokens::S2, tokens::S2]), container(chat).height(Length::Fill)].into();
+            return column![self.split_header(kit, map), container(stage).padding([tokens::S2, tokens::S2]), container(chat).height(Length::Fill)].into();
         }
         let height = self.split_height;
         let stage_px = if height > 0.0 {
@@ -241,7 +327,24 @@ impl State {
             container(chat).height(Length::Fill),
         ];
         let tracked = mouse_area(body).on_move(move |p| map(Msg::DragMove(p))).on_release(map(Msg::DragEnd));
-        sensor(tracked).on_show(move |s| map(Msg::SplitSize(s))).on_resize(move |s| map(Msg::SplitSize(s))).into()
+        let split: Element<'a, M> = sensor(tracked).on_show(move |s| map(Msg::SplitSize(s))).on_resize(move |s| map(Msg::SplitSize(s))).into();
+        column![self.split_header(kit, map), split].into()
+    }
+
+    /// A direct or group call's header over the split (`CallHeader`): the person or group, the count, the pill. The
+    /// chat below goes without its own header (the app passes the chat's body for a call board).
+    fn split_header<'a, M: Clone + 'a>(&'a self, kit: &'a Kit, map: fn(Msg) -> M) -> Element<'a, M> {
+        let count = self.call().map_or(0, |c| c.participants.len() + 1);
+        let name = self.call_name();
+        let title = row![
+            kit.icons.view(Icon::Volume2, tokens::ICON_LG, kit.palette().muted),
+            text(name).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
+            text(format!("{count} in call")).size(tokens::FS_META).style(style::text::muted),
+            ok_pill(Some(kit.icons.view(Icon::Lock, 12.0, kit.palette().success_text).into()), "End-to-end encrypted".into()),
+        ]
+        .spacing(tokens::S2)
+        .align_y(Alignment::Center);
+        header_bar(title.into(), None).map(map)
     }
 
     /// The stage: the route banner, the tiles and the controls; one strip of avatars and the controls when compact.
@@ -321,7 +424,10 @@ impl State {
             let collapsed = self.collapsed;
             r = r.push(control(kit, if collapsed { Icon::ChevronDown } else { Icon::ChevronUp }, if collapsed { "Expand the call" } else { "Collapse the call" }, false, Some(Msg::ToggleCollapsed), None));
         }
-        r = r.push(control(kit, Icon::Info, if self.stats_open { "Hide call stats" } else { "Call stats" }, self.stats_open, Some(Msg::ToggleStats), None));
+        // A channel call's details are in the right column (`right_panel`); a direct or group call keeps its stats here.
+        if call.scope != CallScope::Channel {
+            r = r.push(control(kit, Icon::Info, if self.stats_open { "Hide call stats" } else { "Call stats" }, self.stats_open, Some(Msg::ToggleStats), None));
+        }
         if let Some(key) = self.env.as_ref().and_then(|e| e.ptt_key.as_deref()) {
             let pill = if self.ptt_held { crate::ui::Pill::Success } else { crate::ui::Pill::Neutral };
             r = r.push(tip(crate::ui::pill(format!("PTT {key}"), pill), "Push to talk", TipPosition::Top));
@@ -347,25 +453,24 @@ impl State {
                 .into();
         }
         let (forwarder, backup, volunteer) = route_parties(call);
-        let mut words = row![].spacing(tokens::S1);
-        match forwarder {
-            Some(f) => {
-                words = words.push(text(format!("Forwarded by {f}.")).font(fonts::SEMIBOLD).style(style::text::strong));
-                words = words.push(text(if volunteer {
-                    "They aren\u{2019}t in the call. Their computer passes everyone\u{2019}s sealed streams along and can\u{2019}t open them.".to_string()
+        // One sentence that flows as a paragraph: the strong lead, then the muted rest.
+        let (lead, rest) = match forwarder {
+            Some(f) => (
+                format!("Forwarded by {f}."),
+                if volunteer {
+                    " They aren\u{2019}t in the call. Their computer passes everyone\u{2019}s sealed streams along and can\u{2019}t open them.".to_string()
                 } else {
-                    format!("Their computer passes everyone\u{2019}s sealed streams along and can\u{2019}t open them. {} is ready as backup.", backup.unwrap_or("Someone else"))
-                }).style(style::text::muted));
-            }
-            None => {
-                words = words.push(text(call.route.title.as_str()).font(fonts::SEMIBOLD).style(style::text::strong));
-                if !call.route.detail.is_empty() {
-                    words = words.push(text(call.route.detail.as_str()).style(style::text::muted));
-                }
-            }
-        }
+                    format!(" Their computer passes everyone\u{2019}s sealed streams along and can\u{2019}t open them. {} is ready as backup.", backup.unwrap_or("Someone else"))
+                },
+            ),
+            None => (call.route.title.clone(), if call.route.detail.is_empty() { String::new() } else { format!(" {}", call.route.detail) }),
+        };
+        let words: Element<'a, Msg> = rich_text::<(), Msg, Theme, iced::Renderer>([span(lead).font(fonts::SEMIBOLD).color(p.text_strong), span(rest).color(p.muted)])
+            .size(tokens::FS_UI)
+            .width(Length::Fill)
+            .into();
         let reading = quality_line(call);
-        let banner = row![kit.icons.view(Icon::ShieldCheck, 20.0, p.accent_text), container(words.wrap()).width(Length::Fill), text(reading).font(fonts::MONO).size(tokens::FS_META).style(style::text::muted)]
+        let banner = row![kit.icons.view(Icon::ShieldCheck, 20.0, p.accent_text), words, text(reading).font(fonts::MONO).size(tokens::FS_META).style(style::text::muted)]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
         container(container(banner).padding([10.0, tokens::S4]).width(Length::Fill).style(style)).padding(iced::Padding { top: tokens::S3, right: tokens::S3, bottom: 0.0, left: tokens::S3 }).into()
@@ -389,7 +494,11 @@ impl State {
         let has_picture = picture.is_some();
         let face: Element<'a, Msg> = match picture {
             Some(p) => p,
-            None => container(Avatar::new(root, name).size(AvatarSize::Xl).speaking(speaking)).center(Length::Fill).into(),
+            // `h-[min(6rem,55%)]`, initials at `clamp(11px, 2.2vh, 31px)` of the 900 px window.
+            None => {
+                let px = (size.height * 0.55).min(96.0).floor();
+                container(Avatar::new(root, name).size(AvatarSize::Xl).custom_px(px, (px * 0.21).clamp(11.0, 20.0)).speaking(speaking)).center(Length::Fill).into()
+            }
         };
         let mut label = row![].spacing(6).align_y(Alignment::Center);
         if muted {
@@ -631,23 +740,58 @@ impl State {
     }
 
     fn ringing_dialog<'a>(&'a self, kit: &'a Kit, r: &'a super::ringing::Ringing) -> Element<'a, Msg> {
+        // `incoming.tsx`: 540 px on the chat colour, 12 px corners, everything centred.
         let p = kit.palette();
         let group = r.is_group();
+        // Two overlapping faces for a group (`-ml-[18px]`), the caller's for a direct call.
         let faces: Element<'a, Msg> = if group {
-            row(r.members_in.iter().take(2).map(|m| Avatar::new(&m.root_id, &m.display_name).size(AvatarSize::Xl).into())).spacing(-18.0).into()
+            let list: Vec<&super::ringing::Member> = r.members_in.iter().take(2).collect();
+            let mut layers: Vec<Element<'a, Msg>> = vec![Space::new().width(80.0 * list.len() as f32 - if list.len() > 1 { 18.0 } else { 0.0 }).height(80).into()];
+            for (i, m) in list.iter().enumerate() {
+                layers.push(iced::widget::pin(Avatar::new(&m.root_id, &m.display_name).size(AvatarSize::Xl)).x(i as f32 * 62.0).into());
+            }
+            stack(layers).into()
         } else {
             Avatar::new(&r.caller.root_id, &r.caller.display_name).size(AvatarSize::Xl).into()
         };
-        let ring = container(faces).center(200).style(|theme: &Theme| container::Style {
-            border: Border { color: Palette::of(theme).success, width: 2.0, radius: 100.0.into() },
-            ..Default::default()
-        });
-        let mut pills = row![crate::ui::pill("End-to-end encrypted", crate::ui::Pill::Success)].spacing(tokens::S2);
+        // The pulsing rings held still, as with reduced motion: faint 2 px success circles.
+        let ring = |d: f32, a: f32| -> Element<'a, Msg> {
+            container(Space::new()).width(d).height(d).style(move |theme: &Theme| container::Style {
+                border: Border { color: Color { a, ..Palette::of(theme).success }, width: 2.0, radius: (d / 2.0).into() },
+                ..Default::default()
+            }).into()
+        };
+        let stage = stack![
+            container(ring(200.0, 0.2)).center(200),
+            container(ring(170.0, 0.35)).center(200),
+            container(faces).center(200),
+        ]
+        .width(200)
+        .height(200);
+        let pill = |icon: Option<Icon>, label: String, ok: bool| -> Element<'a, Msg> {
+            let color = if ok { p.success_text } else { p.muted };
+            let mut r = row![].spacing(6).align_y(Alignment::Center);
+            if let Some(i) = icon {
+                r = r.push(kit.icons.view(i, 14.0, color));
+            }
+            r = r.push(text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).color(color));
+            container(r)
+                .height(26)
+                .center_y(26)
+                .padding([0.0, 10.0])
+                .style(move |theme: &Theme| {
+                    let pal = Palette::of(theme);
+                    container::Style { background: Some(Background::Color(if ok { pal.success_tint } else { pal.elevated })), border: border::rounded(tokens::PILL), ..Default::default() }
+                })
+                .into()
+        };
+        let mut pills = row![pill(Some(Icon::Lock), "End-to-end encrypted".into(), true)].spacing(tokens::S2);
         if r.verified {
-            pills = pills.push(crate::ui::pill("Safety number verified", crate::ui::Pill::Success));
+            pills = pills.push(pill(Some(Icon::ShieldCheck), "Safety number verified".into(), true));
         }
-        pills = pills.push(crate::ui::pill(if group { format!("{} of {} in call", r.in_call, r.total) } else { "Direct call".into() }, crate::ui::Pill::Neutral));
-        let answer_button = |label: &'static str, icon: Icon, accept: bool, on: Msg| -> Element<'a, Msg> {
+        pills = pills.push(pill(None, if group { format!("{} of {} in call", r.in_call, r.total) } else { "Direct call".into() }, false));
+        let answer_button = |label: &'static str, accept: bool, on: Msg| -> Element<'a, Msg> {
+            let icon = if accept { Icon::Phone } else { Icon::PhoneOff };
             let mut b = button(container(kit.icons.view(icon, 28.0, Color::WHITE)).center(Length::Fill)).width(72).height(72).padding(0).style(move |theme: &Theme, status| {
                 let p = Palette::of(theme);
                 let bg = if accept { p.success } else { Color::from_rgb8(0xd9, 0x30, 0x2c) };
@@ -661,40 +805,84 @@ impl State {
             if !self.settling {
                 b = b.on_press(on);
             }
-            column![b, text(label)].spacing(tokens::S2).align_x(Alignment::Center).into()
+            column![b, text(label).size(tokens::FS_UI)].spacing(tokens::S2).align_x(Alignment::Center).into()
         };
         let mut body = column![
-            ring,
-            text(if group { "GROUP CALL" } else { "INCOMING CALL" }).size(tokens::FS_META).font(fonts::SEMIBOLD).color(p.success_text),
-            text(r.name.as_str()).size(25).font(fonts::BOLD).style(style::text::strong),
-            text(r.subtitle()).style(style::text::muted).align_x(Alignment::Center),
+            stage,
+            container(text(if group { "GROUP CALL" } else { "INCOMING CALL" }).size(tokens::FS_META).font(fonts::SEMIBOLD).color(p.success_text)).padding(iced::Padding { top: tokens::S2, ..Default::default() }),
+            text(r.name.as_str()).size(25).line_height(text::LineHeight::Absolute(32.into())).font(fonts::BOLD).style(style::text::strong),
+            container(text(r.subtitle()).size(tokens::FS_UI).line_height(text::LineHeight::Absolute(21.into())).style(style::text::muted).align_x(Alignment::Center)).max_width(360),
             pills,
         ]
         .spacing(tokens::S2)
         .align_x(Alignment::Center);
         if let Some(line) = r.in_call_line() {
-            body = body.push(container(text(line)).padding([8.0, 14.0]).style(style::container::card));
+            let mut faces = row![].spacing(-8.0);
+            for m in r.members_in.iter().take(3) {
+                faces = faces.push(Avatar::new(&m.root_id, &m.display_name).size(AvatarSize::Sm));
+            }
+            body = body.push(
+                container(row![faces, text(line).size(tokens::FS_UI)].spacing(tokens::S3).align_y(Alignment::Center))
+                    .padding([8.0, 14.0])
+                    .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).panel)), border: border::rounded(tokens::R2), ..Default::default() }),
+            );
         }
         body = body.push(
-            row![
-                answer_button(if group { "Ignore" } else { "Decline" }, Icon::PhoneOff, false, Msg::Decline),
-                answer_button(if group { "Join call" } else { "Answer" }, Icon::Phone, true, Msg::Answer { video: false }),
-                answer_button("Answer with video", Icon::Video, true, Msg::Answer { video: true }),
-            ]
-            .spacing(tokens::S10),
+            container(row![answer_button(if group { "Ignore" } else { "Decline" }, false, Msg::Decline), answer_button(if group { "Join call" } else { "Answer" }, true, Msg::Answer { video: false })].spacing(tokens::S10))
+                .padding(iced::Padding { top: tokens::S4, ..Default::default() }),
         );
         let replies = row(QUICK_REPLIES.iter().map(|t| {
-            let mut b = button(text(*t).size(tokens::FS_UI)).padding([6.0, tokens::S3]).style(style::button::outline);
+            let mut b = button(container(text(*t).size(tokens::FS_UI)).center_y(Length::Fill)).height(32).padding([0.0, tokens::S3]).style(|theme: &Theme, status| {
+                let p = Palette::of(theme);
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: hovered.then_some(Background::Color(p.hover)),
+                    text_color: p.text,
+                    border: Border { color: p.border, width: 1.0, radius: tokens::PILL.into() },
+                    ..Default::default()
+                }
+            });
             if !self.settling {
                 b = b.on_press(Msg::QuickReply((*t).to_owned()));
             }
             b.into()
         }))
         .spacing(tokens::S2)
-        .wrap();
-        body = body.push(column![section_title("CAN\u{2019}T TALK? SEND A QUICK REPLY"), replies].spacing(tokens::S2).align_x(Alignment::Center));
-        body = body.push(checkbox(self.start_muted).label("Start with my microphone muted").on_toggle(Msg::StartMuted).style(style::checkbox::default));
-        container(body).width(540).padding([tokens::S8, tokens::S8]).style(style::container::dialog).into()
+        .wrap()
+        .align_x(Alignment::Center);
+        let line = container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
+        body = body.push(
+            column![
+                line,
+                text("CAN\u{2019}T TALK? SEND A QUICK REPLY").size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
+                container(replies).center_x(Length::Fill),
+            ]
+            .spacing(tokens::S3)
+            .align_x(Alignment::Center)
+            .padding(iced::Padding { top: tokens::S4, ..Default::default() }),
+        );
+        body = body.push(
+            checkbox(self.start_muted)
+                .label("Start with my microphone muted")
+                .size(18)
+                .text_size(tokens::FS_META)
+                .on_toggle(Msg::StartMuted)
+                .style(style::checkbox::default),
+        );
+        container(body)
+            .width(540)
+            .padding(iced::Padding { top: tokens::S8, right: tokens::S8, bottom: tokens::S6, left: tokens::S8 })
+            .style(|theme: &Theme| {
+                let p = Palette::of(theme);
+                container::Style {
+                    background: Some(Background::Color(p.chat)),
+                    text_color: Some(p.text),
+                    border: border::rounded(12.0),
+                    shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: iced::Vector::new(0.0, 24.0), blur_radius: 64.0 },
+                    snap: true,
+                }
+            })
+            .into()
     }
 
     fn share_dialog<'a>(&'a self, kit: &'a Kit, d: &'a share::Dialog) -> Element<'a, Msg> {
@@ -801,25 +989,58 @@ impl State {
 
     // ----- The lobby -----
 
-    fn lobby<'a>(&'a self, kit: &'a Kit) -> Element<'a, Msg> {
+    fn lobby<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit) -> Element<'a, Msg> {
         let Some(info) = self.live.as_ref().and_then(|(_, q)| q.value()) else { return Space::new().into() };
         let Some(live) = &info.live else { return Space::new().into() };
         let p = kit.palette();
-        let minutes = (self.now_ms.saturating_sub(live.started_ms) / 60_000).max(1);
+        let minutes = (self.now_ms.saturating_sub(live.started_ms) as f64 / 60_000.0).round().max(1.0) as u64;
         let started = if live.started_by.is_empty() { if info.group { "Someone".to_owned() } else { info.name.clone() } } else { live.started_by.clone() };
         let subtitle = if info.group {
             format!("{started} started a voice call {minutes} minutes ago. {} of the group\u{2019}s {} members are in.", live.participants.len(), info.members)
         } else {
             format!("{started} started a voice call {minutes} minutes ago.")
         };
-        let header = row![
-            text(info.name.as_str()).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
-            crate::ui::pill(format!("Call in progress \u{b7} {}", clock(self.now_ms.saturating_sub(live.started_ms))), crate::ui::Pill::Success),
-            Space::new().width(Length::Fill),
-            button(text("Join").font(fonts::SEMIBOLD)).padding([6.0, tokens::S4]).style(style::button::primary).on_press(Msg::JoinLive),
-        ]
-        .spacing(tokens::S3)
-        .align_y(Alignment::Center);
+
+        // `LobbyHeader`: the conversation's face and name, the member count, the pills and Join.
+        let face: Element<'a, Msg> = if info.group {
+            let mut faces = live.participants.iter().map(|x| (x.root_id.as_str(), x.display_name.as_str())).chain(live.not_in.iter().map(|x| (x.root_id.as_str(), x.display_name.as_str())));
+            let mut layers: Vec<Element<'a, Msg>> = vec![Space::new().width(32).height(32).into()];
+            if let Some((r, n)) = faces.next() {
+                layers.push(iced::widget::pin(Avatar::new(r, n).custom_px(20.0, 7.0)).into());
+            }
+            if let Some((r, n)) = faces.next() {
+                let ring = container(Avatar::new(r, n).custom_px(20.0, 7.0)).padding(2).style(|theme: &Theme| container::Style {
+                    background: Some(Background::Color(Palette::of(theme).chat)),
+                    border: border::rounded(12.0),
+                    ..Default::default()
+                });
+                // `right-0 bottom-0` with a 2 px ring outside the face.
+                layers.push(iced::widget::pin(ring).x(10.0).y(10.0).into());
+            }
+            stack(layers).into()
+        } else {
+            let peer = match cx.route {
+                crate::store::Route::Dm { peer } => peer.as_str(),
+                _ => "",
+            };
+            Avatar::new(peer, info.name.as_str()).size(AvatarSize::Sm).into()
+        };
+        let mut title = row![face, text(info.name.as_str()).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None)]
+            .spacing(tokens::S2)
+            .align_y(Alignment::Center);
+        if info.group {
+            title = title.push(text(format!("{} member{}", info.members, if info.members == 1 { "" } else { "s" })).size(tokens::FS_META).style(style::text::muted));
+            title = title.push(ok_pill(None, "Members only".into()));
+        }
+        let dot = container(Space::new()).width(8).height(8).style(|theme: &Theme| container::Style {
+            background: Some(Background::Color(Palette::of(theme).success)),
+            border: border::rounded(4.0),
+            ..Default::default()
+        });
+        let since = clock_label(live.started_ms);
+        title = title.push(ok_pill(Some(dot.into()), if since.is_empty() { "Call in progress".into() } else { format!("Call in progress \u{b7} {since}") }));
+        let join = button(container(text("Join").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_y(Length::Fill)).height(32).padding([0.0, tokens::S4]).style(success_button).on_press(Msg::JoinLive);
+        let header = header_bar(title.into(), Some(container(join).center_y(32).into()));
 
         let face: Element<'a, Msg> = match self.self_camera.as_ref().filter(|_| self.lobby_camera) {
             Some(h) => image(h.clone()).width(Length::Fill).height(Length::Fill).into(),
@@ -837,12 +1058,26 @@ impl State {
             container(Space::new()).width(6).height(if on { 12 } else { 6 }).style(move |_| container::Style { background: Some(Background::Color(color)), border: border::rounded(1.0), ..Default::default() }).into()
         }))
         .spacing(2)
+        .height(14)
         .align_y(Alignment::Center);
-        let mic = control(kit, if self.lobby_mic_on { Icon::Mic } else { Icon::MicOff }, if self.lobby_mic_on { "Mute microphone" } else { "Unmute microphone" }, !self.lobby_mic_on, Some(Msg::LobbyMic), None);
-        let cam = control(kit, if self.lobby_camera { Icon::Video } else { Icon::VideoOff }, if self.lobby_camera { "Turn camera off" } else { "Turn camera on" }, false, (!self.tor() || self.lobby_camera).then_some(Msg::LobbyCamera), Some(TOR_NO_VIDEO));
+        // The preview's own small ghost buttons (`size="icon"`, 16 px glyphs), not the call's round controls.
+        let small = |icon: Icon, label: &'static str, on: Option<Msg>| -> Element<'a, Msg> {
+            let b = button(container(kit.icons.view(icon, tokens::ICON_SM, p.text)).center(Length::Fill)).width(tokens::HIT).height(tokens::HIT).padding(0).style(style::button::icon).on_press_maybe(on);
+            tip(b, label, TipPosition::Top)
+        };
+        let mic = small(if self.lobby_mic_on { Icon::Mic } else { Icon::MicOff }, if self.lobby_mic_on { "Mute" } else { "Unmute" }, Some(Msg::LobbyMic));
+        let cam_on = !self.tor() || self.lobby_camera;
+        let cam = small(
+            if self.lobby_camera { Icon::Video } else { Icon::VideoOff },
+            if !cam_on { TOR_NO_VIDEO } else if self.lobby_camera { "Turn Off Camera" } else { "Turn On Camera" },
+            cam_on.then_some(Msg::LobbyCamera),
+        );
+        let note_badge = container(text("Only you can see this preview").size(11).font(fonts::SEMIBOLD).color(Color::WHITE).line_height(text::LineHeight::Absolute(16.into())))
+            .padding([4.0, 8.0])
+            .style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.6))), border: border::rounded(4.0), ..Default::default() });
         let preview = stack![
             container(face).width(Length::Fill).height(300).style(|_| container::Style { background: Some(Background::Color(Color::from_rgb8(0x0f, 0x10, 0x12))), border: border::rounded(10.0), ..Default::default() }),
-            container(badge(text("Only you can see this preview").size(11).font(fonts::SEMIBOLD))).padding(tokens::S3),
+            container(note_badge).padding(tokens::S3),
             container(cam).align_right(Length::Fill).align_top(Length::Fill).padding(tokens::S3),
             container(row![meter, Space::new().width(Length::Fill), mic].align_y(Alignment::Center)).align_bottom(Length::Fill).padding(tokens::S3),
         ]
@@ -852,56 +1087,138 @@ impl State {
                 let field = |label: &'static str, list: &'a [dissent_app::voice::DeviceEntry], chosen: &'a Option<String>, on: fn(String) -> Msg| -> Element<'a, Msg> {
                     let mut options = vec![SYSTEM_DEFAULT.to_owned()];
                     options.extend(list.iter().map(|e| e.name.clone()));
-                    column![section_title(label), pick_list(options, Some(chosen.clone().unwrap_or_else(|| SYSTEM_DEFAULT.to_owned())), on).width(Length::Fill)].spacing(tokens::S1).into()
+                    let select = pick_list(options, Some(chosen.clone().unwrap_or_else(|| SYSTEM_DEFAULT.to_owned())), on)
+                        .width(Length::Fill)
+                        .text_size(tokens::FS_UI)
+                        .padding([8.0, tokens::S3])
+                        .style(select_style);
+                    column![section_title(label), select].spacing(tokens::S1).into()
                 };
-                column![field("MICROPHONE", &d.inputs, &d.input, Msg::ChooseInput), field("SPEAKER", &d.outputs, &d.output, Msg::ChooseOutput)].spacing(tokens::S4).into()
+                container(column![field("MICROPHONE", &d.inputs, &d.input, Msg::ChooseInput), field("SPEAKER", &d.outputs, &d.output, Msg::ChooseOutput)].spacing(tokens::S4))
+                    .center_y(300)
+                    .into()
             }
             None => Space::new().into(),
         };
-        let forwarder = None::<&str>;
-        let note = match forwarder {
-            Some(f) => format!("End-to-end encrypted. You\u{2019}ll connect through {f}, who forwards everyone\u{2019}s sealed audio and can\u{2019}t listen in."),
-            None => "End-to-end encrypted. You\u{2019}ll connect directly to everyone in the call.".into(),
-        };
-        let roster = {
-            let mut col = column![section_title("IN THE CALL")].spacing(tokens::S2);
-            col = col.push(text(format!("In the call \u{2014} {}", live.participants.len())).size(tokens::FS_META).style(style::text::muted));
-            for person in &live.participants {
-                let state = if person.speaking { "Speaking" } else if person.muted { "Mic off" } else { "Listening" };
-                col = col.push(row![Avatar::new(&person.root_id, &person.display_name).size(AvatarSize::Sm), column![text(person.display_name.as_str()).font(fonts::SEMIBOLD), text(state).size(tokens::FS_META).style(style::text::muted)]].spacing(tokens::S3).align_y(Alignment::Center));
-            }
-            if !live.not_in.is_empty() {
-                col = col.push(text(format!("Not in the call \u{2014} {}", live.not_in.len())).size(tokens::FS_META).style(style::text::muted));
-                for m in &live.not_in {
-                    col = col.push(row![Avatar::new(&m.root_id, &m.display_name).size(AvatarSize::Sm), text(m.display_name.as_str()).font(fonts::SEMIBOLD)].spacing(tokens::S3).align_y(Alignment::Center));
-                }
-            }
-            col
-        };
+        let note = "End-to-end encrypted. You\u{2019}ll connect directly to everyone in the call.";
         let mut body = column![
-            header,
-            text("Join the call?").size(25).font(fonts::BOLD).style(style::text::strong),
-            text(subtitle).style(style::text::muted),
+            text("Join the call?").size(25).line_height(text::LineHeight::Absolute(32.into())).font(fonts::BOLD).style(style::text::strong),
+            text(subtitle).size(tokens::FS_UI).line_height(text::LineHeight::Absolute(21.into())).style(style::text::muted),
             row![container(preview).width(Length::FillPortion(13)), container(devices).width(Length::FillPortion(10))].spacing(tokens::S4),
-            container(row![kit.icons.view(Icon::ShieldCheck, 16.0, p.success_text), text(note).style(style::text::muted)].spacing(tokens::S2)).padding([12.0, tokens::S4]).width(Length::Fill).style(style::container::card),
+            container(row![kit.icons.view(Icon::ShieldCheck, 16.0, p.success_text), text(note).size(tokens::FS_UI).style(style::text::muted)].spacing(tokens::S2))
+                .padding([12.0, tokens::S4])
+                .width(Length::Fill)
+                .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).panel)), border: border::rounded(tokens::R2), ..Default::default() }),
         ]
         .spacing(tokens::S4)
-        .max_width(760);
+        .max_width(760.0 - 2.0 * tokens::S6);
         if self.tor() {
-            body = body.push(text(TOR_CALL_NOTE).color(p.warn));
+            body = body.push(text(TOR_CALL_NOTE).size(tokens::FS_UI).color(p.warn));
         }
         body = body.push(
             row![
-                button(text("Not now")).style(style::button::ghost).padding([10.0, tokens::S4]).on_press(Msg::LobbyDismiss),
+                button(container(text("Not now").size(tokens::FS_UI)).center_y(Length::Fill)).style(style::button::ghost).height(40).padding([0.0, tokens::S4]).on_press(Msg::LobbyDismiss),
                 Space::new().width(Length::Fill),
                 text(format!("{} \u{b7} {}", if self.lobby_mic_on { "Mic on" } else { "Mic off" }, if self.lobby_camera { "camera on" } else { "camera off" })).size(tokens::FS_META).style(style::text::muted),
-                button(text("Join call").font(fonts::SEMIBOLD)).style(style::button::primary).padding([10.0, tokens::S5]).on_press(Msg::JoinLive),
+                button(container(text("Join call").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center(Length::Fill)).width(120).height(40).padding([0.0, tokens::S4]).style(success_button).on_press(Msg::JoinLive),
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center),
         );
-        body = body.push(roster);
-        scrollable(container(body).padding([tokens::S8, tokens::S6]).center_x(Length::Fill)).height(Length::Fill).into()
+        let page = scrollable(container(body).padding([tokens::S8, tokens::S6]).center_x(Length::Fill)).height(Length::Fill);
+        column![header, page].into()
+    }
+
+    /// The right column's content for the open place, in place of the member list: the lobby's roster
+    /// (`LobbyRoster`) beside a live call this device is not in, and the call's details (`CallDetails`) beside a
+    /// voice channel's call. `None` elsewhere.
+    pub fn right_panel<'a>(&'a self, route: &crate::store::Route, kit: &'a Kit) -> Option<Element<'a, Msg>> {
+        let card = match self.board(route, false)? {
+            Board::Lobby => self.lobby_roster(kit),
+            Board::Call => self.call().filter(|c| c.scope == CallScope::Channel && !self.fullscreen).map(|c| self.details(c)),
+            _ => None,
+        }?;
+        Some(crate::ui::right_column(card, tokens::RIGHT_W))
+    }
+
+    fn lobby_roster<'a>(&'a self, kit: &'a Kit) -> Option<Element<'a, Msg>> {
+        let _ = kit;
+        let live = self.live.as_ref().and_then(|(_, q)| q.value())?.live.as_ref()?;
+        let heading = |t: String| text(t).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted);
+        let person = |root: &'a str, name: &'a str, detail: Option<&'static str>| -> Element<'a, Msg> {
+            let mut words = column![text(name).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong)];
+            if let Some(d) = detail {
+                words = words.push(text(d).size(tokens::FS_META).style(style::text::muted));
+            }
+            row![Avatar::new(root, name).size(AvatarSize::Sm), words].spacing(tokens::S3).align_y(Alignment::Center).into()
+        };
+        let mut col = column![row![
+            heading(format!("IN THE CALL \u{2014} {}", live.participants.len())),
+            Space::new().width(Length::Fill),
+            text(clock_label(live.started_ms)).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted),
+        ]
+        .align_y(Alignment::Center)]
+        .spacing(tokens::S3);
+        let mut people = column![].spacing(tokens::S2);
+        for x in &live.participants {
+            let state = if x.speaking { "Speaking" } else if x.muted { "Mic off" } else { "Listening" };
+            people = people.push(person(&x.root_id, &x.display_name, Some(state)));
+        }
+        col = col.push(people);
+        if !live.not_in.is_empty() {
+            col = col.push(container(heading(format!("NOT IN THE CALL \u{2014} {}", live.not_in.len()))).padding(iced::Padding { top: tokens::S3, ..Default::default() }));
+            let mut rest = column![].spacing(tokens::S2);
+            for m in &live.not_in {
+                rest = rest.push(person(&m.root_id, &m.display_name, None));
+            }
+            col = col.push(rest);
+        }
+        Some(scrollable(container(col).padding(tokens::S4).width(Length::Fill)).height(Length::Fill).into())
+    }
+
+    /// `CallDetails`: who forwards the call and the backup, the quality and the encryption, each a section over a
+    /// 1 px line, under a 48 px title.
+    fn details<'a>(&'a self, call: &'a CallView) -> Element<'a, Msg> {
+        let (forwarder, backup, volunteer) = route_parties(call);
+        let line = || container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
+        let section = |title: &'static str, body: String| -> Element<'a, Msg> {
+            column![
+                container(column![
+                    text(title.to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
+                    text(body).size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())),
+                ].spacing(tokens::S1))
+                .padding([tokens::S3, tokens::S4]),
+                line(),
+            ]
+            .into()
+        };
+        let mut col = column![].spacing(2);
+        if let Some(f) = forwarder {
+            col = col.push(section(
+                "Forwarded by",
+                if volunteer { format!("{f} \u{b7} not in the call, helping forward this server\u{2019}s calls") } else { format!("{f} \u{b7} chosen automatically for a strong, wired connection") },
+            ));
+        }
+        if let Some(b) = backup {
+            col = col.push(section("Backup", format!("{b} \u{b7} connected and ready to take over")));
+        }
+        let q = &call.quality;
+        col = col.push(section(
+            "Quality",
+            format!(
+                "{} \u{b7} {:.1}% loss \u{b7} {} ms jitter{}",
+                q.rtt_ms.map_or_else(|| "No round trip yet".into(), |r| format!("{} ms round trip", r.round())),
+                q.loss_pct,
+                q.jitter_ms.round(),
+                if q.flagged > 0 { format!(" \u{b7} {} frames flagged", q.flagged) } else { String::new() }
+            ),
+        ));
+        col = col.push(section("Encryption", "Streams are sealed on each device. A forwarder passes them on and can\u{2019}t open them.".into()));
+        if forwarder.is_some() {
+            col = col.push(section("What the forwarder sees", "Who is speaking and how loudly, so it can pick the active speakers. Never what is said.".into()));
+        }
+        let title = container(text("Call details").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong)).padding([0.0, tokens::S4]).height(48).center_y(48);
+        column![title, line(), scrollable(container(col).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: tokens::S2, left: tokens::S2 })).height(Length::Fill)].into()
     }
 
     // ----- Elsewhere in the shell -----
@@ -909,40 +1226,43 @@ impl State {
     /// The call bar for the bottom of the sidebar, while this device is in a call or joining one: where the call is
     /// (pressing it goes there), how long it has run, push-to-talk, and mute, deafen and leave.
     pub fn mini_bar<'a>(&'a self, kit: &'a Kit) -> Option<Element<'a, Msg>> {
+        // The user panel's voice strip (`VoiceStrip` in `user-bar.tsx`): 60 px, the state and where, and Disconnect.
         let p = kit.palette();
         let call = self.call();
         if call.is_none() && self.joining.is_none() {
             return None;
         }
-        let (status, color) = if call.is_some() { ("Voice connected", p.success_text) } else { ("Connecting\u{2026}", p.warn) };
+        let (status, color) = if call.is_some() { ("Voice connected", p.success_text) } else { ("Connecting", p.warn) };
         let place = match call {
-            Some(c) if c.scope == CallScope::Channel => format!("{} / {}", self.call_name(), c.community_name.as_deref().unwrap_or("")),
+            Some(c) if c.scope == CallScope::Channel => {
+                let community = c.community_name.as_deref().unwrap_or("");
+                if community.is_empty() { self.call_name() } else { format!("{} \u{b7} {community}", self.call_name()) }
+            }
             _ => self.call_name(),
         };
         let target = self.connection.as_ref().or(self.joining.as_ref().map(|(p, _)| p)).map(Place::route);
-        let mut words = column![text(status).size(tokens::FS_SM).font(fonts::SEMIBOLD).color(color), text(place).size(tokens::FS_META).style(style::text::muted)];
-        if let Some(c) = call {
-            words = words.push(text(clock(self.now_ms.saturating_sub(c.started_ms))).size(tokens::FS_META).font(fonts::MONO).style(style::text::faint));
-        }
-        let mut name = button(words).padding(0).width(Length::Fill).style(style::button::ghost);
+        let words = column![
+            text(status).size(tokens::FS_SM).font(fonts::SEMIBOLD).color(color),
+            text(place).size(tokens::FS_META).style(style::text::muted).wrapping(text::Wrapping::None),
+        ];
+        let mut name = button(words).padding(0).width(Length::Fill).style(plain_style);
         if let Some(route) = target {
             name = name.on_press(Msg::Out(super::Out::Navigate(route)));
         }
-        let small = |icon: Icon, label: &'static str, pressed: bool, on: Msg| -> Element<'a, Msg> {
-            let color = if pressed { p.danger_text } else { p.muted };
-            tip(button(kit.icons.view(icon, 18.0, color)).width(tokens::HIT).height(tokens::HIT).padding(7).style(style::button::icon).on_press(on), label, TipPosition::Top)
-        };
-        let mut r = row![name].spacing(2).align_y(Alignment::Center);
+        let mut r = row![name].spacing(tokens::S2).align_y(Alignment::Center);
         if let Some(key) = self.env.as_ref().and_then(|e| e.ptt_key.as_deref()).filter(|_| call.is_some()) {
             r = r.push(tip(crate::ui::pill(key, if self.ptt_held { crate::ui::Pill::Success } else { crate::ui::Pill::Neutral }), "Push to talk", TipPosition::Top));
         }
         if call.is_some() {
-            let (m, d) = (self.muted(), self.deafened());
-            r = r.push(small(if m { Icon::MicOff } else { Icon::Mic }, if m { "Unmute" } else { "Mute" }, m, Msg::Toggle(Toggle::Mute)));
-            r = r.push(small(Icon::Headphones, if d { "Undeafen" } else { "Deafen" }, d, Msg::Toggle(Toggle::Deafen)));
-            r = r.push(small(Icon::PhoneOff, "Disconnect", false, Msg::Leave));
+            let leave = button(container(kit.icons.view(Icon::PhoneOff, tokens::ICON, p.danger_text)).center(Length::Fill))
+                .width(tokens::HIT)
+                .height(tokens::HIT)
+                .padding(0)
+                .style(style::button::icon)
+                .on_press(Msg::Leave);
+            r = r.push(tip(leave, "Disconnect", TipPosition::Top));
         }
-        Some(container(r).padding([tokens::S2, tokens::S2]).width(Length::Fill).style(style::container::card).into())
+        Some(container(r).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: 0.0, left: tokens::S4 }).height(60).center_y(60).width(Length::Fill).into())
     }
 
     /// The voice channels of the open server for the sidebar, each with the people in it. You are listed first,
@@ -1046,13 +1366,6 @@ fn quality_line(call: &CallView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clocks_read_like_the_web_ui() {
-        assert_eq!(clock(0), "0:00");
-        assert_eq!(clock(65_000), "1:05");
-        assert_eq!(clock(3_723_000), "1:02:03");
-    }
 
     #[test]
     fn the_meter_lights_with_the_level_and_not_when_muted() {

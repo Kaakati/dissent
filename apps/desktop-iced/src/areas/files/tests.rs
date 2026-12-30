@@ -255,9 +255,9 @@ fn the_transfers_page_shows_tabs_rows_and_the_storage_panel() {
     assert!(ui.find("a.zip").is_ok(), "the active one shows on the Active tab");
     assert!(ui.find("d.zip").is_err(), "the done one is on its own tab");
     assert!(ui.find("Storage").is_ok());
-    ui.click("Pause").expect("a running transfer offers Pause");
-    let msgs: Vec<Msg> = ui.into_messages().collect();
-    assert!(matches!(msgs.as_slice(), [Msg::Transfer(id, Action::Pause)] if id == "a"));
+    // The row's actions are round icon buttons (their names are tooltips): a running one offers Pause first.
+    assert_eq!(transfers::actions(&transfer("a", "active")).first(), Some(&Action::Pause));
+    drop(ui);
 
     s.transfer_tab = transfers::Tab::Failed;
     let mut ui = iced_test::simulator(view::view(&s));

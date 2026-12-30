@@ -4,12 +4,12 @@ use dissent_core::tracker::catalog::{FilesView, ListingView};
 use dissent_core::TransferView;
 use dissent_ui_model::format::{format_bytes, limit_label, DEFAULT_LIMIT, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
 use iced::widget::{button, checkbox, column, container, progress_bar, radio, row, text, text_input, Space};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Background, Color, Element, Length, Theme};
 
 use super::tracker::{self, Change, Health, SortKey};
 use super::transfers;
 use super::{saved, Msg, Page, State};
-use crate::ui::{self, fonts, modal, style, tokens};
+use crate::ui::{self, fonts, modal, style, tokens, Palette};
 
 fn small<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     button(text(label).size(tokens::FS_SM).font(fonts::MEDIUM)).on_press_maybe(msg).padding([6.0, tokens::S3]).style(style::button::secondary).into()
@@ -29,14 +29,6 @@ fn head<'a>(label: &'a str) -> Element<'a, Msg> {
 
 fn muted<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
     text(label).size(tokens::FS_SM).style(style::text::muted).into()
-}
-
-fn tab<'a>(label: &'a str, count: usize, on: bool, msg: Msg) -> Element<'a, Msg> {
-    button(row![text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD), ui::pill(count.to_string(), ui::Pill::Neutral)].spacing(tokens::S2).align_y(Alignment::Center))
-        .on_press(msg)
-        .padding([6.0, tokens::S3])
-        .style(style::button::tab(on))
-        .into()
 }
 
 pub fn view(state: &State) -> Element<'_, Msg> {
@@ -60,103 +52,262 @@ pub fn view(state: &State) -> Element<'_, Msg> {
 
 // ---- Transfers ----
 
-fn transfers_page(state: &State) -> Element<'_, Msg> {
-    let all = state.transfers();
-    let tabs = row(transfers::Tab::ALL.map(|t| tab(t.label(), transfers::of_tab(all, t).len(), t == state.transfer_tab, Msg::TransferTab(t)))).spacing(tokens::S2);
-    let list = transfers::of_tab(all, state.transfer_tab);
-    let mut rows = column![row![
-        container(head("File")).width(Length::FillPortion(22)),
-        container(head("Direction")).width(Length::FillPortion(10)),
-        container(head("Progress")).width(Length::FillPortion(16)),
-        container(head("Actions")).width(Length::FillPortion(12)),
-    ]
-    .spacing(tokens::S4)
-    .padding([tokens::S2, tokens::S3])]
-    .spacing(tokens::S1);
-    if list.is_empty() {
-        rows = rows.push(container(muted(state.transfer_tab.empty())).center_x(Length::Fill).padding(tokens::S12));
-    }
-    for t in list {
-        rows = rows.push(transfer_row(state, t));
-    }
-    let main = column![tabs, ui::scroll(rows).height(Length::Fill)].spacing(tokens::S4).padding([tokens::S4, tokens::S6]).width(Length::Fill);
-    row![main, storage(state)].height(Length::Fill).into()
+/// The page header in the chat header's place (`.chat-header`): `title` and what follows it, 56 px over a line.
+fn page_header<'a>(title: &'a str, after: Element<'a, Msg>) -> Element<'a, Msg> {
+    let r = row![text(title).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong).wrapping(text::Wrapping::None), after].spacing(tokens::S2).align_y(Alignment::Center);
+    let bar = container(r).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: 0.0, left: tokens::S4 }).height(tokens::HEADER_H - 1.0).center_y(tokens::HEADER_H - 1.0).width(Length::Fill);
+    column![bar, ui::separator()].into()
 }
 
-fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
-    let tile = container(text(transfers::ext_label(&t.name)).size(9).font(fonts::BOLD)).width(36).height(44).center_x(36).center_y(44).style(ui::style::container::pill_of(ui::Pill::AccentTint));
-    let file = row![
-        tile,
-        column![text(&t.name).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong), muted(format_bytes(t.size as f64))]
-    ]
-    .spacing(tokens::S2)
-    .align_y(Alignment::Center);
-    let p = state.progress_of(t);
-    let mut progress = column![].spacing(tokens::S1);
-    if matches!(t.state.as_str(), "active" | "paused") {
-        progress = progress.push(progress_bar(0.0..=1.0, p as f32).girth(4));
-    }
-    let shown = TransferView { progress: p, ..t.clone() };
-    progress = progress.push(text(transfers::status_text(&shown)).size(tokens::FS_CAPTION));
-    let actions = row(transfers::actions(t).into_iter().map(|a| small(a.label(), Some(Msg::Transfer(t.id.clone(), a))))).spacing(tokens::S1);
+/// A header tab (`TransfersTabs`, the Files tabs): 32 px, the label and its count on an elevated pill.
+fn header_tab<'a>(label: &'a str, count: usize, on: bool, msg: Msg) -> Element<'a, Msg> {
+    let pill = container(text(count.to_string()).size(tokens::FS_META).font(fonts::SEMIBOLD).line_height(text::LineHeight::Absolute(18.into())))
+        .padding([0.0, 6.0])
+        .style(|t: &Theme| container::Style {
+            background: Some(Background::Color(Palette::of(t).elevated)),
+            text_color: Some(Palette::of(t).text),
+            border: iced::border::rounded(tokens::PILL),
+            ..Default::default()
+        });
+    let label = text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(move |t: &Theme| {
+        let p = Palette::of(t);
+        text::Style { color: Some(if on { p.text_strong } else { p.muted }) }
+    });
+    button(container(row![label, pill].spacing(tokens::S2).align_y(Alignment::Center)).center_y(Length::Fill))
+        .on_press(msg)
+        .height(32)
+        .padding([0.0, tokens::S3])
+        .style(move |t: &Theme, status| {
+            let p = Palette::of(t);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: if on { Some(Background::Color(p.selected)) } else if hovered { Some(Background::Color(p.hover)) } else { None },
+                text_color: p.text,
+                border: iced::border::rounded(6.0),
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// The transfers table's columns, after `2.2fr 110px 1.5fr 1.6fr 96px` (file, direction, route, progress, actions).
+/// The web UI's "Shared in" column read fields the engine never sent, so it is left out.
+const T_FILE: u16 = 22;
+const T_ROUTE: u16 = 15;
+const T_PROGRESS: u16 = 16;
+
+fn transfer_cells<'a>(file: Element<'a, Msg>, dir: Element<'a, Msg>, route: Element<'a, Msg>, progress: Element<'a, Msg>, actions: Element<'a, Msg>) -> Element<'a, Msg> {
     row![
-        container(file).width(Length::FillPortion(22)),
-        container(text(transfers::direction(t)).size(tokens::FS_SM)).width(Length::FillPortion(10)),
-        container(progress).width(Length::FillPortion(16)),
-        container(actions).width(Length::FillPortion(12)),
+        container(file).width(Length::FillPortion(T_FILE)),
+        container(dir).width(110),
+        container(route).width(Length::FillPortion(T_ROUTE)),
+        container(progress).width(Length::FillPortion(T_PROGRESS)),
+        container(actions).width(96).align_right(96),
     ]
     .spacing(tokens::S4)
-    .padding([10.0, tokens::S3])
     .align_y(Alignment::Center)
     .into()
 }
 
+fn transfers_page(state: &State) -> Element<'_, Msg> {
+    let all = state.transfers();
+    let tabs = row(transfers::Tab::ALL.map(|t| header_tab(t.label(), transfers::of_tab(all, t).len(), t == state.transfer_tab, Msg::TransferTab(t)))).spacing(tokens::S2);
+    let list = transfers::of_tab(all, state.transfer_tab);
+    let header = container(transfer_cells(head("File"), head("Direction"), head("Route"), head("Progress"), head("Actions"))).height(40).center_y(40).padding([0.0, tokens::S3]);
+    let mut rows = column![header];
+    if list.is_empty() {
+        rows = rows.push(container(text(state.transfer_tab.empty()).size(tokens::FS_SM).style(style::text::muted)).center_x(Length::Fill).padding(iced::Padding { top: 64.0, ..Default::default() }));
+    }
+    for t in list {
+        rows = rows.push(transfer_row(state, t));
+    }
+    let main = column![page_header("Transfers", tabs.into()), ui::scroll(container(rows).padding([tokens::S4, tokens::S6])).height(Length::Fill)].width(Length::Fill);
+    row![main, ui::right_column(storage(state), tokens::RIGHT_W)].height(Length::Fill).into()
+}
+
+/// The route tag, its note and its colour, from what the engine reports: how many sources a download has, or that it
+/// waits.
+fn route_of(t: &TransferView) -> (String, Option<&'static str>, fn(&Palette) -> Color) {
+    let n = t.sources.len().max(t.peers);
+    match (t.direction.as_str(), t.state.as_str()) {
+        (_, "failed") => ("Failed".into(), None, |p| p.danger_text),
+        (_, "waiting") => ("Waiting".into(), Some("No one who has it is online"), |p| p.muted),
+        ("upload", _) => ("Direct".into(), Some("Peer to peer, no server"), |p| p.success_text),
+        _ if n > 1 => (format!("{n} sources"), None, |p| p.success_text),
+        _ if n == 1 => ("Direct".into(), Some("Peer to peer, no server"), |p| p.success_text),
+        _ => (String::new(), None, |p| p.muted),
+    }
+}
+
+fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
+    // `h-11 w-9 rounded-md text-[9px] font-bold` on `oklch(45% 0.14 220)`.
+    let tile = container(text(transfers::ext_label(&t.name)).size(9).font(fonts::BOLD).color(Color::WHITE))
+        .width(36)
+        .height(44)
+        .center_x(36)
+        .center_y(44)
+        .style(|_| container::Style { background: Some(Background::Color(crate::ui::avatar::oklch(0.45, 0.14, 220.0))), border: iced::border::rounded(6.0), ..Default::default() });
+    let file = row![
+        tile,
+        column![
+            text(t.name.as_str()).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
+            text(format_bytes(t.size as f64)).size(tokens::FS_CAPTION).style(style::text::muted),
+        ]
+    ]
+    .spacing(tokens::S2)
+    .align_y(Alignment::Center);
+    let (tag, note, color) = route_of(t);
+    let mut route = column![].spacing(4);
+    if !tag.is_empty() {
+        route = route.push(
+            container(text(tag).size(tokens::FS_META).font(fonts::SEMIBOLD).style(move |th: &Theme| text::Style { color: Some(color(Palette::of(th))) }))
+                .height(22)
+                .center_y(22)
+                .padding([0.0, tokens::S2])
+                .style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))), border: iced::border::rounded(2.0), ..Default::default() }),
+        );
+    }
+    if let Some(n) = note {
+        route = route.push(text(n).size(tokens::FS_META).style(style::text::muted));
+    }
+    let p = state.progress_of(t);
+    let mut progress = column![].spacing(4);
+    if matches!(t.state.as_str(), "active" | "paused") {
+        progress = progress.push(thin_bar(p as f32));
+    }
+    let shown = TransferView { progress: p, ..t.clone() };
+    progress = progress.push(text(transfers::status_text(&shown)).size(tokens::FS_CAPTION));
+    let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
+    let cells = transfer_cells(file.into(), text(transfers::direction(t)).size(tokens::FS_SM).into(), route.into(), progress.into(), actions.into());
+    // `min-h-18 px-s-3 py-2.5` with a line along its top.
+    column![ui::separator(), container(cells).padding([10.0, tokens::S3]).height(Length::Shrink).center_y(Length::Shrink)].into()
+}
+
+/// `ProgressBar thin`: 6 px, rail track, accent fill, 3 px corners.
+fn thin_bar<'a>(value: f32) -> Element<'a, Msg> {
+    progress_bar(0.0..=1.0, value.clamp(0.0, 1.0))
+        .girth(6)
+        .style(|t: &Theme| {
+            let p = Palette::of(t);
+            progress_bar::Style { background: Background::Color(p.rail), bar: Background::Color(p.accent), border: iced::border::rounded(3.0) }
+        })
+        .into()
+}
+
+/// A row action: a 36 px round button on the sidebar's colour with a 16 px glyph.
+fn round_action<'a>(icons: &crate::ui::Icons, a: transfers::Action, msg: Msg) -> Element<'a, Msg> {
+    use crate::ui::Icon;
+    let icon = match a {
+        transfers::Action::Pause => Icon::Pause,
+        transfers::Action::Resume => Icon::Play,
+        transfers::Action::Retry => Icon::RotateCcw,
+        transfers::Action::Cancel => Icon::X,
+        transfers::Action::Remove => Icon::Trash2,
+        transfers::Action::Reveal => Icon::Folder,
+    };
+    let b = button(container(icons.themed(icon, tokens::ICON_SM, |p| p.text)).center(Length::Fill))
+        .width(36)
+        .height(36)
+        .padding(0)
+        .on_press(msg)
+        .style(|t: &Theme, _| button::Style { background: Some(Background::Color(Palette::of(t).sidebar)), text_color: Palette::of(t).text, border: iced::border::rounded(18.0), ..Default::default() });
+    crate::ui::popover::tip(b, a.label(), crate::ui::popover::TipPosition::Top)
+}
+
+/// An outline button (`variant="outline"`); `pressed` adds the selected fill and an accent edge.
+fn outline<'a>(label: &'a str, pressed: bool, msg: Option<Msg>, height: f32) -> Element<'a, Msg> {
+    button(container(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_y(Length::Fill))
+        .height(height)
+        .padding([0.0, tokens::S3])
+        .on_press_maybe(msg)
+        .style(move |t: &Theme, status| {
+            let p = Palette::of(t);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: if pressed { Some(Background::Color(p.selected)) } else if hovered { Some(Background::Color(p.hover)) } else { None },
+                text_color: p.text_strong,
+                border: iced::Border { color: if pressed { p.accent } else { p.border }, width: 1.0, radius: 6.0.into() },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// The store meter's segment colours, the web UI's: accent for shared files, blue for downloads, grey for partials.
+const SEGMENT_COLORS: [Color; 3] = [Color::from_rgb8(0xff, 0x4f, 0x00), Color::from_rgb8(0x4f, 0x8c, 0xff), Color::from_rgb8(0x6b, 0x6f, 0x78)];
+
 fn storage(state: &State) -> Element<'_, Msg> {
     let mut col = column![
-        text("Storage").size(17).font(fonts::BOLD).style(style::text::strong),
-        muted("Partial and cancelled downloads are kept for 24 hours so they can resume, then cleared."),
+        text("Storage").size(17).line_height(text::LineHeight::Absolute(24.into())).font(fonts::BOLD).style(style::text::strong),
+        text("Partial and cancelled downloads are kept for 24 hours so they can resume, then cleared.").size(tokens::FS_SM).style(style::text::muted),
     ]
     .spacing(tokens::S4)
     .padding(tokens::S4)
-    .width(tokens::RIGHT_W);
+    .width(Length::Fill);
     if let Some(s) = state.stats() {
         let mut meter = column![row![text("Encrypted file store").size(tokens::FS_UI).width(Length::Fill), text(transfers::used_label(s)).size(tokens::FS_UI)]].spacing(tokens::S2);
-        let used = if s.budget_bytes == 0 { 0.0 } else { (s.used_bytes as f64 / s.budget_bytes as f64).min(1.0) as f32 };
-        meter = meter.push(progress_bar(0.0..=1.0, used).girth(6));
-        for seg in transfers::segments(s) {
-            meter = meter.push(row![text(seg.label).size(tokens::FS_META).style(style::text::muted).width(Length::Fill), text(format_bytes(seg.bytes as f64)).size(tokens::FS_META)]);
+        let segs = transfers::segments(s);
+        let mut bar = row![].height(6);
+        let mut used = 0u16;
+        for (seg, color) in segs.iter().zip(SEGMENT_COLORS) {
+            let w = (seg.share * 1000.0).round() as u16;
+            if w > 0 {
+                used += w;
+                bar = bar.push(container(Space::new()).width(Length::FillPortion(w)).height(6).style(move |_| container::Style { background: Some(Background::Color(color)), ..Default::default() }));
+            }
         }
-        col = col.push(meter);
+        if used < 1000 {
+            bar = bar.push(Space::new().width(Length::FillPortion(1000 - used)).height(6));
+        }
+        meter = meter.push(container(bar).width(Length::Fill).height(6).clip(true).style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).elevated)), border: iced::border::rounded(3.0), ..Default::default() }));
+        let mut legend = column![].spacing(4);
+        for (seg, color) in segs.iter().zip(SEGMENT_COLORS) {
+            legend = legend.push(
+                row![
+                    container(Space::new()).width(8).height(8).style(move |_| container::Style { background: Some(Background::Color(color)), border: iced::border::rounded(2.0), ..Default::default() }),
+                    text(seg.label).size(tokens::FS_META).style(style::text::muted).width(Length::Fill),
+                    text(format_bytes(seg.bytes as f64)).size(tokens::FS_META).style(style::text::muted),
+                ]
+                .spacing(tokens::S2)
+                .align_y(Alignment::Center),
+            );
+        }
+        col = col.push(meter.push(legend));
     }
     let max = state.max_download().unwrap_or(DEFAULT_LIMIT);
     col = col.push(
-        container(column![
-            text("Largest file you’ll accept").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-            muted(format!("{}. Larger files never download on their own; you can still choose to download one.", limit_label(max))),
-        ]
-        .spacing(tokens::S1))
+        container(
+            column![
+                text("Largest file you’ll accept").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+                text(format!("{}. Larger files never download on their own; you can still choose to download one.", limit_label(max)))
+                    .size(tokens::FS_CAPTION)
+                    .line_height(text::LineHeight::Absolute(18.into()))
+                    .style(style::text::muted)
+                    .align_x(Alignment::Center),
+            ]
+            .spacing(4)
+            .align_x(Alignment::Center),
+        )
         .padding(tokens::S4)
-        .style(style::container::card),
+        .width(Length::Fill)
+        .style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).sidebar)), border: iced::border::rounded(tokens::R2), ..Default::default() }),
     );
     if let Some(settings) = state.settings() {
-        let opts = transfers::AUTO_ACCEPT.map(|(bytes, label)| {
-            let on = settings.auto_accept_bytes == bytes;
-            button(text(label).size(tokens::FS_SM)).on_press(Msg::AutoAccept(bytes)).padding([6.0, tokens::S3]).style(style::button::tab(on)).into()
-        });
-        col = col.push(column![text("Auto-accept files up to").size(tokens::FS_SM).font(fonts::SEMIBOLD), row(opts).spacing(tokens::S2)].spacing(tokens::S2));
+        let opts: Vec<Element<'_, Msg>> = transfers::AUTO_ACCEPT.iter().map(|(bytes, label)| outline(label, settings.auto_accept_bytes == *bytes, Some(Msg::AutoAccept(*bytes)), 32.0)).collect();
+        col = col.push(column![text("Auto-accept files up to").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong), row(opts).spacing(tokens::S2).wrap()].spacing(tokens::S2));
         let mut folder = column![
-            text("Save downloads to").size(tokens::FS_SM).font(fonts::SEMIBOLD),
+            text("Save downloads to").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong),
             text(&settings.download_dir).size(tokens::FS_META).style(style::text::muted),
         ]
         .spacing(tokens::S2);
         if let Some(problem) = state.dir_error().or(settings.download_dir_problem.as_deref()) {
             folder = folder.push(text(problem).size(tokens::FS_SM).style(style::text::danger));
         }
-        folder = folder.push(small("Change", Some(Msg::ChangeDownloadDir)));
+        folder = folder.push(outline("Change", false, Some(Msg::ChangeDownloadDir), tokens::BTN_H));
         if !settings.download_dir_is_default {
             folder = folder.push(ghost("Reset to default", Some(Msg::ResetDownloadDir)));
         }
-        folder = folder.push(muted("Downloads already running finish in the folder they started in. New ones and retries use this one."));
+        folder = folder.push(text("Downloads already running finish in the folder they started in. New ones and retries use this one.").size(tokens::FS_META).style(style::text::muted));
         col = col.push(folder);
     }
     ui::scroll(col).height(Length::Fill).into()
@@ -213,12 +364,12 @@ fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>) -> Element<'a, Ms
 fn tracker_page<'a>(state: &'a State, community: &'a str) -> Element<'a, Msg> {
     let Some(view) = state.catalog() else { return container(muted("Loading files…")).padding(tokens::S6).into() };
     let f = &state.filters;
-    let tabs = row(tracker::Tab::ALL.map(|t| tab(t.label(), tracker::tab_count(view, t), t == f.tab, Msg::Filter(Change::Tab(t))))).spacing(tokens::S2);
+    let tabs = row(tracker::Tab::ALL.map(|t| header_tab(t.label(), tracker::tab_count(view, t), t == f.tab, Msg::Filter(Change::Tab(t))))).spacing(tokens::S2);
     let body: Element<'a, Msg> = match f.open.as_ref().and_then(|id| view.listings.iter().find(|l| &l.id == id)) {
         Some(l) => file_page(state, view, l, community),
         None => row![filters(view, f), listings(view, f), standing(view)].height(Length::Fill).into(),
     };
-    column![container(tabs).padding([tokens::S3, tokens::S4]), body].height(Length::Fill).into()
+    column![page_header("Files", tabs.into()), body].height(Length::Fill).into()
 }
 
 fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg> {

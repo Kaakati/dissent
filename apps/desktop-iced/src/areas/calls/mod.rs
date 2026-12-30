@@ -13,6 +13,8 @@ pub mod share;
 mod view;
 
 #[cfg(test)]
+mod shots;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;

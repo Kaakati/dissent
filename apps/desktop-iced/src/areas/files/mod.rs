@@ -13,6 +13,8 @@ pub mod transfers;
 mod view;
 
 #[cfg(test)]
+mod shots;
+#[cfg(test)]
 mod tests;
 
 use std::future::Future;
@@ -137,6 +139,8 @@ pub struct State {
     dir_error: Option<String>,
     opener: Opener,
     picker: PickFn,
+    /// The icons the pages draw (the row actions), parsed once.
+    icons: crate::ui::Icons,
 }
 
 impl Default for State {
@@ -182,6 +186,7 @@ impl State {
             dir_error: None,
             opener,
             picker,
+            icons: crate::ui::Icons::new(),
         }
     }
 

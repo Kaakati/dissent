@@ -1,0 +1,76 @@
+//! Screenshots of the files pages for comparing with the shipped design by eye (`target/ui-shots/files/`). They start
+//! an engine for the shell, so they are networked: run them with
+//! `scripts/fwtest.sh dissent-desktop-iced lib --ignored files::shots::`. The transfers are made up and put in the
+//! area's state as if the engine had read them; nothing is downloaded.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use dissent_core::TransferView;
+use iced::Task;
+
+use super::{Msg, Page};
+use crate::app::{App, Message};
+use crate::store::Route;
+use crate::testing::{app_on, engine, send, snapshot_png};
+
+fn out(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/files");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("{name}.png"))
+}
+
+fn shoot(app: &App, name: &str) {
+    // `matches_image` keeps an existing `-wgpu` file when it differs, so the old shot goes first.
+    let _ = std::fs::remove_file(out(&format!("{name}-wgpu")));
+    snapshot_png(app, 1600.0, 900.0, &out(name));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer(id: &str, name: &str, size: u64, direction: &str, state: &str, progress: f64, sources: usize, rate: u64) -> TransferView {
+    TransferView {
+        id: id.into(),
+        message_id: format!("m-{id}"),
+        direction: direction.into(),
+        name: name.into(),
+        size,
+        state: state.into(),
+        progress,
+        peers: sources,
+        started_ms: 0,
+        local_path: None,
+        error: None,
+        rate_bps: rate,
+        sources: Vec::new(),
+        pieces: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh dissent-desktop-iced lib --ignored files::shots::"]
+async fn transfers_and_the_file_tracker() {
+    let (engine, _rx, _dir) = engine("shot-files").await;
+    engine.complete_first_run().expect("first run done");
+    let s = engine.create_community("Riverside Makers".into()).await.expect("community");
+    let mut app = app_on(&engine).await;
+    send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
+
+    send(&mut app, Message::Files(Msg::Show(Some(Page::Transfers)))).await;
+    let list = vec![
+        transfer("a", "workshop-walkthrough.mp4", 86_400_000, "download", "active", 0.41, 3, 6_200_000),
+        transfer("b", "saturday-photos.zip", 62_300_000, "upload", "active", 0.58, 1, 11_400_000),
+        transfer("c", "shop-inventory.xlsx", 1_100_000, "download", "waiting", 0.0, 0, 0),
+        transfer("d", "printer-profiles.zip", 4_000_000, "download", "done", 1.0, 1, 0),
+    ];
+    let (_, handle) = Task::<Msg>::none().abortable();
+    let g = app.files.transfers.begin(handle);
+    app.files.transfers.finish(g, Arc::new(list));
+    shoot(&app, "iced-transfers");
+
+    send(&mut app, Message::Files(Msg::Show(Some(Page::Tracker { community: s.id.clone() })))).await;
+    shoot(&app, "iced-files");
+
+    send(&mut app, Message::Files(Msg::Show(Some(Page::Saved)))).await;
+    shoot(&app, "iced-saved");
+    engine.shutdown().await.expect("shutdown");
+}

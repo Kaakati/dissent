@@ -60,11 +60,13 @@ pub struct Avatar<'a> {
     presence: Option<Presence>,
     ring: Option<Color>,
     speaking: bool,
+    /// A size off the scale, with its initials' size: a call tile's avatar grows with the tile.
+    custom: Option<(f32, f32)>,
 }
 
 impl<'a> Avatar<'a> {
     pub fn new(seed: &'a str, name: &'a str) -> Self {
-        Self { seed, name, picture: None, size: AvatarSize::Md, presence: None, ring: None, speaking: false }
+        Self { seed, name, picture: None, size: AvatarSize::Md, presence: None, ring: None, speaking: false, custom: None }
     }
 
     /// The decoded picture (`ImageCache::get(ImageKind::Avatar, path)`); initials show while it is `None`.
@@ -89,6 +91,12 @@ impl<'a> Avatar<'a> {
         self
     }
 
+    /// A diameter off the scale, with the initials at `font` px (a call tile's avatar, `h-[min(6rem,55%)]`).
+    pub fn custom_px(mut self, px: f32, font: f32) -> Self {
+        self.custom = Some((px, font));
+        self
+    }
+
     /// A 2 px success ring while the person speaks in a call.
     pub fn speaking(mut self, speaking: bool) -> Self {
         self.speaking = speaking;
@@ -98,7 +106,7 @@ impl<'a> Avatar<'a> {
 
 impl<'a, M: 'a> From<Avatar<'a>> for Element<'a, M> {
     fn from(a: Avatar<'a>) -> Self {
-        let px = a.size.px();
+        let (px, font) = a.custom.unwrap_or((a.size.px(), a.size.font()));
         let face: Element<'a, M> = match a.picture {
             Some(handle) => image(handle)
                 .width(px)
@@ -108,7 +116,7 @@ impl<'a, M: 'a> From<Avatar<'a>> for Element<'a, M> {
                 .into(),
             None => {
                 let fill = hue_color(hue_of(a.seed));
-                container(text(initials(a.name)).size(a.size.font()).font(fonts::SEMIBOLD).color(Color::WHITE))
+                container(text(initials(a.name)).size(font).font(fonts::SEMIBOLD).color(Color::WHITE))
                     .center(px)
                     .style(move |_| container::Style {
                         background: Some(Background::Color(fill)),

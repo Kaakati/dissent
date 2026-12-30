@@ -81,6 +81,26 @@ pub fn separator<'a, M: 'a>() -> Element<'a, M> {
     rule::horizontal(1).style(style::rule::default).into()
 }
 
+/// A right column under the header (as `people::members::right_column` draws one): the header's height on the chat's
+/// colour, a line, then `card` in a panel-coloured card 8 px in from the top, right and bottom. `width` is the
+/// column's. For areas whose right column is not the member list (the call details, the transfers' storage).
+pub fn right_column<'a, M: 'a>(card: Element<'a, M>, width: f32) -> Element<'a, M> {
+    use iced::widget::Space;
+    let top = container(Space::new()).width(iced::Length::Fill).height(tokens::HEADER_H - 1.0);
+    let framed = container(container(card).width(iced::Length::Fill).height(iced::Length::Fill).clip(true).style(|t: &iced::Theme| {
+        let p = Palette::of(t);
+        container::Style { background: Some(iced::Background::Color(p.panel)), border: iced::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
+    }))
+    .width(width)
+    .height(iced::Length::Fill)
+    .padding(iced::Padding { top: tokens::S2, right: tokens::S2, bottom: tokens::S2, left: 0.0 });
+    container(iced::widget::column![top, separator(), framed])
+        .width(width)
+        .height(iced::Length::Fill)
+        .style(|t: &iced::Theme| style::container::surface(Palette::of(t), Palette::of(t).chat))
+        .into()
+}
+
 /// A count or label pill, 16 px high (`h-4 min-w-4 rounded-full px-1 text-tiny font-bold`).
 pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
     container(text(label).size(tokens::FS_TINY).font(fonts::BOLD).line_height(text::LineHeight::Absolute(16.into())))
