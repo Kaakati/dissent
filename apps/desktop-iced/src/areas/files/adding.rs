@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use dissent_core::tracker::adding::PickedView;
-use dissent_core::tracker::catalog::{AddItem, AddSpecView, CandidateView, CategoryInput, FilesView};
+use dissent_core::tracker::catalog::{AddItem, AddSpecView, CandidateView, CategoryInput, FilesView, ReaderSpecView};
 use dissent_core::tracker::folders::FolderScan;
 use dissent_core::tracker::{CategoryId, DownloadRules, SeedLimit};
 use dissent_core::{CommunityId, Engine};
@@ -66,6 +66,11 @@ pub struct CategoryDraft {
     pub after_gb: String,
     pub seed_on: bool,
     pub hours: String,
+    /// "Only some members": the category is sealed under its own key for `picked` (and the owner and admins).
+    pub restricted: bool,
+    pub picked: BTreeSet<String>,
+    /// The server's members who could be picked, as (root id, name): not banned, not seeders.
+    pub members: Vec<(String, String)>,
 }
 
 impl Default for CategoryDraft {
@@ -80,6 +85,9 @@ impl Default for CategoryDraft {
             after_gb: "0".into(),
             seed_on: false,
             hours: "24".into(),
+            restricted: false,
+            picked: BTreeSet::new(),
+            members: Vec::new(),
         }
     }
 }
@@ -113,7 +121,8 @@ impl CategoryDraft {
             default_tags: tags_of(&self.tags),
             rules: DownloadRules { min_ratio_milli: ratio, ratio_after_bytes: after.saturating_mul(GB), seed_hours: hours },
             add: AddSpecView { min_rank: self.who.0.into(), roles: Vec::new(), members: Vec::new(), min_level: 0 },
-            visible: None,
+            // `{ min_rank: 'admin', roles: [], members }` as the web editor sends it: owner and admins always see it.
+            visible: self.restricted.then(|| ReaderSpecView { min_rank: "admin".into(), roles: Vec::new(), members: self.picked.iter().cloned().collect() }),
         })
     }
 }
@@ -175,6 +184,9 @@ pub enum Msg {
     AfterGb(String),
     SeedOn(bool),
     Hours(String),
+    /// "Every member" (false) or "Only some members" (true).
+    Restricted(bool),
+    ToggleMember(String),
     SaveCategory,
     CategorySaved(Result<String, String>),
 
@@ -322,7 +334,14 @@ impl State {
         match msg {
             Msg::NewCategory => {
                 if let Some(community) = self.community_shown() {
-                    self.adding = Some(Adding { community, title: "New category".into(), form: Form::Category(CategoryDraft::default()), busy: false, error: None });
+                    let members = community
+                        .parse::<CommunityId>()
+                        .ok()
+                        .and_then(|id| engine.community_view(id).ok())
+                        .map(|v| v.members.into_iter().filter(|m| !m.banned && !m.storage).map(|m| (m.root_id, m.display_name)).collect())
+                        .unwrap_or_default();
+                    let draft = CategoryDraft { members, ..CategoryDraft::default() };
+                    self.adding = Some(Adding { community, title: "New category".into(), form: Form::Category(draft), busy: false, error: None });
                 }
                 Task::none()
             }
@@ -458,6 +477,12 @@ impl State {
             (Form::Category(d), Msg::AfterGb(s)) => d.after_gb = s,
             (Form::Category(d), Msg::SeedOn(on)) => d.seed_on = on,
             (Form::Category(d), Msg::Hours(s)) => d.hours = s,
+            (Form::Category(d), Msg::Restricted(on)) => d.restricted = on,
+            (Form::Category(d), Msg::ToggleMember(m)) => {
+                if !d.picked.remove(&m) {
+                    d.picked.insert(m);
+                }
+            }
             (Form::Category(d), Msg::SaveCategory | Msg::Submit) => {
                 let input = match d.input() {
                     Ok(i) => i,
@@ -666,12 +691,13 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             .spacing(tokens::S2)
             .align_y(Alignment::Center);
             let mut dlg = modal::dialog("New category")
-                .description("Signed by you when saved. Every member can see it.")
+                .description("Signed by you when saved.")
                 .wide()
                 .close(&state.icons, close.clone())
                 .push(field("Name", modal::input("Category name", &d.name).on_input(|s| super::Msg::Add(Msg::Name(s))).on_submit(super::Msg::Add(Msg::SaveCategory))))
                 .push(column![label("Allowed types"), types, hint("None picked allows every type.")].spacing(tokens::S2))
                 .push(field("Default tags", modal::input("#stable #signed", &d.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
+                .push(visible_to(d))
                 .push(field(
                     "Who can add",
                     pick_list(WHO, Some(d.who), |w| super::Msg::Add(Msg::Who(w))).text_size(tokens::FS_UI).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(select_style),
@@ -770,6 +796,29 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
         }
     };
     Some(Layer::new(dialog, Some(close)))
+}
+
+/// "Visible to" (`data-visible-to`): every member, or only the members ticked here, the owner and admins.
+fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
+    let pick = |label: &'static str, on: bool| radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).size(16).text_size(tokens::FS_UI).style(style::radio::default);
+    let mut col = column![label("Visible to"), pick("Every member", false), pick("Only some members", true)].spacing(tokens::S2);
+    if d.restricted {
+        let mut list = column![].spacing(4);
+        for (root, name) in &d.members {
+            list = list.push(
+                checkbox(d.picked.contains(root))
+                    .label(name.as_str())
+                    .size(20)
+                    .text_size(tokens::FS_UI)
+                    .style(style::checkbox::field)
+                    .on_toggle(move |_| super::Msg::Add(Msg::ToggleMember(root.clone()))),
+            );
+        }
+        list = list.push(hint("Owner and admins always see it. Its files have their own key; members who are not listed never get it, and seeders never hold the files."));
+        col = col.push(container(list).padding(iced::Padding { left: tokens::S6, ..Default::default() }));
+    }
+    col = col.push(hint("Fixed once the category is made."));
+    col.into()
 }
 
 fn flag_text(flag: &str) -> &'static str {

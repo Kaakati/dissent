@@ -457,6 +457,12 @@ fn a_new_category_form_becomes_the_engines_input() {
     assert_eq!(input.rules.seed_hours, Some(1), "at least an hour");
     d.ratio = "lots".into();
     assert!(d.input().is_err());
+    d.ratio = "0.5".into();
+    assert!(d.input().unwrap().visible.is_none(), "every member by default");
+    d.restricted = true;
+    d.picked.insert("maya".into());
+    let v = d.input().unwrap().visible.expect("only some members");
+    assert_eq!((v.min_rank.as_str(), v.members), ("admin", vec!["maya".to_string()]));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -481,6 +487,20 @@ async fn files_adds_a_category_files_and_a_folder_from_the_files_page() {
     let view = s.catalog().expect("catalog");
     let releases = view.categories.iter().find(|c| c.name == "Releases").expect("the category is made").id.clone();
     assert_eq!(s.filters.category.as_deref(), Some(releases.as_str()), "the new category becomes the filter");
+
+    // A members-only category: the owner is listed among the members to pick, and the category is made restricted.
+    act(&mut s, &engine, Msg::Add(Add::NewCategory)).await;
+    let Some(Form::Category(d)) = s.adding.as_ref().map(|a| &a.form) else { panic!("the dialog opens") };
+    assert_eq!(d.members.len(), 1, "the owner is the only member");
+    let me = d.members[0].0.clone();
+    act(&mut s, &engine, Msg::Add(Add::Name("Staff".into()))).await;
+    act(&mut s, &engine, Msg::Add(Add::Restricted(true))).await;
+    act(&mut s, &engine, Msg::Add(Add::ToggleMember(me))).await;
+    act(&mut s, &engine, Msg::Add(Add::SaveCategory)).await;
+    assert!(s.adding.is_none(), "saved: {:?}", s.adding.as_ref().and_then(|a| a.error.clone()));
+    let staff = s.catalog().unwrap().categories.iter().find(|c| c.name == "Staff").expect("made").clone();
+    assert!(staff.restricted, "only some members see it");
+    s.filters.apply(Change::Category(Some(releases.clone())));
 
     // Add files: the picked files are checked, then listed.
     let (a, b) = (dir.join("notes.txt"), dir.join("plan.txt"));
