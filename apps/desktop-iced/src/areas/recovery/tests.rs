@@ -242,3 +242,32 @@ async fn recovery_a_pasted_approval_readies_the_recovery_and_cancel_asks_first()
         e.shutdown().await.expect("shutdown");
     }
 }
+
+/// Screenshots of the recovery dialogs for comparing with the web UI, in `target/ui-shots/dialogs/`:
+/// `cargo test -p dissent-desktop-iced --lib recovery::tests::shots -- --ignored`.
+#[test]
+#[ignore = "writes screenshots"]
+fn shots() {
+    let kit = Kit::new(Mode::Dark);
+    let shot = |s: &State, name: &str| {
+        let settings = iced_test::core::Settings {
+            fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
+            default_font: crate::ui::fonts::SANS,
+            ..Default::default()
+        };
+        let base = iced::widget::container(iced::widget::Space::new())
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, s.layers(&kit)));
+        let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
+        std::fs::create_dir_all(&dir).expect("shot dir");
+        let _ = std::fs::remove_file(dir.join(format!("iced-{name}-wgpu.png")));
+        snap.matches_image(dir.join(format!("iced-{name}.png"))).expect("write the snapshot");
+    };
+    shot(&showing(Recover { status: Some(None), ..Recover::default() }), "recover-start");
+    let v = view(1, Some(2), false, vec![guardian(Some("Gina"), "approved"), guardian(None, "waiting")]);
+    shot(&showing(Recover { status: Some(Some(v)), ..Recover::default() }), "recover-progress");
+    shot(&asking(request(Some(true), false, None), "", false), "approve");
+}
