@@ -128,6 +128,8 @@ pub fn fast_timings() -> crate::Timings {
         // Longer than any test waits for a second device to join; a test of the rule shortens it with
         // `Engine::set_alone_leave_after`.
         alone_leave_after: Duration::from_secs(60),
+        // Ten roster rounds: loaded test machines delay an RPC by seconds, and a wrong drop breaks the call.
+        call_peer_timeout: Duration::from_secs(20),
         tier_sustain: Duration::from_secs(2),
         reelect_sustain: Duration::from_secs(2),
         call_presence_every: Duration::from_secs(2),

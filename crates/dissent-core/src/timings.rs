@@ -17,6 +17,10 @@ pub struct Timings {
     /// How long this device may be the only one in a call before it leaves the call on its own. See
     /// `calls::AloneClock`.
     pub alone_leave_after: Duration,
+    /// How long a call peer may show no sign of life (no media frame, no roster of its own for the call) before this
+    /// device drops it from the call, as when it crashed without leaving. Several `call_presence_every` long, so a
+    /// muted peer behind a slow network is never taken for gone. See `calls::peer_gone`.
+    pub call_peer_timeout: Duration,
     /// How long a call must hold a media tier before it moves there.
     pub tier_sustain: Duration,
     /// How long a better forwarder must stay better before a call re-elects it.
@@ -82,6 +86,7 @@ impl Default for Timings {
             presence_sweep: Duration::from_secs(15),
             ring_timeout: Duration::from_secs(45),
             alone_leave_after: Duration::from_secs(180),
+            call_peer_timeout: Duration::from_secs(90),
             tier_sustain: Duration::from_secs(10),
             reelect_sustain: Duration::from_secs(15),
             call_presence_every: Duration::from_secs(30),
@@ -126,6 +131,7 @@ mod tests {
         assert_eq!(t.presence_sweep, Duration::from_secs(15));
         assert_eq!(t.ring_timeout, Duration::from_secs(45));
         assert_eq!(t.alone_leave_after, Duration::from_secs(180));
+        assert_eq!(t.call_peer_timeout, Duration::from_secs(90));
         assert_eq!(t.tier_sustain, Duration::from_secs(10));
         assert_eq!(t.reelect_sustain, Duration::from_secs(15));
         assert_eq!(t.call_presence_every, Duration::from_secs(30));

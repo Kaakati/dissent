@@ -606,6 +606,8 @@ struct Peer {
     device: DeviceId,
     root: RootId,
     muted: bool,
+    /// When this device added the peer to the room, its first sign of life. See `peer_gone`.
+    joined: Instant,
     last_frame: Option<Instant>,
     last_arrival: Option<Instant>,
     /// Smoothed difference between frame gaps and the 20 ms frame interval.
@@ -1402,6 +1404,7 @@ impl Room {
                 device,
                 root,
                 muted: false,
+                joined: Instant::now(),
                 last_frame: None,
                 last_arrival: None,
                 jitter_ms: 0.0,
@@ -2783,12 +2786,7 @@ impl Engine {
                     let Some(sid) = current.sid_of(&from) else {
                         return CallReply::Refused("not in this call".into());
                     };
-                    current.mesh.lock().await.remove_peer(sid);
-                    lock(&current.peers).remove(&sid);
-                    lock(&current.remote_video).forget(sid);
-                    lock(&current.live).remove(&sid);
-                    self.emit(EngineEvent::CallUpdated);
-                    self.announce_call(&current, self.roster_of(&current));
+                    self.drop_peer(&current, sid).await;
                 }
                 CallReply::Ack
             }
@@ -2802,6 +2800,43 @@ impl Engine {
             CallMsg::RelayLeaf { room, gen, sid } => self.on_relay_leaf(from, room, gen, sid).await,
             CallMsg::PausedVideo { room, streams } => self.on_paused_video(from, room, streams),
             CallMsg::WhereIs { room } => self.on_where_is(from, room).await,
+        }
+    }
+
+    /// Takes `sid` out of `room` as its `Leave` does: its link, its roster entry and its video go, the view updates and
+    /// the others hear the new roster.
+    async fn drop_peer(&self, room: &Arc<Room>, sid: u64) {
+        room.mesh.lock().await.remove_peer(sid);
+        lock(&room.peers).remove(&sid);
+        lock(&room.remote_video).forget(sid);
+        lock(&room.live).remove(&sid);
+        self.emit(EngineEvent::CallUpdated);
+        self.announce_call(room, self.roster_of(room));
+    }
+
+    /// Drops each peer of `room` that has shown no sign of life for `Timings::call_peer_timeout`: a device that crashed,
+    /// lost its network or slept without sending `Leave`. Signs of life are a media frame and the peer's own roster
+    /// for this call, which every device re-sends each `call_presence_every` whatever its tier or mute.
+    async fn prune_silent_peers(&self, room: &Arc<Room>) {
+        if room.migrating.load(Ordering::SeqCst) {
+            return;
+        }
+        let timeout = self.inner.timings.call_peer_timeout;
+        let (now, now_wall) = (Instant::now(), now_ms());
+        let rosters: BTreeMap<DeviceId, Instant> = lock(&self.inner.calls.heard)
+            .iter()
+            .filter(|(_, h)| h.room == room.id)
+            // A roster older than this process's clock reaches is older than any peer's joining: it counts for nothing.
+            .filter_map(|(d, h)| Some((*d, now.checked_sub(Duration::from_millis(now_wall.saturating_sub(h.seen_ms)))?)))
+            .collect();
+        let gone: Vec<(u64, DeviceId)> = lock(&room.peers)
+            .iter()
+            .filter(|(_, p)| peer_gone(p.joined, p.last_arrival, rosters.get(&p.device).copied(), now, timeout))
+            .map(|(sid, p)| (*sid, p.device))
+            .collect();
+        for (sid, device) in gone {
+            info!(device = %device, "dropped a call peer that went silent");
+            self.drop_peer(room, sid).await;
         }
     }
 
@@ -3337,7 +3372,8 @@ impl Engine {
 
     /// Leaves the call `id`, installed as call number `seq`, once this device has been the only one in it for
     /// `alone_leave_after`, exactly as the user's Disconnect does, and says so with `CallLeftAlone`. Ends when that
-    /// call does. An outgoing direct call that nobody answers rings out sooner (`ring_timeout`) and ends that way.
+    /// call does. Each look first drops peers gone silent (`prune_silent_peers`), so a crashed peer leaves this device
+    /// alone too. An outgoing direct call that nobody answers rings out sooner (`ring_timeout`) and ends that way.
     fn leave_when_alone(&self, id: RoomId, seq: u64) {
         let weak = Arc::downgrade(&self.inner);
         self.spawn_task(async move {
@@ -3350,6 +3386,7 @@ impl Engine {
                         return;
                     }
                     let Some(room) = engine.current_room(&id) else { return };
+                    engine.prune_silent_peers(&room).await;
                     let after = *lock(&engine.inner.calls.alone_leave_after);
                     let alone = lock(&room.peers).is_empty();
                     drop(room);
@@ -4525,6 +4562,13 @@ impl AloneClock {
         let since = *self.since.get_or_insert(now);
         now.duration_since(since) >= after
     }
+}
+
+/// Whether a call peer is gone: its last sign of life (joining, a media frame, or its own roster for the call) is
+/// `timeout` or more before `now`.
+fn peer_gone(joined: Instant, media: Option<Instant>, roster: Option<Instant>, now: Instant, timeout: Duration) -> bool {
+    let last = [Some(joined), media, roster].into_iter().flatten().max().unwrap_or(joined);
+    now.saturating_duration_since(last) >= timeout
 }
 
 /// How often the alone check looks: often enough to leave within a few percent of `after`, at most once a second.
@@ -6408,6 +6452,26 @@ mod lonely_tests {
         assert!(!clock.note(true, left, ALONE_AFTER), "alone again: a fresh clock");
         assert!(!clock.note(true, left + Duration::from_secs(179), ALONE_AFTER), "earlier time alone does not count");
         assert!(clock.note(true, left + ALONE_AFTER, ALONE_AFTER));
+    }
+
+    const PEER_TIMEOUT: Duration = Duration::from_secs(90);
+
+    #[test]
+    fn a_peer_silent_since_joining_is_gone_after_the_timeout() {
+        let joined = Instant::now();
+        assert!(!peer_gone(joined, None, None, joined + Duration::from_secs(89), PEER_TIMEOUT));
+        assert!(peer_gone(joined, None, None, joined + PEER_TIMEOUT, PEER_TIMEOUT));
+    }
+
+    #[test]
+    fn media_or_its_own_roster_keeps_a_peer_in_the_call() {
+        let joined = Instant::now();
+        let later = joined + Duration::from_secs(300);
+        let fresh = later - Duration::from_secs(10);
+        assert!(!peer_gone(joined, Some(fresh), None, later, PEER_TIMEOUT), "frames arriving");
+        assert!(!peer_gone(joined, None, Some(fresh), later, PEER_TIMEOUT), "a muted peer still sends its roster");
+        let stale = later - PEER_TIMEOUT;
+        assert!(peer_gone(joined, Some(stale), Some(stale), later, PEER_TIMEOUT), "both went quiet");
     }
 
     #[test]

@@ -2691,3 +2691,45 @@ async fn a_device_alone_in_a_call_leaves_it_after_the_interval() {
     finish(vec![alice, bob]).await;
     }).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn a_peer_that_crashed_is_dropped_and_the_device_left_alone_leaves() {
+    bounded(async {
+    let alice = peer("alice").await;
+    let bob = peer("bob").await;
+    let (community, channel) = voice_community(&alice, &[&bob]).await;
+    alice.engine.set_alone_leave_after(Duration::from_secs(6));
+    for p in [&alice, &bob] {
+        p.engine.join_call(community, channel).await.expect("join the voice channel");
+    }
+    eventually("alice sees bob", || {
+        alice.engine.call_state().filter(|v| !v.participants.is_empty())
+    })
+    .await;
+    let mut alice_events = alice.engine.subscribe();
+    // Bob's device goes away without leaving. Alice drops him once he has been silent for `call_peer_timeout`.
+    let _ = stop(bob).await;
+    eventually_within(Duration::from_secs(60), "alice drops the silent peer", || {
+        alice.engine.call_state().filter(|v| v.participants.is_empty())
+    })
+    .await;
+    // Then she is alone, and leaves after the interval.
+    eventually_within(Duration::from_secs(30), "alice leaves the empty call", || {
+        alice.engine.call_state().is_none().then_some(())
+    })
+    .await;
+    let left = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match alice_events.recv().await {
+                Ok(EngineEvent::CallLeftAlone { .. }) => break true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break false,
+            }
+        }
+    })
+    .await;
+    assert_eq!(left, Ok(true), "the leave is reported as CallLeftAlone");
+    finish(vec![alice]).await;
+    }).await;
+}
