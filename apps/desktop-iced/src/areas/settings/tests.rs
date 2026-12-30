@@ -366,3 +366,45 @@ async fn account_name_phrase_question_and_updates_check_go_out() {
     assert!(rig.shows("You’re up to date."));
     rig.finish().await;
 }
+
+/// Screenshots of every Settings page, for comparing with the shipped design by eye (`target/ui-shots/settings-*`):
+/// `scripts/fwtest.sh dissent-desktop-iced lib --ignored settings::tests::shots::`.
+mod shots {
+    use crate::app::Message;
+    use crate::testing::{engine, pump, send, snapshot_png};
+
+    use super::*;
+
+    fn out(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots");
+        std::fs::create_dir_all(&dir).unwrap();
+        // `matches_image` writes `<name>-<renderer>.png` only when that file is missing; drop the last run's.
+        for renderer in ["wgpu", "tiny-skia"] {
+            let _ = std::fs::remove_file(dir.join(format!("{name}-{renderer}.png")));
+        }
+        dir.join(format!("{name}.png"))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "networked: run with scripts/fwtest.sh"]
+    async fn every_page() {
+        let (engine, mut rx, _dir) = engine("shot-settings").await;
+        engine.complete_first_run().expect("first run done");
+        // A scratch profile's services, so the pages kept by the desktop app (voice, network, window) show as they do there.
+        let (services, _sdir) = scratch_services("shots");
+        let mut app = crate::testing::test_app();
+        send(&mut app, Message::Booted(Ok(crate::boot::Booted { engine: engine.clone(), generation: 1, services: Some(services) }))).await;
+        let only = std::env::var("SHOT_PAGE").ok();
+        for page in Page::ALL {
+            let name = format!("{page:?}").to_lowercase();
+            if only.as_deref().is_some_and(|o| o != name) {
+                continue;
+            }
+            send(&mut app, Message::Settings(Msg::Open(Some(page)))).await;
+            pump(&mut app, &mut rx).await;
+            snapshot_png(&app, 1600.0, 900.0, &out(&format!("iced-settings-{name}")));
+            snapshot_png(&app, 1600.0, 2000.0, &out(&format!("iced-settings-{name}-tall")));
+        }
+        engine.shutdown().await.expect("shutdown");
+    }
+}
