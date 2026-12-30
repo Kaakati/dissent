@@ -2733,3 +2733,46 @@ async fn a_peer_that_crashed_is_dropped_and_the_device_left_alone_leaves() {
     finish(vec![alice]).await;
     }).await;
 }
+
+/// Joins and leaves one call many times. Every room a call made is dropped once it ends, and the engine's tasks come
+/// back to what they were, so a long session of calls leaves nothing behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn repeated_joins_and_leaves_leave_no_rooms_or_tasks_behind() {
+    use dissent_core::test_support::{rooms_alive, running_tasks};
+    bounded_within(Duration::from_secs(300), async {
+    let alice = peer("alice").await;
+    let bob = peer("bob").await;
+    let (community, channel) = voice_community(&alice, &[&bob]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let before = running_tasks(&alice.engine);
+    bob.engine.join_call(community, channel).await.expect("bob joins");
+    for round in 0..10 {
+        alice.engine.join_call(community, channel).await.expect("alice joins");
+        eventually(&format!("round {round}: alice sees bob"), || {
+            alice.engine.call_state().filter(|v| !v.participants.is_empty())
+        })
+        .await;
+        alice.engine.leave_call().await.expect("alice leaves");
+        eventually(&format!("round {round}: bob sees alice leave"), || {
+            bob.engine.call_state().filter(|v| v.participants.is_empty())
+        })
+        .await;
+    }
+    bob.engine.leave_call().await.expect("bob leaves");
+    for p in [&alice, &bob] {
+        eventually_within(Duration::from_secs(30), "every call room is dropped", || {
+            (rooms_alive(&p.engine) == 0).then_some(())
+        })
+        .await;
+    }
+    // Short tasks (beacons, RPCs) come and go, so allow a few over the count from before any call.
+    let settled = eventually_within(Duration::from_secs(30), "the call tasks end", || {
+        let now = running_tasks(&alice.engine);
+        (now <= before + 5).then_some(now)
+    })
+    .await;
+    println!("tasks before calls: {before}, after ten calls: {settled}");
+    finish(vec![alice, bob]).await;
+    }).await;
+}

@@ -367,6 +367,16 @@ pub fn pretend_in_call(engine: &crate::Engine, on: bool) {
     engine.inner.pretend_in_call.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// How many call rooms `engine` has made and not yet dropped. Zero once every call is over and its tasks ended.
+pub fn rooms_alive(engine: &crate::Engine) -> usize {
+    engine.inner.calls.rooms_alive.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// How many of `engine`'s background tasks are still running.
+pub fn running_tasks(engine: &crate::Engine) -> usize {
+    engine.inner.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter(|t| !t.is_finished()).count()
+}
+
 /// How many hosted relays `engine` has probed, pass or not.
 pub fn relays_probed(engine: &crate::Engine) -> usize {
     engine.read().relay_probed.len()
