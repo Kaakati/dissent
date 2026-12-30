@@ -40,6 +40,12 @@ impl App {
                 Some(info) => self.settings_out(settings::Out::ViewUpdate(info)),
                 None => Task::none(),
             },
+            chat::Out::StartCall { video } => match (video, calls::Place::of_route(&self.store.route)) {
+                (true, Some(calls::Place::Dm { peer })) => self.update(Message::Calls(calls::Msg::StartVideoCall(peer))),
+                (_, Some(place)) => self.update(Message::Calls(calls::Msg::StartCall(place))),
+                _ => Task::none(),
+            },
+            chat::Out::NewGroupWith(peer, name) => self.update(Message::People(people::Msg::Act(people::Act::NewGroupWith(vec![(peer, name)])))),
             chat::Out::Profile(user) => {
                 let community = self.store.open_community().map(str::to_owned);
                 self.update(Message::People(people::Msg::ShowProfile { user, community }))

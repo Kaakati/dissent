@@ -130,7 +130,7 @@ fn shot(s: &State, name: &str) {
 /// `update` says one is ready.
 fn shot_with(s: &State, name: &str, update: bool) {
     let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
-    let chrome = super::Chrome { members_open: members, update_ready: update, ..Default::default() };
+    let chrome = super::Chrome { members_open: members, update_ready: update, calls: true, ..Default::default() };
     let kit = Kit::default();
     let images = avatar_cache();
     let chrome = super::Chrome { images: Some(&images), ..chrome };

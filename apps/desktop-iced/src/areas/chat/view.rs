@@ -105,12 +105,22 @@ pub struct Chrome<'a> {
     pub update_ready: bool,
     /// The app's decoded pictures, where people's avatars are (the shell loads them); `None` shows initials.
     pub images: Option<&'a ImageCache>,
+    /// A direct conversation or group may be called from here: no call of it is on screen already.
+    pub calls: bool,
 }
 
 impl Default for Chrome<'_> {
     fn default() -> Self {
-        Self { header: true, members_open: None, update_ready: false, images: None }
+        Self { header: true, members_open: None, update_ready: false, images: None, calls: false }
     }
+}
+
+/// The id the header's More menu is kept under, among the message menus (no message has it).
+pub(super) const HEADER_MENU: &str = "\u{0}header";
+
+/// A header button with its tooltip below it (`tipSide="bottom"`).
+fn tip<'a>(el: impl Into<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
+    iced::widget::tooltip(el, container(text(label).size(12)).padding([4, 8]).style(style::container::tooltip), iced::widget::tooltip::Position::Bottom).into()
 }
 
 /// The open place and the picture cache: who a root id is and what their avatar looks like.
@@ -206,11 +216,43 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
         }
     }
     let mut tools = IRow::new().spacing(4).align_y(Alignment::Center);
-    if target.is_channel() {
-        tools = tools.push(icon_btn_on(&kit.icons, Icon::Pin, 20.0, state.show_pins, Msg::TogglePins));
-    }
-    if let Some(open) = chrome.members_open {
-        tools = tools.push(icon_btn_on(&kit.icons, Icon::UsersRound, 20.0, open, Msg::Out(super::Out::ToggleMembers)));
+    match target {
+        // `ChannelTools`: the pinned messages, the member list toggle and the More menu.
+        Target::Channel { .. } => {
+            tools = tools.push(tip(icon_btn_on(&kit.icons, Icon::Pin, 20.0, state.show_pins, Msg::TogglePins), "Pinned messages".into()));
+            if let Some(open) = chrome.members_open {
+                let label = if open { "Hide member list" } else { "Show member list" };
+                tools = tools.push(tip(icon_btn_on(&kit.icons, Icon::UsersRound, 20.0, open, Msg::Out(super::Out::ToggleMembers)), label.into()));
+                let more = icon_btn(&kit.icons, Icon::Ellipsis, 24.0, Msg::OpenHeaderMenu(open));
+                let more = menu::dropdown(more, state.button_menu_for(HEADER_MENU), &kit.icons, Placement::BELOW, Msg::MenuNav);
+                tools = tools.push(tip(more, "More".into()));
+            }
+        }
+        // `DmTools`: call, video (a person only), add to a group (a person only) and the side panel.
+        Target::Dm { peer } | Target::Group { id: peer } => {
+            let group = matches!(target, Target::Group { .. });
+            if chrome.calls {
+                let label = if group { format!("Start a voice call in {title}") } else { format!("Start voice call with {title}") };
+                tools = tools.push(tip(icon_btn(&kit.icons, Icon::Phone, 20.0, Msg::Out(super::Out::StartCall { video: false })), label));
+                if !group {
+                    let video = icon_btn(&kit.icons, Icon::Video, 20.0, Msg::Out(super::Out::StartCall { video: true }));
+                    tools = tools.push(tip(video, format!("Start video call with {title}")));
+                }
+            }
+            if !group {
+                let add = icon_btn(&kit.icons, Icon::UsersRound, 20.0, Msg::Out(super::Out::NewGroupWith(peer.clone(), title.to_string())));
+                tools = tools.push(tip(add, "Add friends to group".into()));
+            }
+            if let Some(open) = chrome.members_open {
+                let label = match (group, open) {
+                    (true, true) => "Hide member list",
+                    (true, false) => "Show member list",
+                    (false, true) => "Hide profile panel",
+                    (false, false) => "Show profile panel",
+                };
+                tools = tools.push(tip(icon_btn_on(&kit.icons, Icon::PanelRight, 20.0, open, Msg::Out(super::Out::ToggleMembers)), label.into()));
+            }
+        }
     }
     if chrome.update_ready {
         // `.update-btn`: a round button on the success tint, the download glyph in the success colour.
@@ -225,10 +267,7 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
         });
         tools = tools.push(get.on_press(Msg::Out(super::Out::ViewUpdate)));
     }
-    let hint = match target {
-        Target::Dm { .. } => format!("Search {title}"),
-        _ => "Search".to_string(),
-    };
+    let hint = if target.is_channel() { "Search".to_string() } else { format!("Search {title}") };
     let input = text_input(&hint, &state.filter)
         .on_input(Msg::Filter)
         .size(13)

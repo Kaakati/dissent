@@ -50,7 +50,7 @@ use super::Cx;
 use crate::store::lru::Lru;
 use crate::store::query::Query;
 use crate::store::{fetch, limits};
-use crate::ui::{Confirm, Kit, Layer, Menu, MenuMsg, Outcome};
+use crate::ui::{Confirm, Icon, Item as MenuItem, Kit, Layer, Menu, MenuMsg, Outcome};
 
 /// Invite previews kept for the session (`IC6`: a preview shown once shows again without a click).
 pub const INVITES: usize = 64;
@@ -213,6 +213,10 @@ pub enum Out {
     ToggleMembers,
     /// The header's update button: install the update the last check found.
     ViewUpdate,
+    /// The header's Phone (or, in a direct conversation, Video) button: call the open conversation.
+    StartCall { video: bool },
+    /// The header's "Add friends to group" in a direct conversation: a new group with this person (root id, name).
+    NewGroupWith(String, String),
 }
 
 #[derive(Clone, Debug)]
@@ -235,6 +239,8 @@ pub enum Msg {
     /// Open a message's menu: at the right-click (its offset in the row), or under the toolbar's More (`None`).
     OpenMenu(String, Option<iced::Vector>),
     MenuNav(MenuMsg),
+    /// The header's More: its menu, which shows or hides the member list (`true`: the list is open now).
+    OpenHeaderMenu(bool),
     Link(String, Link),
     TogglePins,
     /// The header's search: messages that contain it, or whose author's name does.
@@ -962,6 +968,13 @@ impl State {
                         None => menu,
                     } }
                 });
+                Task::none()
+            }
+            Msg::OpenHeaderMenu(members_open) => {
+                self.picker = None;
+                let label = if members_open { "Hide member list" } else { "Show member list" };
+                let entries = vec![MenuItem::new(label, Msg::Out(Out::ToggleMembers)).icon(Icon::UsersRound).into()];
+                self.menu = Some(MessageMenu { id: view::HEADER_MENU.into(), at_pointer: false, menu: Menu::new(entries) });
                 Task::none()
             }
             Msg::MenuNav(m) => {
