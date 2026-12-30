@@ -312,3 +312,35 @@ fn a_new_message_moves_the_view_only_from_the_bottom() {
     let after = frames.above_newest(&state).expect("drawn");
     assert!(after > up, "the new message lands below the view, which keeps its place: {up} then {after} px");
 }
+
+/// Rows that grow after the list opened (the last ones especially, as pictures, previews and edits land) and a first
+/// open while the window has no height yet: the list still ends on its newest message.
+#[test]
+fn late_growing_rows_and_an_unsized_window_keep_the_newest_message_in_view() {
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    let mut frames = Frames::new();
+    let full = frames.size;
+    frames.size = Size::new(full.width, 0.0);
+    let task = state.to_newest();
+    frames.run(&state, task);
+    frames.frame(&state, &[]);
+    frames.size = full;
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "the window got its size");
+
+    for round in 1..=3 {
+        let mut grown = page(1000..1000 + MSG_LIMIT);
+        for m in grown.iter_mut().rev().take(5) {
+            m.text = format!("{}\n{}", m.text, "a taller row\n".repeat(6 * round));
+        }
+        land_newest(&mut state, grown);
+        assert!(state.timeline().expect("open").items.last().is_some_and(|m| m.text.matches("taller").count() == 6 * round), "the grown rows landed");
+        let msgs = frames.frame(&state, &[]);
+        for m in msgs {
+            if let Msg::Scrolled(v) = m {
+                assert!(v.absolute_offset().y < 8.0, "round {round}: the scroll report still reads as at the bottom");
+            }
+        }
+        at_newest(&mut frames, &state, &format!("round {round}: the last rows grew"));
+    }
+}
