@@ -121,7 +121,7 @@ fn control<'a>(kit: &'a Kit, icon: Icon, label: &'static str, pressed: bool, on:
 
 /// The call's header in the chat header's place (`CallHeader`, `.chat-header`): the speaker, the name, the count and
 /// the end-to-end pill, 56 px tall over a 1 px border.
-fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String) -> Element<'a, Msg> {
+fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String, search: &'a str) -> Element<'a, Msg> {
     let p = kit.palette();
     let pill = container(
         row![kit.icons.view(Icon::Lock, 12.0, p.success_text), text("End-to-end encrypted").size(tokens::FS_META).font(fonts::SEMIBOLD).color(p.success_text)]
@@ -144,7 +144,25 @@ fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String) -> Element<'a, Msg
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    header_bar(title.into(), None)
+    header_bar(title.into(), Some(header_search(kit, search)))
+}
+
+/// The header's search (`HeaderSearch`, `.search`): 232 by 40 on the rail colour, the glyph at the right. It searches
+/// the conversation's messages, as the chat header's does.
+fn header_search<'a>(kit: &'a Kit, value: &'a str) -> Element<'a, Msg> {
+    let input = iced::widget::text_input("Search", value)
+        .on_input(Msg::Search)
+        .size(13)
+        .padding(iced::Padding { top: 11.0, bottom: 11.0, left: 12.0, right: 36.0 })
+        .style(|t: &Theme, s| {
+            let p = Palette::of(t);
+            let mut st = style::input::default(t, s);
+            st.background = Background::Color(p.rail);
+            st.border = Border { color: p.border, width: 1.0, radius: tokens::R2.into() };
+            st
+        });
+    let glyph = container(kit.icons.view(Icon::Search, 16.0, kit.palette().muted)).align_right(Length::Fill).center_y(40).padding(iced::Padding { right: 12.0, ..Default::default() });
+    stack![input, glyph].width(232).height(40).into()
 }
 
 /// A header in the chat header's place (`.chat-header`): `title` at the left, `tools` at the right, 56 px tall over
@@ -254,7 +272,7 @@ impl State {
                 .center(Length::Fill)
                 .into();
                 let title = voice_channel.unwrap_or_else(|| name.trim_start_matches('#'));
-                Element::from(column![call_header(kit, title, "Joining".into()), body]).map(map)
+                Element::from(column![call_header(kit, title, "Joining".into(), &self.search), body]).map(map)
             }
             Board::Idle => {
                 let name = voice_channel.unwrap_or("");
@@ -276,7 +294,7 @@ impl State {
                 let idle: Element<'a, Msg> = container(column![body, join.on_press(Msg::JoinChannel { community, channel, name: name.to_owned() })].spacing(tokens::S4).align_x(Alignment::Center))
                     .center(Length::Fill)
                     .into();
-                Element::from(column![call_header(kit, name, "No one here".into()), idle]).map(map)
+                Element::from(column![call_header(kit, name, "No one here".into(), &self.search), idle]).map(map)
             }
             Board::Lobby => self.lobby(cx, kit).map(map),
             Board::Call => {
@@ -290,7 +308,7 @@ impl State {
                     // shown beside it.
                     let name = call.channel_name.as_deref().or(voice_channel).unwrap_or("");
                     let stage = container(self.stage_view(cx, kit, video, false)).padding(tokens::S2).width(Length::Fill).height(Length::Fill);
-                    return Element::from(column![call_header(kit, name, format!("{} in call", call.participants.len() + 1)), stage]).map(map);
+                    return Element::from(column![call_header(kit, name, format!("{} in call", call.participants.len() + 1), &self.search), stage]).map(map);
                 }
                 self.split_view(cx, kit, video, chat, map)
             }
@@ -344,7 +362,7 @@ impl State {
         ]
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
-        header_bar(title.into(), None).map(map)
+        header_bar(title.into(), Some(header_search(kit, &self.search))).map(map)
     }
 
     /// The stage: the route banner, the tiles and the controls; one strip of avatars and the controls when compact.

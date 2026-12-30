@@ -161,6 +161,8 @@ pub enum Out {
     Navigate(Route),
     /// Open the pop-out window with [`stream_window_settings`] and send back [`Msg::StreamWindowOpened`].
     OpenStreamWindow { title: String },
+    /// The call header's search: filter the conversation's messages (`chat::Msg::Filter`).
+    Search(String),
 }
 
 #[derive(Clone, Debug)]
@@ -262,10 +264,14 @@ pub enum Msg {
     ChooseOutput(String),
 
     Done,
+    /// The call header's search box changed.
+    Search(String),
     Out(Out),
 }
 
 pub struct State {
+    /// What the call header's search box holds; cleared on every navigation, as the chat's filter is.
+    pub(crate) search: String,
     snapshot: Query<Arc<Snapshot>>,
     env: Option<Arc<Env>>,
     env_asked: bool,
@@ -368,6 +374,7 @@ impl Default for State {
             self_screen: None,
             live: None,
             lobby_dismissed: None,
+            search: String::new(),
             lobby_mic_on: true,
             lobby_camera: false,
             devices: None,
@@ -735,6 +742,7 @@ impl State {
     fn handle(&mut self, msg: Msg, cx: &Cx) -> Task<Msg> {
         match msg {
             Msg::Navigated => {
+                self.search.clear();
                 let key = Place::conversation_key(cx.route);
                 if self.lobby_dismissed.is_some() && self.lobby_dismissed != key {
                     self.lobby_dismissed = None;
@@ -1314,6 +1322,10 @@ impl State {
 
             Msg::Done => Task::none(),
             // The app handles these; one that reaches the area is dropped.
+            Msg::Search(q) => {
+                self.search = q.clone();
+                Task::done(Msg::Out(Out::Search(q)))
+            }
             Msg::Out(_) => Task::none(),
         }
     }
