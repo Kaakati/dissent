@@ -323,20 +323,24 @@ fn storage(state: &State) -> Element<'_, Msg> {
 // ---- Saved ----
 
 fn saved_page(state: &State) -> Element<'_, Msg> {
-    let Some(saved) = state.saved() else { return Space::new().into() };
+    let header = page_header("Saved Messages", Space::new().into());
+    let Some(saved) = state.saved() else { return header };
     let bookmarks: Vec<&saved::Row> = saved.bookmarks.iter().filter(|b| state.shows_bookmark(&b.id)).collect();
+    if bookmarks.is_empty() && saved.reminders.is_empty() {
+        // `EmptyNode`: a 40 px faint glyph, the title in 16 semibold, a muted line, centred in the page.
+        let empty = column![
+            container(state.icons.themed(ui::Icon::Bookmark, 40.0, |p| p.faint)).padding(iced::Padding { bottom: tokens::S2, ..Default::default() }),
+            text("No saved messages").size(tokens::FS_BODY).font(fonts::SEMIBOLD),
+            muted("Use Bookmark Message in a message's menu to keep it here."),
+        ]
+        .spacing(tokens::S1)
+        .align_x(Alignment::Center)
+        .max_width(420);
+        return column![header, container(empty).center(Length::Fill)].into();
+    }
     let mut col = column![].spacing(tokens::S2).padding(tokens::S4);
     if bookmarks.is_empty() {
-        col = col.push(
-            container(column![
-                text("No saved messages").size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
-                muted("Use Bookmark Message in a message's menu to keep it here."),
-            ]
-            .spacing(tokens::S2)
-            .align_x(Alignment::Center))
-            .center_x(Length::Fill)
-            .padding(tokens::S12),
-        );
+        col = col.push(container(muted("No saved messages.")).padding([tokens::S2, 0.0]));
     }
     for b in bookmarks {
         let jump = b.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: b.message_id.clone() }));
@@ -350,7 +354,7 @@ fn saved_page(state: &State) -> Element<'_, Msg> {
             col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into()));
         }
     }
-    ui::scroll(col).height(Length::Fill).into()
+    column![header, ui::scroll(col).height(Length::Fill)].into()
 }
 
 fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>) -> Element<'a, Msg> {
@@ -363,7 +367,12 @@ fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>) -> Element<'a, Ms
     .align_y(Alignment::Center);
     // The saved text, as text: it is never formatted outside the markdown parser.
     let body = column![meta, text(&r.text).size(tokens::FS_BODY)].spacing(tokens::S1).width(Length::Fill);
-    container(row![body, actions].spacing(tokens::S3).align_y(Alignment::Start)).padding([tokens::S2, tokens::S3]).style(style::container::card).into()
+    // `rounded-lg bg-panel py-s-2 pr-s-3`, the actions on the message's first line.
+    container(row![body, container(actions).padding(iced::Padding { top: tokens::S1, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start))
+        .padding([tokens::S2, tokens::S3])
+        .width(Length::Fill)
+        .style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).panel)), border: iced::border::rounded(tokens::R2), ..Default::default() })
+        .into()
 }
 
 // ---- Tracker ----

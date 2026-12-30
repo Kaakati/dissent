@@ -89,5 +89,14 @@ async fn transfers_and_the_file_tracker() {
 
     send(&mut app, Message::Files(Msg::Show(Some(Page::Saved)))).await;
     shoot(&app, "iced-saved");
+
+    // Two saved messages from a DM, read again as the page would after bookmarking them.
+    for (i, text) in ["Bring the spare filament on Saturday, the PETG roll is almost out.", "Workshop notes: the laser cutter needs a new lens before next month."].iter().enumerate() {
+        let m = dissent_core::MessageRef { community: None, channel: None, peer: Some("a".repeat(52)), message_id: format!("m{i}"), text: (*text).into(), author_name: "Maya".into(), ms: 1_700_000_000_000 + i as u64 * 60_000 };
+        engine.add_bookmark(m).expect("bookmark");
+    }
+    send(&mut app, Message::Files(Msg::Show(None))).await;
+    send(&mut app, Message::Files(Msg::Show(Some(Page::Saved)))).await;
+    shoot(&app, "iced-saved-list");
     engine.shutdown().await.expect("shutdown");
 }
