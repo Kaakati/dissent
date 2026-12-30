@@ -286,9 +286,16 @@ fn share_yours(state: &State) -> Element<'_, Msg> {
 }
 
 /// The Add contact dialog (the "+" by Direct Messages; `openAddContactDialog`): a line of text, the field, the status
-/// line, and one button. The web UI's field is a three-row textarea; this one is a single line.
+/// line, and one button. The field is a three-row text box, as the web UI's textarea.
 pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
-    let input = modal::input("dsu1… or dissent://contact/…", &state.add_text).id(ADD_INPUT).on_input(Msg::AddText).on_submit(Msg::AddSubmit);
+    let input = iced::widget::text_editor(&state.add_box)
+        .placeholder("dsu1… or dissent://contact/…")
+        .on_action(Msg::AddEdit)
+        .size(tokens::FS_BODY)
+        .line_height(lh(22.0))
+        .padding([10.0, 12.0])
+        .height(88)
+        .style(style::input::editor);
     let mut d = modal::dialog("Add contact")
         .close(&kit.icons, Msg::CloseDialog)
         .push(text("Paste their address to start a direct conversation. A contact link works too.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))

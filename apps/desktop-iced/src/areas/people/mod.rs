@@ -35,7 +35,6 @@ use crate::ui::{ImageCache, Kit, Menu, MenuMsg, Outcome, Qr};
 
 pub use friends::friends_view;
 pub use group::group_members_view;
-pub use profile::profile_card;
 pub use members::members_view;
 pub use switcher::Switcher;
 
@@ -50,30 +49,6 @@ pub struct Look<'a> {
     pub community: Option<&'a CommunityView>,
     /// My root id, once read.
     pub me: Option<&'a str>,
-}
-
-/// An open profile card: whose, in which server, and where it was opened.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Card {
-    pub user: String,
-    pub community: Option<String>,
-    /// Opened from a voice participant in the server sidebar (the shell draws it there), not the member list.
-    pub voice: bool,
-}
-
-impl Card {
-    pub fn member(user: impl Into<String>, community: Option<String>) -> Self {
-        Self { user: user.into(), community, voice: false }
-    }
-
-    pub fn voice(user: impl Into<String>, community: String) -> Self {
-        Self { user: user.into(), community: Some(community), voice: true }
-    }
-
-    /// True when this is the card of `user` opened from the member list of `community`.
-    pub fn is_member(&self, user: &str, community: Option<&str>) -> bool {
-        !self.voice && self.user == user && self.community.as_deref() == community
-    }
 }
 
 /// Profiles kept read at once.
@@ -146,6 +121,8 @@ pub enum Msg {
     Hover(String, bool),
     ToggleAdd(bool),
     AddText(String),
+    /// An edit in the Add contact dialog's box (a three-row text editor, so a long link wraps).
+    AddEdit(iced::widget::text_editor::Action),
     AddSubmit,
     Added(Result<String, String>),
     // Menus and confirms.
@@ -156,8 +133,8 @@ pub enum Msg {
     CancelConfirm,
     // Dialogs.
     ShowProfile { user: String, community: Option<String> },
-    /// The compact profile card beside a member row or a voice participant (`profile-card.tsx`), or none.
-    ShowCard(Option<Card>),
+    /// The compact profile card beside a member row (`profile-card.tsx`), or none.
+    ShowCard(Option<(String, Option<String>)>),
     CloseDialog,
     NoteText(String),
     EditNote(bool),
@@ -184,6 +161,8 @@ pub struct State {
     pub query: String,
     pub add_open: bool,
     pub add_text: String,
+    /// The Add contact dialog's box, kept equal to `add_text`.
+    pub add_box: iced::widget::text_editor::Content,
     /// "Looking them up…" while adding, then the error if it failed.
     pub add_status: Option<String>,
     adding: bool,
@@ -202,7 +181,7 @@ pub struct State {
     /// The Friends row under the pointer, whose Message and More buttons show.
     pub hovered: Option<String>,
     /// The open profile card: the person and the server it was opened in.
-    pub card: Option<Card>,
+    pub card: Option<(String, Option<String>)>,
 }
 
 impl Default for State {
@@ -212,6 +191,7 @@ impl Default for State {
             query: String::new(),
             add_open: false,
             add_text: String::new(),
+            add_box: iced::widget::text_editor::Content::new(),
             add_status: None,
             adding: false,
             contacts: Query::default(),
@@ -311,7 +291,7 @@ impl State {
         }
         let wanted = match (&self.dialog, &self.card) {
             (Some(Dialog::Profile { user, .. } | Dialog::Safety { user, .. }), _) => Some(user.clone()),
-            (_, Some(card)) => Some(card.user.clone()),
+            (_, Some((user, _))) => Some(user.clone()),
             _ => None,
         };
         if let Some(user) = wanted {
@@ -416,7 +396,14 @@ impl State {
                 write(cx.engine, move |e| e.set_note(root(&user)?, NoteKind::Nickname, text).map(|_| None).map_err(|e| e.to_string()), vec![Out::ConversationsChanged])
             }
             Msg::AddText(t) => {
+                self.add_box = iced::widget::text_editor::Content::with_text(&t);
                 self.add_text = t;
+                self.add_status = None;
+                Task::none()
+            }
+            Msg::AddEdit(action) => {
+                self.add_box.perform(action);
+                self.add_text = self.add_box.text();
                 self.add_status = None;
                 Task::none()
             }
@@ -435,6 +422,7 @@ impl State {
                 match r {
                     Ok(name) => {
                         self.add_text.clear();
+                        self.add_box = iced::widget::text_editor::Content::new();
                         self.add_status = None;
                         self.add_open = false;
                         self.tab = FriendsTab::Pending;
@@ -490,7 +478,7 @@ impl State {
                 self.flush(cx)
             }
             Msg::ShowCard(card) => {
-                if let Some(q) = card.as_ref().and_then(|c| self.profiles.get_mut(&c.user)) {
+                if let Some(q) = card.as_ref().and_then(|(user, _)| self.profiles.get_mut(user)) {
                     q.invalidate();
                 }
                 self.card = card;
@@ -771,7 +759,7 @@ impl State {
             Some(Dialog::Profile { user, .. }) => Some(user),
             _ => None,
         };
-        let card = self.card.as_ref().map(|c| &c.user);
+        let card = self.card.as_ref().map(|(u, _)| u);
         dialog.into_iter().chain(card).filter_map(|u| self.profile(u)).filter_map(|v| look::ProfileLook::of_user(v).picture().map(str::to_string)).collect()
     }
 

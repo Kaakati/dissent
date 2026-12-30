@@ -249,6 +249,8 @@ pub enum Msg {
     Tab(Tab),
     ServerName(String),
     InviteText(String),
+    /// An edit in the Join tab's invite box (a three-row text editor, so a long link wraps).
+    InviteEdit(iced::widget::text_editor::Action),
     DoCreateServer,
     DoJoin,
     PreviewRead(String, Result<Arc<InvitePreviewView>, String>),
@@ -354,6 +356,8 @@ pub struct Servers {
     pub name_touched: bool,
     pub icon: Option<Prepared>,
     pub invite: String,
+    /// The invite box's text, kept equal to `invite`.
+    pub invite_box: iced::widget::text_editor::Content,
     pub busy: bool,
 }
 
@@ -1204,7 +1208,15 @@ impl State {
             }
             Msg::InviteText(t) => {
                 if let Some(Dialog::Servers(s)) = self.dialogs.last_mut() {
+                    s.invite_box = iced::widget::text_editor::Content::with_text(&t);
                     s.invite = t;
+                }
+                Task::none()
+            }
+            Msg::InviteEdit(action) => {
+                if let Some(Dialog::Servers(s)) = self.dialogs.last_mut() {
+                    s.invite_box.perform(action);
+                    s.invite = s.invite_box.text();
                 }
                 Task::none()
             }

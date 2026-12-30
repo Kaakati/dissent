@@ -835,8 +835,8 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let d = dialog("Servers").close(&kit.icons, Msg::DismissDialog).push(tabs);
             if join {
                 d.push(sm_muted("Paste an invite link from someone in the server."))
-                    .push(modal::input("dissent://invite/…", &s.invite).on_input(Msg::InviteText).on_submit(Msg::DoJoin).id("join-invite"))
-                    .action(modal::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy && !s.invite.trim().is_empty()).then_some(Msg::DoJoin), B::Primary))
+                    .push(text_box(&s.invite_box, "dissent://invite/…", Msg::InviteEdit))
+                    .action(modal::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy).then_some(Msg::DoJoin), B::Primary))
                     .into()
             } else {
                 // A 96 px round tile with a 28 px accent "+" badge on its corner. The web UI's edge is dashed; Iced
@@ -1023,7 +1023,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 .action(modal::btn(if editing { "Save" } else { "Create Category" }, (!name.trim().is_empty()).then_some(Msg::DoCategory), B::Primary))
                 .into()
         }
-        Dialog::Invite { link, qr, .. } => {
+        Dialog::Invite { link, .. } => {
             // `invite-dialogs.tsx` through `link-dialog.tsx`: the link read-only in mono with Copy beside it, and the
             // full-link button under it. No footer.
             let (value, placeholder, copy) = match link {
@@ -1043,9 +1043,6 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 d = d.push(text(e.clone()).size(FS_SM).style(style::text::danger));
             }
             d = d.push(modal::btn("Copy full link (older versions)", Some(Msg::NewInvite { full: true }), B::Outline));
-            if let Some(qr) = qr.view() {
-                d = d.push(qr);
-            }
             d.into()
         }
         Dialog::Token(token) => dialog("Bot Token")
@@ -1063,6 +1060,19 @@ fn lh(px: f32) -> iced::widget::text::LineHeight {
 
 fn sm_muted<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
     text(t).size(FS_SM).line_height(lh(19.0)).style(style::text::muted).into()
+}
+
+/// A three-row text box (`components/ui/textarea.tsx`, `rows={3}`): 16/22 text, 10 px by 12 px padding, 88 px high.
+fn text_box<'a>(content: &'a text_editor::Content, placeholder: &'a str, on: fn(text_editor::Action) -> Msg) -> El<'a> {
+    text_editor(content)
+        .placeholder(placeholder)
+        .on_action(on)
+        .size(FS_BODY)
+        .line_height(lh(22.0))
+        .padding([10.0, 12.0])
+        .height(88)
+        .style(style::input::editor)
+        .into()
 }
 
 /// A dialog button that takes its share of a footer row (Create Channel's two-column footer).
