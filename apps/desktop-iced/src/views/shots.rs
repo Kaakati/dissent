@@ -167,7 +167,7 @@ async fn shell_popups() {
     send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
     assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
     let me = engine.me().root_id;
-    send(&mut app, Message::People(crate::areas::people::Msg::ShowProfile { user: me, community: Some(s.id.clone()) })).await;
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some((me, Some(s.id.clone())))))).await;
     let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member"));
     engine.shutdown().await.expect("shutdown");

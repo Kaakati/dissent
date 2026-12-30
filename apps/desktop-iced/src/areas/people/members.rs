@@ -70,6 +70,21 @@ pub fn right_column<'a>(card: Element<'a, Msg>, width: f32) -> Element<'a, Msg> 
         .into()
 }
 
+/// `anchor` with the profile card beside it while the card is open on `user` (`profile-card.tsx`: next to the click,
+/// kept in the window; Escape and a click outside close it).
+pub fn with_card<'a>(state: &'a State, look: Look<'a>, anchor: Element<'a, Msg>, user: &'a str, community: Option<&'a str>) -> Element<'a, Msg> {
+    let open = state.card.as_ref().is_some_and(|(u, c)| u == user && c.as_deref() == community);
+    if !open {
+        return anchor;
+    }
+    crate::ui::anchored::Anchored::new(anchor)
+        .panel(Some(super::profile::profile_card(state, look, user, community)))
+        .placement(crate::ui::Placement::Side { side: crate::ui::Side::Left, align: crate::ui::Align::Start, gap: tokens::S4 })
+        .on_dismiss(Msg::ShowCard(None))
+        .on_key(|key, _| matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)).then_some(Msg::ShowCard(None)))
+        .into()
+}
+
 pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a CommunityView) -> Element<'a, Msg> {
     let kit = look.kit;
     let total = community.members.iter().filter(|m| !m.banned).count();
@@ -117,7 +132,7 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
                 .padding([0.0, tokens::S2])
                 .width(Length::Fill)
                 .height(tokens::ROW_MEMBER)
-                .on_press(Msg::ShowProfile { user: m.root_id.clone(), community: Some(community.id.clone()) })
+                .on_press(Msg::ShowCard(Some((m.root_id.clone(), Some(community.id.clone())))))
                 .style(|t, s| {
                     let p = Palette::of(t);
                     let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
@@ -126,7 +141,8 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
             let key = format!("member:{}", m.root_id);
             let acts = member_acts(community, m, look.me);
             let k = key.clone();
-            col = col.push(menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu));
+            let row_el = menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu);
+            col = col.push(with_card(state, look, row_el, &m.root_id, Some(community.id.as_str())));
         }
     }
     right_column(titled_card(format!("Members — {total}"), scroll(col).height(Length::Fill).into(), None), tokens::RIGHT_W)

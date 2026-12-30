@@ -186,14 +186,15 @@ pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a Conver
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
-        let row_btn = button(container(line).clip(true)).padding([6.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowProfile { user: m.root_id.clone(), community: None }).style(|t, s| {
+        let row_btn = button(container(line).clip(true)).padding([6.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowCard(Some((m.root_id.clone(), None)))).style(|t, s| {
             let p = Palette::of(t);
             let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
             button::Style { background: hovered.then_some(iced::Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
         });
         let key = format!("gmember:{}:{}", conv.id, m.root_id);
         let k = key.clone();
-        col = col.push(menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu));
+        let row_el = menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu);
+        col = col.push(super::members::with_card(state, look, row_el, &m.root_id, None));
     }
     let foot = container(
         column![

@@ -130,6 +130,8 @@ pub enum Msg {
     CancelConfirm,
     // Dialogs.
     ShowProfile { user: String, community: Option<String> },
+    /// The compact profile card beside a member row (`profile-card.tsx`), or none.
+    ShowCard(Option<(String, Option<String>)>),
     CloseDialog,
     NoteText(String),
     EditNote(bool),
@@ -173,6 +175,8 @@ pub struct State {
     pub switcher: Option<Switcher>,
     /// The Friends row under the pointer, whose Message and More buttons show.
     pub hovered: Option<String>,
+    /// The open profile card: the person and the server it was opened in.
+    pub card: Option<(String, Option<String>)>,
 }
 
 impl Default for State {
@@ -194,6 +198,7 @@ impl Default for State {
             menu: None,
             switcher: None,
             hovered: None,
+            card: None,
         }
     }
 }
@@ -278,8 +283,12 @@ impl State {
         if self.contact_link.needs_fetch() && (self.add_open || matches!(self.dialog, Some(Dialog::AddContact | Dialog::ContactLink))) {
             tasks.push(store::fetch(&mut self.contact_link, cx.engine, |e| Ok(Arc::new(e.contact_link())), Msg::ContactLink, |g, e| Msg::ReadFailed("link", g, e)));
         }
-        if let Some(Dialog::Profile { user, .. } | Dialog::Safety { user, .. }) = &self.dialog {
-            let user = user.clone();
+        let wanted = match (&self.dialog, &self.card) {
+            (Some(Dialog::Profile { user, .. } | Dialog::Safety { user, .. }), _) => Some(user.clone()),
+            (_, Some((user, _))) => Some(user.clone()),
+            _ => None,
+        };
+        if let Some(user) = wanted {
             let q = self.profiles.touch(user.clone(), Query::default);
             if q.needs_fetch() {
                 let id = user.clone();
@@ -433,7 +442,11 @@ impl State {
                     }
                 }
             }
-            Msg::Act(a) => self.act(a, cx),
+            Msg::Act(a) => {
+                // An action from the profile card closes it first.
+                self.card = None;
+                self.act(a, cx)
+            }
             Msg::Confirmed(a) => {
                 self.confirm = None;
                 self.act(a, cx)
@@ -448,6 +461,13 @@ impl State {
                 if let Some(q) = self.profiles.get_mut(&user) {
                     q.invalidate();
                 }
+                self.flush(cx)
+            }
+            Msg::ShowCard(card) => {
+                if let Some(q) = card.as_ref().and_then(|(user, _)| self.profiles.get_mut(user)) {
+                    q.invalidate();
+                }
+                self.card = card;
                 self.flush(cx)
             }
             Msg::CloseDialog => {
