@@ -313,12 +313,14 @@ pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a
         d = d.push(qr);
     }
     if let Some(me) = look.me {
-        let short = if me.chars().count() > 16 { format!("{}…{}", me.chars().take(8).collect::<String>(), me.chars().skip(me.chars().count() - 6).collect::<String>()) } else { me.to_string() };
+        // `AddressCard`: the short form of the bech32m address (`dsu1…`) on screen; the tip and Copy carry the full one.
+        let full = me.parse::<dissent_core::RootId>().map_or_else(|_| me.to_string(), |r| r.address());
+        let short = people::short_address(&full);
         let copy_me = button_with(look.kit.icons.themed(Icon::Copy, tokens::ICON_SM, |p| p.muted), ButtonKind::Icon).padding(tokens::S1).on_press(Msg::Act(Act::CopyAddress(me.to_string())));
         d = d.push(
             row![
                 text("Your address").size(tokens::FS_BODY).style(style::text::muted),
-                text(short).font(fonts::MONO).size(tokens::FS_UI).style(style::text::strong),
+                tip(text(short).font(fonts::MONO).size(tokens::FS_UI).style(style::text::strong), full, TipPosition::Top),
                 tip(copy_me, "Copy address", TipPosition::Top),
             ]
             .spacing(tokens::S2)

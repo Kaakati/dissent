@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use dissent_app::Services;
 use dissent_core::{Engine, EngineEvent, MeView};
-use iced::widget::{button, column, container, row, text, text_editor, Space};
+use iced::widget::{button, column, container, responsive, row, text, text_editor, Space};
 use iced::{Alignment, Element, Length, Task};
 
 use super::{brand, callout};
@@ -423,10 +423,8 @@ impl State {
         self.error = None;
     }
 
-    pub fn view<'a>(&'a self, _cx: &Cx<'a>) -> Element<'a, Msg> {
-        if !self.open {
-            return Space::new().into();
-        }
+    /// The two columns at `width`: the story at [`LEFT_W`] while the right side keeps [`RIGHT_MIN`], narrower below that.
+    fn page<'a>(&'a self, width: f32) -> Element<'a, Msg> {
         let icons = &self.icons;
         // The story (`px-[72px] py-20 gap-s-6`): the brand, the headline 40 px further down (`mt-s-10`), the lead, and
         // the steps at the bottom (`mt-auto`, 6 px apart).
@@ -480,18 +478,17 @@ impl State {
             if self.picture_busy { "Saving…" } else { "Choose picture" },
             TipPosition::Top,
         );
-        let profile = container(
-            row![
-                avatar,
-                name,
-                container(
-                    text("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.").size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::muted)
-                )
-                .max_width(380),
-            ]
-            .spacing(tokens::S4)
-            .align_y(Alignment::Center),
-        )
+        let help = text("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.").size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::muted);
+        // Where the help beside it would leave the name under `NAME_MIN`, the help moves under the name.
+        let left_w = (width - PAGE_GAPS - RIGHT_MIN).clamp(0.0, LEFT_W);
+        let card_inner = (width - PAGE_GAPS - left_w).min(RIGHT_MAX) - 2.0 * tokens::S5;
+        let one_row = card_inner - AVATAR_W - 2.0 * tokens::S4 - HELP_MAX >= NAME_MIN;
+        let card: Element<'a, Msg> = if one_row {
+            row![avatar, name, container(help).max_width(HELP_MAX)].spacing(tokens::S4).align_y(Alignment::Center).into()
+        } else {
+            row![avatar, column![name, help].spacing(tokens::S1).width(Length::Fill)].spacing(tokens::S4).align_y(Alignment::Center).into()
+        };
+        let profile = container(card)
         .padding([tokens::S4, tokens::S5])
         .width(Length::Fill)
         .style(style::container::card);
@@ -574,15 +571,23 @@ impl State {
         );
         // The right side (`items-center gap-s-6 py-[60px] bg-chat`): the profile card and the phrase column, each at most
         // 960 px wide, centred.
-        let right = column![profile, right].spacing(tokens::S6).max_width(960.0);
+        let right = column![profile, right].spacing(tokens::S6).max_width(RIGHT_MAX);
         let right = container(iced::widget::scrollable(container(right).center_x(Length::Fill).padding([60.0, 0.0])).direction(style::scroll::thin()).style(style::scroll::default))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(style::container::section(|p| p.chat));
         // `grid-cols-[640px_minmax(0,1fr)] gap-s-2 bg-rail p-s-2`.
-        let left = container(left).width(640).height(Length::Fill).style(style::container::section(|p| p.sidebar));
-        let page = container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(style::container::patch(|p| p.rail, 0.0));
+        let left = container(left).width(left_w).height(Length::Fill).style(style::container::section(|p| p.sidebar));
+        container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(style::container::patch(|p| p.rail, 0.0)).into()
+    }
 
+    pub fn view<'a>(&'a self, _cx: &Cx<'a>) -> Element<'a, Msg> {
+        if !self.open {
+            return Space::new().into();
+        }
+        let icons = &self.icons;
+        // The width decides the layout, so the name keeps room to type in down to the smallest window.
+        let page = responsive(move |size| self.page(size.width));
         let layers = match &self.dialog {
             Dialog::None => Vec::new(),
             Dialog::Restore { phrase, busy, error } => {
@@ -621,6 +626,19 @@ impl State {
         modal::host(page, layers)
     }
 }
+
+/// The story column's width (`grid-cols-[640px_minmax(0,1fr)]`), the most the right side's content takes, and the
+/// page's padding and gap (`p-s-2 gap-s-2`).
+const LEFT_W: f32 = 640.0;
+const RIGHT_MAX: f32 = 960.0;
+const PAGE_GAPS: f32 = 3.0 * tokens::S2;
+/// The right side never gets narrower than this, so the name input keeps [`NAME_MIN`] beside the avatar: at 1024 px the
+/// story gives way rather than the name.
+const RIGHT_MIN: f32 = 420.0;
+/// The room the name needs to type in, the help's widest (`max-w-[380px]`) and the avatar button.
+const NAME_MIN: f32 = 300.0;
+const HELP_MAX: f32 = 380.0;
+const AVATAR_W: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {

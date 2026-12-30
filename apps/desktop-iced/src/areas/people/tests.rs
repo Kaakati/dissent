@@ -200,7 +200,9 @@ async fn invite_links_shows_my_contact_link_and_a_nickname_saves_on_this_device(
         assert!(ui.find("My contact link").is_ok());
         assert!(ui.find("Share this so someone can message you directly, even without a shared server.").is_ok());
         assert!(ui.find(a.contact_link().as_str()).is_ok(), "the link shows once read");
-        assert!(ui.find(me.as_str()).is_ok(), "the address shows");
+        // The shipped `AddressCard`: the short form of the `dsu1…` address; the tip and Copy carry the full one.
+        let short = dissent_ui_model::people::short_address(&me.parse::<dissent_core::RootId>().unwrap().address());
+        assert!(ui.find(short.as_str()).is_ok(), "the address shows, shortened");
     }
     settle(&mut s, &a, Task::done(Msg::CloseDialog)).await;
 
