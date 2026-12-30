@@ -13,8 +13,8 @@ use super::composer::over_limit;
 use super::pictures::Source;
 use super::target::Staged;
 use super::Msg;
-use crate::ui::atoms::{self, button_with, ButtonKind, IconButton, Round};
-use crate::ui::palette::{DANGER_EDGE, DANGER_TAG, ON_MEDIA, OVERLAY_CAPTION, TAG_FILL};
+use crate::ui::atoms::{self, button_with, ButtonKind, Chip, IconButton, Round, TileSize};
+use crate::ui::palette::{DANGER_EDGE, ON_MEDIA, OVERLAY_CAPTION};
 use crate::ui::{fonts, style, Icon, Icons, Palette};
 
 /// The states "Download all" fetches: not here yet, and not too large or waiting for a source.
@@ -168,12 +168,7 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     let ext = format::ext_of(&a.name);
     let mut name = row![text(a.name.clone()).size(14).font(fonts::SEMIBOLD).color(p.link).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
     if !ext.is_empty() {
-        let (fg, bg) = if a.danger.is_some() { (p.danger_text, DANGER_TAG) } else { (p.muted, p.border_strong) };
-        name = name.push(
-            container(text(ext.to_uppercase()).size(9).font(fonts::SEMIBOLD).color(fg))
-                .padding([1, 4])
-                .style(style::container::patch_color(bg, 2.0)),
-        );
+        name = name.push(atoms::file_type_tile(ext.to_uppercase(), TileSize::Tag { danger: a.danger.is_some() }));
     }
     let mut meta = row![text(format::format_size(Some(a.size))).size(12).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
@@ -343,25 +338,14 @@ pub fn list<'p>(
 /// A staged file above the composer: icon, name, size, and Remove. Over the upload limit it turns red, and the send
 /// waits until it is removed.
 pub fn chip(file: &Staged, limit: u64, index: usize, look: Look<'_>) -> Element<'static, Msg> {
-    let p = look.p;
     let over = over_limit(file, limit);
     let size = if over { format!("over {}", format::limit_label(limit)) } else { format::format_size(file.size) };
-    let color = if over { p.danger_text } else { p.muted };
-    container(
-        row![
-            look.icons.view(glyph(format::icon_for(Some(&file.mime), Some(&file.name))), 16.0, color),
-            text(file.name.clone()).size(13).font(fonts::MEDIUM).color(p.text).wrapping(text::Wrapping::None),
-            text(size).size(11).color(color).wrapping(text::Wrapping::None),
-            atoms::icon_button(look.icons, Icon::X, Some(Msg::Unstage(index)), ButtonKind::Icon),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .height(32)
-    .max_width(320)
-    .padding(iced::Padding { left: 8.0, ..iced::Padding::ZERO })
-    .style(style::container::outlined(if over { p.danger_tint } else { TAG_FILL }, 4.0, if over { p.danger_text } else { Color::TRANSPARENT }))
-    .into()
+    Chip::new(file.name.clone())
+        .icon(look.icons, glyph(format::icon_for(Some(&file.mime), Some(&file.name))))
+        .detail(size)
+        .danger(over)
+        .removable(look.icons, Msg::Unstage(index))
+        .into()
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use crate::ui::atoms::{self, lh, Avatar, AvatarSize, ServerAvatar};
 use crate::ui::avatar::{hue_color, hue_of};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{btn, btn_icon};
-use crate::ui::molecules::{callout_with, CalloutKind};
+use crate::ui::molecules::{bullet_list_with, callout_with, read_only_box, Bullets, CalloutKind, ReadOnly};
 use crate::ui::style::button::Button as B;
 use crate::ui::{self, fonts, modal, palette, style, tokens};
 
@@ -87,7 +87,7 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
         .into(),
         None => text(href).font(fonts::MONO).size(tokens::FS_SM).style(style::text::muted).into(),
     };
-    d = d.push(container(address).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(style::container::patch(|p| p.panel, tokens::R3)));
+    d = d.push(read_only_box(address, ReadOnly::Value));
     if hidden_ip {
         d = d.push(muted("Opens in your browser, outside Dissent’s IP protection: the site sees your IP address unless your browser hides it."));
     }
@@ -236,27 +236,17 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
             Block::Paragraph(p) => container(text(p).size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::body)).padding(Padding { bottom: tokens::S2, ..Padding::ZERO }).into(),
         });
     }
-    let full = container(ui::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill))
-        .height(306)
-        .width(Length::Fill)
-        .style(style::container::sunken);
+    let full = read_only_box(ui::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(306);
     let mut d = modal::dialog(disclaimer::TITLE).description(updated).width(680.0);
     if gate {
         d = d.push(text("Before you start, please read how Dissent works and what you agree to.").size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong));
         // `list-disc pl-s-5 gap-s-1 text-ui`: the marker hangs in the 20 px indent.
         d = d.push(
-            column(SUMMARY.map(|line| {
-                row![
-                    container(atoms::dot(5.0, |p| p.text))
-                    .width(tokens::S5)
-                    .height(20)
-                    .padding(Padding { left: 6.0, ..Padding::ZERO })
-                    .center_y(20),
-                    text(line).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::body).width(Length::Fill),
-                ]
-                .into()
-            }))
-            .spacing(tokens::S1),
+            bullet_list_with(
+                SUMMARY.iter().map(|line| text(*line).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::body).into()).collect(),
+                20.0,
+                Bullets { color: |p| p.text, inset: 6.0, gap: tokens::S1 },
+            ),
         );
     }
     d = d.push(full);
