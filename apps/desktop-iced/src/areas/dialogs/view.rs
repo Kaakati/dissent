@@ -202,12 +202,15 @@ fn server_card<'a>(icons: &Icons, p: &'a dissent_core::InvitePreviewView) -> Ele
 
     // The icon: 72 px, 20 px corners, a 4 px ring in the card colour, centred 36 px over the banner's bottom edge.
     let hue = hue_color(hue_of(&p.community));
-    let tile = container(text(initials(&p.name)).size(24).font(fonts::BOLD).color(iced::Color::WHITE)).center(72).style(move |t: &iced::Theme| container::Style {
-        background: Some(Background::Color(hue)),
-        border: Border { color: Palette::of(t).panel, width: 4.0, radius: 20.0.into() },
+    let tile = container(text(initials(&p.name)).size(24).font(fonts::BOLD).color(iced::Color::WHITE))
+        .center(72)
+        .style(move |_| container::Style { background: Some(Background::Color(hue)), border: Border { radius: 20.0.into(), ..Default::default() }, ..Default::default() });
+    let ring = container(tile).padding(4).style(|t: &iced::Theme| container::Style {
+        background: Some(Background::Color(Palette::of(t).panel)),
+        border: Border { radius: 24.0.into(), ..Default::default() },
         ..Default::default()
     });
-    let tile = container(tile).padding(Padding { top: 28.0, left: tokens::S4, ..Padding::ZERO });
+    let tile = container(ring).padding(Padding { top: 24.0, left: tokens::S3, ..Padding::ZERO });
 
     container(stack![column![banner, body], tile])
         .width(Length::Fill)

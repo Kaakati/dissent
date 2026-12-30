@@ -596,10 +596,10 @@ impl State {
                         text_editor(phrase)
                             .placeholder("24 recovery words, separated by spaces")
                             .on_action(Msg::RestoreEdit)
-                            .size(tokens::FS_UI)
-                            .line_height(lh(20.0))
-                            .padding([tokens::S2, tokens::S3])
-                            .height(78)
+                            .size(tokens::FS_BODY)
+                            .line_height(lh(22.0))
+                            .padding([10.0, tokens::S3])
+                            .height(88)
                             .style(style::input::editor),
                     );
                 if let Some(e) = error {

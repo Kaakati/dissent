@@ -66,6 +66,51 @@ async fn gate() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Puts `kind` on top of the dialog stack, as its update would once the answer came.
+fn open(app: &mut crate::app::App, kind: dialogs::Kind) {
+    app.dialogs.stack.push(dialogs::Dialog { id: 999, kind });
+}
+
+#[tokio::test]
+#[ignore = "writes screenshots"]
+async fn invite_and_contact() {
+    let preview = dissent_core::InvitePreviewView {
+        community: "c4f7x2mlkq9rustaceans".into(),
+        name: "Rustaceans".into(),
+        icon: None,
+        icon_poster: None,
+        banner: None,
+        banner_poster: None,
+        banner_preset: Some(6),
+        description: "Systems programmers sharing crates, questions and the occasional crab.".into(),
+        traits: vec![dissent_core::Trait { emoji: "🦀".into(), label: "Rust".into() }, dissent_core::Trait { emoji: "🛠".into(), label: "Tooling".into() }],
+        member_count: 12,
+        online_count: 3,
+        created_ms: 1_767_300_000_000,
+        invite: dissent_core::InviteStatus::Live,
+        already_member: false,
+        boost_level: 1,
+        boost_hosts: 1,
+    };
+    let mut app = test_app();
+    open(&mut app, dialogs::Kind::Invite { link: "dissent://invite/x".into(), preview: Some(Ok(std::sync::Arc::new(preview))), busy: false, error: None });
+    shot(&app, "iced-invite");
+    let mut app = test_app();
+    open(
+        &mut app,
+        dialogs::Kind::Contact {
+            link: "dissent://contact/x".into(),
+            id: "rana-z6q1e8jd".into(),
+            name: Some("Rana".into()),
+            safety: Some("12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890".into()),
+            is_contact: false,
+            busy: false,
+            error: None,
+        },
+    );
+    shot(&app, "iced-contact");
+}
+
 mod net {
     use std::time::Duration;
 

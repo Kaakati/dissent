@@ -92,10 +92,11 @@ pub struct Dialog<'a, M> {
     width: f32,
     inline: bool,
     footer_gap: f32,
+    panel: bool,
 }
 
 pub fn dialog<'a, M: 'a>(title: &'a str) -> Dialog<'a, M> {
-    Dialog { title, description: None, body: Vec::new(), lead: Vec::new(), actions: Vec::new(), close: None, width: DIALOG_W, inline: false, footer_gap: S4 }
+    Dialog { title, description: None, body: Vec::new(), lead: Vec::new(), actions: Vec::new(), close: None, width: DIALOG_W, inline: false, footer_gap: S4, panel: false }
 }
 
 impl<'a, M: Clone + 'a> Dialog<'a, M> {
@@ -154,6 +155,14 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
         self
     }
 
+    /// Create Channel's frame (`FRAME` in `create-channel-dialog.tsx`): 480 px on the panel surface, 16 px paddings,
+    /// and a footer on the panel surface whose buttons share its width (give them `.width(Length::Fill)`).
+    pub fn panel(mut self) -> Self {
+        self.panel = true;
+        self.width = 480.0;
+        self
+    }
+
     /// The space between the header and a footer band when there is no body: 16 px (`DialogBody`'s top), 20 px for
     /// an alert (`AlertDialogFooter className="mt-s-5"`).
     fn footer_gap(mut self, gap: f32) -> Self {
@@ -177,13 +186,16 @@ impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
         if let Some(close) = d.close {
             header = header.push(close);
         }
-        let header_pad = if has_close { Padding { top: S4, right: S3, bottom: 0.0, left: S5 } } else { Padding { top: S5, right: S5, bottom: 0.0, left: S5 } };
+        let side = if d.panel { S4 } else { S5 };
+        let header_pad = if has_close { Padding { top: side - S1, right: side - S2, bottom: 0.0, left: side } } else { Padding { top: side, right: side, bottom: 0.0, left: side } };
         let mut parts = column![container(header).padding(header_pad)];
 
         let has_actions = !d.actions.is_empty() || !d.lead.is_empty();
         let actions = has_actions.then(|| {
             let mut r = row(d.lead).spacing(S2).align_y(Alignment::Center);
-            r = r.push(Space::new().width(Length::Fill));
+            if !d.panel {
+                r = r.push(Space::new().width(Length::Fill));
+            }
             for a in d.actions {
                 r = r.push(a);
             }
@@ -193,13 +205,14 @@ impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
         let mut footer = None;
         match actions {
             Some(a) if d.inline => body.push(a.into()),
+            Some(a) if d.panel => footer = Some(container(a).padding(S4).width(Length::Fill)),
             Some(a) => footer = Some(container(a).padding([S4, S5]).width(Length::Fill).style(style::container::dialog_footer)),
             None => {}
         }
         let has_body = !body.is_empty();
         if has_body {
-            let bottom = if footer.is_some() { S4 } else { S5 };
-            let body = column(body).spacing(S4).padding(Padding { top: S4, right: S5, bottom, left: S5 });
+            let bottom = if footer.is_some() || d.panel { S4 } else { S5 };
+            let body = column(body).spacing(S4).padding(Padding { top: S4, right: side, bottom, left: side });
             parts = parts.push(scrollable(body).direction(style::scroll::thin()).style(style::scroll::default));
         }
         match footer {
@@ -209,10 +222,17 @@ impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
                 }
                 parts = parts.push(f);
             }
-            None if !has_body => parts = parts.push(Space::new().height(S5)),
+            None if !has_body => parts = parts.push(Space::new().height(side)),
             None => {}
         }
-        container(parts).width(d.width).max_width(d.width).style(style::container::dialog).into()
+        let frame = container(parts).width(d.width).max_width(d.width);
+        if d.panel {
+            frame
+                .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(iced::Background::Color(Palette::of(t).panel)), ..style::container::dialog(t) })
+                .into()
+        } else {
+            frame.style(style::container::dialog).into()
+        }
     }
 }
 
