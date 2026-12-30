@@ -22,6 +22,8 @@ pub use view::{saved_row, Chrome};
 #[cfg(test)]
 mod frames;
 #[cfg(test)]
+mod opening;
+#[cfg(test)]
 mod shots;
 #[cfg(test)]
 mod tests;
@@ -745,9 +747,15 @@ impl State {
         tl.newest.invalidate();
         tl.focus = None;
         tl.read_up_to = None;
-        tasks.push(operation::scroll_to(self.list.clone(), operation::AbsoluteOffset { x: None, y: Some(0.0) }));
+        tasks.push(self.to_newest());
         tasks.push(self.flush(cx));
         Task::batch(tasks)
+    }
+
+    /// Scrolls the list to its newest message. The list is anchored at the bottom, so its offsets count up from the
+    /// newest row: 0 is the newest message whatever loads above it.
+    fn to_newest(&self) -> Task<Msg> {
+        operation::scroll_to(self.list.clone(), operation::AbsoluteOffset { x: None, y: Some(0.0) })
     }
 
     fn send(&mut self, cx: &Cx) -> Task<Msg> {
@@ -808,7 +816,7 @@ impl State {
         Task::batch([
             send,
             self.signal(cx.engine, stop),
-            operation::scroll_to(self.list.clone(), operation::AbsoluteOffset { x: None, y: Some(0.0) }),
+            self.to_newest(),
         ])
     }
 

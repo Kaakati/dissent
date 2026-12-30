@@ -180,3 +180,135 @@ fn scrolling_up_through_paged_history_and_back_renders_every_frame() {
         frames.frame(&state, &[wheel(-40.0)]);
     }
 }
+
+impl Frames {
+    /// Runs the widget operations in `task` on a tree built from `state`, as the runtime runs them right after the
+    /// update that returned the task.
+    fn run(&mut self, state: &State, task: iced::Task<Msg>) {
+        use iced::futures::StreamExt;
+        use iced::advanced::widget::operation::Outcome;
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else { return };
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        while let std::task::Poll::Ready(Some(action)) = stream.poll_next_unpin(&mut cx) {
+            let iced_runtime::Action::Widget(mut op) = action else { continue };
+            loop {
+                self.operate(state, op.as_mut());
+                match op.finish() {
+                    Outcome::Chain(next) => op = next,
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    fn operate(&mut self, state: &State, op: &mut dyn iced::advanced::widget::Operation) {
+        let element = super::view::timeline_for_tests(state, &self.kit);
+        let cache = std::mem::take(&mut self.cache);
+        let mut ui = UserInterface::build(element, self.size, cache, &mut self.renderer);
+        ui.operate(&self.renderer, op);
+        self.cache = ui.into_cache();
+    }
+
+    /// How far the drawn list is from the bottom of its rows, in pixels; `None` while no list is drawn.
+    fn above_newest(&mut self, state: &State) -> Option<f32> {
+        use iced::advanced::widget::{operation::Scrollable, Id, Operation};
+        use iced::{Rectangle, Vector};
+        struct Probe(Id, Option<f32>);
+        impl Operation for Probe {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, content: Rectangle, t: Vector, _: &mut dyn Scrollable) {
+                if id == Some(&self.0) {
+                    self.1 = Some((content.height - bounds.height).max(0.0) - t.y);
+                }
+            }
+        }
+        let mut probe = Probe(state.list.clone(), None);
+        self.operate(state, &mut probe);
+        probe.1
+    }
+}
+
+fn dm() -> Target {
+    Target::Dm { peer: "peer".into() }
+}
+
+/// `target` opened as `switch` opens it, without the engine: its timeline is touched and the list told to go to the
+/// newest message. Its pages land later, as the engine's reads finish.
+fn switch_to(state: &mut State, frames: &mut Frames, target: Target) {
+    state.open = Some(target.clone());
+    state.at_bottom = true;
+    state.timelines.touch(target, Timeline::default);
+    let task = state.to_newest();
+    frames.run(state, task);
+}
+
+fn at_newest(frames: &mut Frames, state: &State, what: &str) {
+    let off = frames.above_newest(state).unwrap_or_else(|| panic!("{what}: the list is drawn"));
+    assert!(off.abs() < 1.0, "{what}: the list shows its newest message, but is {off} px above it");
+}
+
+fn scroll_up(frames: &mut Frames, state: &State) -> f32 {
+    for _ in 0..8 {
+        frames.frame(state, &[wheel(10.0)]);
+    }
+    frames.above_newest(state).expect("the list is drawn")
+}
+
+/// The first chat opens on its newest message, a page landing above it in a later frame or not, and with an unread
+/// divider: the list is anchored at the bottom. Setting the scrollbar's look after the anchor dropped the anchor, and
+/// every chat opened on its oldest loaded message.
+#[test]
+fn a_chat_opens_on_its_newest_message() {
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    state.timeline_mut().expect("open").new_from = Some(format!("m{:06}", 1000 + MSG_LIMIT - 20));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "first frame");
+    land_older(&mut state, page(1000 - MSG_LIMIT..1000));
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "an older page landed");
+}
+
+/// Scrolled up in one chat, then another opens: its pages land after the switch (the newest, then a newer one with a
+/// message that came in) and it shows its newest message throughout. Back in the first chat, still loaded, the list
+/// goes to its newest message too.
+#[test]
+fn switching_chats_after_scrolling_up_lands_on_the_newest_message() {
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    land_older(&mut state, page(1000 - MSG_LIMIT..1000));
+    frames.frame(&state, &[]);
+    let up = scroll_up(&mut frames, &state);
+    assert!(up > 1000.0, "scrolled well up: {up} px");
+
+    switch_to(&mut state, &mut frames, dm());
+    frames.frame(&state, &[]);
+    assert_eq!(frames.above_newest(&state), None, "the DM's list waits for its first page");
+    land_newest(&mut state, page(0..MSG_LIMIT));
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "the DM's first page");
+    land_newest(&mut state, page(1..MSG_LIMIT + 1));
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "a message came in while at the bottom");
+
+    scroll_up(&mut frames, &state);
+    switch_to(&mut state, &mut frames, channel());
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "back in the channel");
+}
+
+/// Scrolled up, a message that comes in leaves the view where it was; only at the bottom does the list follow it.
+#[test]
+fn a_new_message_moves_the_view_only_from_the_bottom() {
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    let up = scroll_up(&mut frames, &state);
+    land_newest(&mut state, page(1001..1001 + MSG_LIMIT));
+    frames.frame(&state, &[]);
+    let after = frames.above_newest(&state).expect("drawn");
+    assert!(after > up, "the new message lands below the view, which keeps its place: {up} then {after} px");
+}
