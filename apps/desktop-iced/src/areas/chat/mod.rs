@@ -8,6 +8,7 @@
 
 pub mod attachments;
 pub mod composer;
+pub mod invite;
 pub mod item;
 mod overhang;
 pub mod pictures;
@@ -54,8 +55,6 @@ use crate::store::query::Query;
 use crate::store::{fetch, limits};
 use crate::ui::{Confirm, Icon, Item as MenuItem, Kit, Layer, Menu, MenuMsg, Outcome};
 
-/// Invite previews kept for the session (`IC6`: a preview shown once shows again without a click).
-pub const INVITES: usize = 64;
 /// Reactions the menu's quick row remembers counts for.
 const QUICK_KEPT: usize = 32;
 /// The quick row before the user has reacted with anything (`lib/quick-reactions.ts`).
@@ -184,14 +183,6 @@ pub enum Dialog {
     DownloadAnyway { message: String, ids: Vec<String>, note: String },
 }
 
-/// An invite card's preview.
-#[derive(Clone, Debug)]
-pub enum InviteCard {
-    Loading,
-    Ready { name: String, members: u32, online: u32, description: String },
-    Failed(String),
-}
-
 /// What the area asks the app to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
@@ -201,8 +192,8 @@ pub enum Out {
     OpenFile(PathBuf),
     /// Show a saved file in its folder. Checked: Dissent saved it.
     RevealFile(PathBuf),
-    /// Show the invite's join dialog (4.18 "Deep-link confirm").
-    JoinInvite(String),
+    /// Go to a server: the invite card's Joined button, and after its Join went through.
+    OpenServer(String),
     /// Go to another conversation and show a message there.
     Jump { target: Target, message: String },
     /// Show a person's profile card.
@@ -289,8 +280,12 @@ pub enum Msg {
     OpenFile(String),
     RevealFile(String),
 
+    /// The invite card's Show preview (or Try again): ask a member for the preview.
     ShowInvite(String),
-    InviteLoaded(String, InviteCard),
+    InviteLoaded(String, Result<Arc<dissent_core::InvitePreviewView>, String>),
+    /// The invite card's Join: join from the card, as `invite-card.tsx` does, with no dialog.
+    JoinInvite(String),
+    InviteJoined(String, Result<String, String>),
     JumpTo(MessageLink),
 
     Confirm,
@@ -322,7 +317,7 @@ pub struct State {
     /// Revealed spoilers by message, for the open conversation.
     revealed: HashMap<String, Vec<u32>>,
     pictures: Pictures,
-    invites: Lru<String, InviteCard>,
+    invites: invite::Invites,
     quick: Vec<(String, u32)>,
     show_pins: bool,
     filter: String,
@@ -384,7 +379,7 @@ impl Default for State {
             dialog: None,
             revealed: HashMap::new(),
             pictures: Pictures::default(),
-            invites: Lru::new(INVITES),
+            invites: invite::Invites::default(),
             quick: Vec::new(),
             show_pins: false,
             filter: String::new(),
@@ -549,6 +544,11 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// The server icons and banners the invite cards show, for the shell's image cache to load: (avatars, pictures).
+    pub fn wanted_pictures(&self) -> (Vec<String>, Vec<String>) {
+        self.invites.wanted_pictures()
     }
 
     /// Reads the open conversation's stale queries through `store::fetch`. Called once per coalesced flush, and by
@@ -1340,22 +1340,39 @@ impl State {
             }
 
             Msg::ShowInvite(link) => {
-                *self.invites.touch(link.clone(), || InviteCard::Loading) = InviteCard::Loading;
+                self.invites.show(link.clone());
                 let engine = engine.clone();
                 Task::perform(
                     async move {
-                        let card = match engine.invite_preview(&link).await {
-                            Ok(v) => InviteCard::Ready { name: v.name, members: v.member_count, online: v.online_count, description: v.description },
-                            Err(e) => InviteCard::Failed(e.to_string()),
-                        };
-                        (link, card)
+                        let r = engine.invite_preview(&link).await.map(Arc::new).map_err(|e| e.to_string());
+                        (link, r)
                     },
-                    |(l, c)| Msg::InviteLoaded(l, c),
+                    |(l, r)| Msg::InviteLoaded(l, r),
                 )
             }
-            Msg::InviteLoaded(link, card) => {
-                *self.invites.touch(link, || InviteCard::Loading) = card;
+            Msg::InviteLoaded(link, r) => {
+                self.invites.loaded(link, r);
                 Task::none()
+            }
+            Msg::JoinInvite(link) => {
+                if !self.invites.start_join(&link) {
+                    return Task::none();
+                }
+                let engine = engine.clone();
+                Task::perform(
+                    async move {
+                        let r = engine.join_community(&link).await.map(|c| c.id).map_err(|e| e.to_string());
+                        (link, r)
+                    },
+                    |(l, r)| Msg::InviteJoined(l, r),
+                )
+            }
+            Msg::InviteJoined(link, r) => {
+                self.invites.joined(&link, r.is_ok());
+                match r {
+                    Ok(community) => Task::done(Msg::Out(Out::OpenServer(community))),
+                    Err(e) => Task::done(Msg::Out(Out::Toast(e))),
+                }
             }
             Msg::JumpTo(link) => {
                 let target = Target::of_place(&link.place);

@@ -246,7 +246,16 @@ impl App {
                 self.shell.update(msg, &cx, around).map(Message::Shell)
             }),
             Message::Chat(chat::Msg::Out(out)) => self.chat_out(out),
-            Message::Chat(msg) => with_cx!(self, cx => self.chat.update(msg, &cx).map(Message::Chat)),
+            Message::Chat(msg) => {
+                // An invite preview that lands may show a server icon and banner the shell loads.
+                let landed = matches!(msg, chat::Msg::InviteLoaded(_, Ok(_)));
+                let task = with_cx!(self, cx => self.chat.update(msg, &cx).map(Message::Chat));
+                if landed {
+                    Task::batch([task, self.flush_shell()])
+                } else {
+                    task
+                }
+            }
             Message::People(people::Msg::Out(out)) => self.people_out(out),
             Message::People(msg) => {
                 // A profile that lands may show pictures (its avatar, its banner) the shell loads.

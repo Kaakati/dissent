@@ -131,7 +131,7 @@ impl App {
     pub(super) fn flush_areas(&mut self) -> Task<Message> {
         self.flush_pending = false;
         let d = std::mem::take(&mut self.dirty);
-        let (extra, banners) = if d.shell { (self.wanted_avatars(), self.people.wanted_banners()) } else { Default::default() };
+        let (extra, banners) = if d.shell { (self.wanted_avatars(), self.wanted_banners()) } else { Default::default() };
         with_cx!(self, cx => {
             let mut tasks = Vec::new();
             if d.chat {
@@ -169,16 +169,25 @@ impl App {
         })
     }
 
-    /// The avatars the areas show beyond the shell's own: the people area's and the Saved page's.
+    /// The avatars the areas show beyond the shell's own: the people area's, the Saved page's and the chat's invite
+    /// cards' server icons.
     fn wanted_avatars(&self) -> Vec<String> {
         let mut out = self.people.wanted_avatars();
         out.extend(self.files.wanted_avatars());
         out
+        out.extend(self.chat.wanted_pictures().0);
     }
 
-    /// The shell loads the pictures on screen that are not cached: its own, and the people area's avatars and banners.
+    /// The banner pictures on screen: the people area's profile banners and the chat's invite cards' server banners.
+    fn wanted_banners(&self) -> Vec<String> {
+        let mut out = self.people.wanted_banners();
+        out.extend(self.chat.wanted_pictures().1);
+        out
+    }
+
+    /// The shell loads the pictures on screen that are not cached: its own, and the areas' avatars and banners.
     pub(super) fn flush_shell(&mut self) -> Task<Message> {
-        let (extra, banners) = (self.wanted_avatars(), self.people.wanted_banners());
+        let (extra, banners) = (self.wanted_avatars(), self.wanted_banners());
         let worn = self.people.wanted_decorations();
         with_cx!(self, cx => Task::batch([
             self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell),
@@ -188,7 +197,7 @@ impl App {
 
     /// Nothing read before can be trusted (a lagged stream, a new engine): every area reads what it shows again.
     pub(super) fn resync_areas(&mut self) -> Task<Message> {
-        let (extra, banners) = (self.wanted_avatars(), self.people.wanted_banners());
+        let (extra, banners) = (self.wanted_avatars(), self.wanted_banners());
         with_cx!(self, cx => {
             self.people.contacts.invalidate();
             Task::batch([

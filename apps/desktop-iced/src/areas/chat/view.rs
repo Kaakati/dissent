@@ -25,7 +25,7 @@ use super::item::Item;
 use super::overhang::Overhang;
 use super::rich::{self, Link, OnLink};
 use super::target::Target;
-use super::{attachments, composer, composer_id, edit_id, InviteCard, Msg, PlaceInfo, State};
+use super::{attachments, composer, composer_id, edit_id, invite, Msg, PlaceInfo, State};
 use crate::ui::atoms::{self, button_with, ButtonKind, IconButton, Round, TipPosition};
 use crate::ui::avatar::{hue_of, oklch};
 use crate::ui::menu::{self, Entry, Item as MenuItem};
@@ -44,10 +44,6 @@ fn key_of(id: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
     h.finish()
-}
-
-fn small_button<'a>(label: impl Into<String>, msg: Msg) -> iced::widget::Button<'a, Msg> {
-    button_with(text(label.into()).size(13), ButtonKind::Ghost).padding([2, 6]).on_press(msg)
 }
 
 /// `.icon-btn`: a 32 px square with a muted glyph that lights up on hover.
@@ -508,7 +504,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
             .padding(Padding { top: 4.0, ..Padding::ZERO }),
         );
     }
-    if let Some(x) = extras(state, m, hovered, kit) {
+    if let Some(x) = extras(state, m, hovered, kit, faces.images) {
         col = col.push(x);
     }
     if picker_open {
@@ -690,14 +686,14 @@ fn embed(m: &Item, e: &super::item::Preview, pics: &super::pictures::Pictures, p
 }
 
 /// Parts of a message that change outside its version: invite cards, message links, delivery state, reactions.
-fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit) -> Option<Element<'a, Msg>> {
+fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images: Option<&'a ImageCache>) -> Option<Element<'a, Msg>> {
     let p = kit.palette();
     let mut col = Column::new().spacing(4);
     let mut any = false;
     if !m.deleted && !m.locked {
         for link in links::invite_links(&m.text) {
             any = true;
-            col = col.push(invite_card(state, link));
+            col = col.push(invite::card(&state.invites, &link, &kit.icons, images));
         }
         for l in links::message_links(&m.text) {
             any = true;
@@ -755,39 +751,6 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit) -> Opt
         col = col.push(container(r).padding(Padding { top: 4.0, ..Padding::ZERO }));
     }
     any.then(|| col.into())
-}
-
-fn invite_card<'a>(state: &'a State, link: String) -> Element<'a, Msg> {
-    let join = |link: String| button_with(text("Join").size(13), ButtonKind::Primary).padding([4, 12]).on_press(Msg::Out(super::Out::JoinInvite(link)));
-    let body: Element<'a, Msg> = match state.invites.get(&link) {
-        None => column![
-            text("You've been invited to join a server").size(12).style(style::text::muted),
-            row![small_button("Show preview", Msg::ShowInvite(link.clone())), join(link)].spacing(6)
-        ]
-        .spacing(4)
-        .into(),
-        Some(InviteCard::Loading) => text("Loading preview…").size(12).style(style::text::muted).into(),
-        Some(InviteCard::Failed(e)) => column![
-            text("This invite can't be previewed").size(13).style(style::text::strong),
-            text(e.clone()).size(12).style(style::text::faint),
-            small_button("Try again", Msg::ShowInvite(link)),
-        ]
-        .spacing(2)
-        .into(),
-        Some(InviteCard::Ready { name, members, online, description }) => {
-            let mut c = column![
-                text("You've been invited to join").size(12).style(style::text::muted),
-                text(name.clone()).font(fonts::BOLD).style(style::text::strong),
-                text(format!("{online} online · {members} members")).size(12).style(style::text::muted),
-            ]
-            .spacing(2);
-            if !description.is_empty() {
-                c = c.push(text(description.clone()).size(12).style(style::text::faint));
-            }
-            c.push(join(link)).into()
-        }
-    };
-    container(body).padding(10).max_width(420).style(style::container::card).into()
 }
 
 pub(super) fn can_delete(place: Option<&PlaceInfo>, m: &Item, target_channel: bool) -> bool {
