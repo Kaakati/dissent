@@ -19,6 +19,17 @@ where
     pick_list(options, selected, on_select).text_size(FS_UI).padding([S2, S3]).width(Length::Fill).style(style)
 }
 
+/// [`select`] on the rail colour (the call lobby's devices), in `ui/style.rs`'s `select::rail` look.
+pub fn select_rail<'a, T, L, V, M>(options: L, selected: Option<V>, on_select: impl Fn(T) -> M + 'a) -> PickList<'a, T, L, V, M>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: Borrow<[T]> + 'a,
+    V: Borrow<T> + 'a,
+    M: Clone + 'a,
+{
+    select(options, selected, on_select).style(crate::ui::style::select::rail)
+}
+
 fn style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let p = Palette::of(theme);
     pick_list::Style {

@@ -114,7 +114,7 @@ fn land_newest(s: &mut State, p: Vec<Item>) {
 
 /// The list in the app's overlay host, as the app draws it, with a dialog over it when `dialog`.
 fn hosted<'a>(state: &'a State, kit: &'a Kit, dialog: bool, pane: bool) -> iced::Element<'a, Msg> {
-    let layers = if dialog { vec![crate::ui::organisms::Layer::new(iced::widget::text("A dialog"), Some(Msg::Dismiss))] } else { Vec::new() };
+    let layers = if dialog { vec![crate::ui::organisms::Layer::new(crate::ui::atoms::label("A dialog", crate::ui::atoms::Scale::Body), Some(Msg::Dismiss))] } else { Vec::new() };
     let base = if pane { super::view::pane(state, kit, super::Chrome::default()) } else { super::view::timeline_for_tests(state, kit) };
     crate::ui::templates::host(base, layers)
 }

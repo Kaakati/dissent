@@ -3,26 +3,27 @@
 use dissent_core::InviteStatus;
 use dissent_ui_model::disclaimer::{self, Block};
 use dissent_ui_model::links::{address_parts, short_rest};
-use iced::widget::{column, container, image, rich_text, row, span, text};
+use iced::widget::text::IntoFragment;
+use iced::widget::{column, container, image, row};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::{Dialog, Kind, Msg, Nav, State, DISCLAIMER, SUMMARY, ZOOMS};
 use crate::ui::atoms::button::button_with;
-use crate::ui::atoms::{self, lh, Avatar, AvatarSize};
+use crate::ui::atoms::{self, label, lh, marked, rich_at, run, run_in, surface, Avatar, AvatarSize, LabelScale, Marked, Scale, Surface, Tone, Typeset, Weight};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::atoms::{btn, btn_icon};
 use crate::ui::molecules::{bullet_list_with, callout_with, read_only_box, Bullets, CalloutKind, ReadOnly};
 use crate::ui::style::button::Button as B;
-use crate::ui::{self, fonts, organisms, style, tokens};
+use crate::ui::{self, organisms, tokens};
 
 /// `text-sm text-muted-foreground`.
-fn muted<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
+fn muted<'a>(t: impl IntoFragment<'a>) -> Element<'a, Msg> {
     atoms::muted(t).line_height(lh(18.0)).into()
 }
 
 /// `text-sm text-danger`.
-fn danger<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
-    atoms::muted(t).line_height(lh(18.0)).style(style::text::danger).into()
+fn danger<'a>(t: impl IntoFragment<'a>) -> Element<'a, Msg> {
+    atoms::muted(t).line_height(lh(18.0)).tone(Tone::Danger).into()
 }
 
 pub fn dialog<'a>(state: &'a State, d: &'a Dialog) -> Element<'a, Msg> {
@@ -35,12 +36,12 @@ pub fn dialog<'a>(state: &'a State, d: &'a Dialog) -> Element<'a, Msg> {
         Kind::Lightbox { pictures, index, zoom } => lightbox(state, pictures, *index, *zoom),
         Kind::Error { title, text: body } => organisms::dialog(title)
             .close(icons, Msg::Close)
-            .push(text(body).size(tokens::FS_UI).line_height(lh(20.0)))
+            .push(label(body, Scale::Ui).line_height(lh(20.0)))
             .action(btn("Close", Some(Msg::Close), B::Primary))
             .into(),
         Kind::About { version } => organisms::dialog("About Dissent")
             .close(icons, Msg::Close)
-            .push(text(format!("Version {version}")).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::strong))
+            .push(label(format!("Version {version}"), Scale::Ui).line_height(lh(20.0)).tone(Tone::Strong))
             .push(muted("An open-source, decentralized place to talk. No servers, no accounts: your key is you."))
             .action(btn("Disclaimer", Some(Msg::ShowDisclaimer), B::Ghost))
             .action(btn("Close", Some(Msg::Close), B::Primary))
@@ -57,34 +58,32 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
     let mut d = organisms::dialog(title).close(icons, Msg::Close).inline();
     if let Some(claimed) = claimed {
         // `rounded-md border border-danger-text bg-danger-tint px-s-3 py-s-2 text-sm text-text-strong`, with the icon.
-        let warning = rich_text([
-                span("This link says "),
-                span(claimed.to_string()).font(fonts::BOLD),
-                span(" but goes to "),
-                span(host.clone()).font(fonts::BOLD),
-                span(". Open it only if you trust where it goes."),
-            ])
-            .on_link_click(iced::never)
-            .size(tokens::FS_SM)
-            .line_height(lh(18.0))
-            .style(style::text::strong)
-            .width(Length::Fill);
+        let warning = rich_at(
+            vec![
+                run("This link says "),
+                run_in(claimed.to_string(), Weight::Bold),
+                run(" but goes to "),
+                run_in(host.clone(), Weight::Bold),
+                run(". Open it only if you trust where it goes."),
+            ],
+            Scale::Sm,
+        )
+        .on_link_click(iced::never)
+        .line_height(lh(18.0))
+        .tone(Tone::Strong)
+        .width(Length::Fill);
         d = d.push(callout_with(icons, CalloutKind::Danger, warning));
     }
     // `rounded-md bg-panel px-s-3 py-s-2 font-mono text-sm text-muted-foreground`, the host strong.
     let address: Element<'a, Msg> = match parts {
-        Some(p) => rich_text([
-            span(p.scheme),
-            span(p.host).font(iced::Font { weight: iced::font::Weight::Bold, ..fonts::MONO }),
-            span(short_rest(&p.rest)),
-        ])
-        .on_link_click(iced::never)
-        .font(fonts::MONO)
-        .size(tokens::FS_SM)
-        .line_height(lh(18.0))
-        .style(style::text::muted)
-        .into(),
-        None => text(href).font(fonts::MONO).size(tokens::FS_SM).style(style::text::muted).into(),
+        // The host in the monospace face, bold.
+        Some(p) => rich_at(vec![run(p.scheme), marked(p.host, Marked { bold: true, mono: true, ..Marked::default() }), run(short_rest(&p.rest))], Scale::Sm)
+            .on_link_click(iced::never)
+            .weight(Weight::Mono)
+            .line_height(lh(18.0))
+            .tone(Tone::Muted)
+            .into(),
+        None => label(href, Scale::Sm).weight(Weight::Mono).tone(Tone::Muted).into(),
     };
     d = d.push(read_only_box(address, ReadOnly::Value));
     if hidden_ip {
@@ -106,11 +105,10 @@ fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_c
     };
     let mut d = d
         .push(
-            rich_text([span("A link to join "), span(p.name.clone()).font(fonts::BOLD), span(". Nothing happens until you press a button here.")])
+            rich_at(vec![run("A link to join "), run_in(p.name.clone(), Weight::Bold), run(". Nothing happens until you press a button here.")], Scale::Sm)
                 .on_link_click(iced::never)
-                .size(tokens::FS_SM)
                 .line_height(lh(18.0))
-                .style(style::text::muted),
+                .tone(Tone::Muted),
         )
         .push(ui::organisms::server_card(icons, None, p, None));
     let status = match p.invite {
@@ -144,15 +142,15 @@ fn contact<'a>(icons: &Icons, id: &'a str, name: Option<&'a str>, safety: Option
             row![
                 Avatar::new(id, shown).size(AvatarSize::Lg),
                 column![
-                    text(name.unwrap_or("Looking them up…")).size(tokens::FS_BODY).line_height(lh(22.0)).font(fonts::SEMIBOLD).style(style::text::strong),
+                    label(name.unwrap_or("Looking them up…"), Scale::Body).line_height(lh(22.0)).weight(Weight::Semibold).tone(Tone::Strong),
                     muted(if is_contact { "Already a contact" } else { "Not a contact yet" }),
                 ]
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center),
         )
-        .push(text("Safety number").size(tokens::FS_CAPTION).line_height(lh(16.0)).style(style::text::muted))
-        .push(text(safety.unwrap_or("…")).size(tokens::FS_SM).line_height(lh(18.0)).font(fonts::MONO).style(style::text::body));
+        .push(label("Safety number", Scale::Caption).line_height(lh(16.0)).tone(Tone::Muted))
+        .push(label(safety.unwrap_or("…"), Scale::Sm).line_height(lh(18.0)).weight(Weight::Mono).tone(Tone::Body));
     if let Some(e) = error {
         d = d.push(danger(e));
     }
@@ -173,20 +171,20 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
     for (i, b) in disclaimer::blocks(DISCLAIMER).into_iter().enumerate() {
         full = full.push(match b {
             Block::Heading(h) => Element::from(
-                container(text(h).size(tokens::FS_UI).line_height(lh(20.0)).font(fonts::SEMIBOLD).style(style::text::strong))
+                container(label(h, Scale::Ui).line_height(lh(20.0)).weight(Weight::Semibold).tone(Tone::Strong))
                     .padding(Padding { top: if i == 0 { 0.0 } else { tokens::S2 }, bottom: tokens::S1, ..Padding::ZERO }),
             ),
-            Block::Paragraph(p) => container(text(p).size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::body)).padding(Padding { bottom: tokens::S2, ..Padding::ZERO }).into(),
+            Block::Paragraph(p) => container(label(p, Scale::Sm).line_height(lh(19.0)).tone(Tone::Body)).padding(Padding { bottom: tokens::S2, ..Padding::ZERO }).into(),
         });
     }
     let full = read_only_box(ui::atoms::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(306);
     let mut d = organisms::dialog(disclaimer::TITLE).description(updated).width(680.0);
     if gate {
-        d = d.push(text("Before you start, please read how Dissent works and what you agree to.").size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong));
+        d = d.push(label("Before you start, please read how Dissent works and what you agree to.", Scale::Body).line_height(lh(22.0)).tone(Tone::Strong));
         // `list-disc pl-s-5 gap-s-1 text-ui`: the marker hangs in the 20 px indent.
         d = d.push(
             bullet_list_with(
-                SUMMARY.iter().map(|line| text(*line).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::body).into()).collect(),
+                SUMMARY.iter().map(|line| label(*line, Scale::Ui).line_height(lh(20.0)).tone(Tone::Body).into()).collect(),
                 20.0,
                 Bullets { color: |p| p.text, size: 5.0, inset: 6.0, gap: tokens::S1 },
             ),
@@ -199,7 +197,7 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
                 .label("I have read and accept the Disclaimer and Limitation of Liability")
                 .on_toggle(Msg::DisclaimerChecked)
                 .spacing(tokens::S3)
-                .text_size(tokens::FS_BODY)
+                .label_scale(Scale::Body)
                 .text_line_height(lh(22.0)),
         );
         if let Some(e) = error {
@@ -224,25 +222,24 @@ fn lightbox<'a>(state: &'a State, pictures: &'a [super::Picture], index: usize, 
         .into(),
         None => container(muted("Loading…")).center(Length::Fill).into(),
     };
-    let ghost = |label: &'a str, msg: Option<Msg>| -> Element<'a, Msg> { button_with(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD), B::Ghost).on_press_maybe(msg).padding([10.0, tokens::S5]).into() };
+    let ghost = |name: &'a str, msg: Option<Msg>| -> Element<'a, Msg> { button_with(label(name, Scale::Ui).weight(Weight::Semibold), B::Ghost).on_press_maybe(msg).padding([10.0, tokens::S5]).into() };
     let many = pictures.len() > 1;
     let bar = row![
-        text(&p.name).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),
-        text(if many { format!("{} of {}", index + 1, pictures.len()) } else { String::new() }).size(tokens::FS_SM).style(style::text::muted),
+        label(&p.name, Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong).width(Length::Fill),
+        label(if many { format!("{} of {}", index + 1, pictures.len()) } else { String::new() }, Scale::Sm).tone(Tone::Muted),
         ghost("Previous", many.then_some(Msg::Nav(Nav::Prev))),
         ghost("Next", many.then_some(Msg::Nav(Nav::Next))),
         ghost("−", (zoom > 0).then_some(Msg::Nav(Nav::ZoomOut))),
-        text(format!("{}%", (scale * 100.0) as u32)).size(tokens::FS_SM),
+        label(format!("{}%", (scale * 100.0) as u32), Scale::Sm),
         ghost("+", (zoom + 1 < ZOOMS.len()).then_some(Msg::Nav(Nav::ZoomIn))),
         ghost("Save", Some(Msg::SavePicture)),
         ghost("Close", Some(Msg::Close)),
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    container(column![bar, picture].spacing(tokens::S3))
+    surface(column![bar, picture].spacing(tokens::S3), Surface::Dialog)
         .padding(tokens::S4)
         .width(Length::Fixed(960.0))
         .height(Length::Fixed(720.0))
-        .style(style::container::dialog)
         .into()
 }

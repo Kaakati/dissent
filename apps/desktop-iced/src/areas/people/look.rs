@@ -8,6 +8,7 @@ use iced::widget::{container, image, Space};
 use iced::{border, Background, Color, Element, Length};
 
 use crate::ui::palette;
+use crate::ui::atoms::{surface, Surface};
 use crate::ui::{style, tokens, ImageCache, ImageKind, Palette};
 
 /// What a profile shows of itself: the banner fields and the colours of a `UserView` or `MeView`.
@@ -102,7 +103,7 @@ pub fn banner<'a, M: 'a>(images: &ImageCache, look: &ProfileLook<'_>, height: f3
     if let Some(h) = look.picture().and_then(|p| images.get(ImageKind::Picture, std::path::Path::new(p))) {
         return image(h.clone()).width(Length::Fill).height(height).content_fit(iced::ContentFit::Cover).border_radius(top).into();
     }
-    container(Space::new()).width(Length::Fill).height(height).style(style::container::top_rounded(banner_fill(look), tokens::R2)).into()
+    surface(Space::new(), Surface::TopRounded(banner_fill(look), tokens::R2)).width(Length::Fill).height(height).into()
 }
 
 #[cfg(test)]

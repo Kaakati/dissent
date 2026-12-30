@@ -3,30 +3,31 @@
 use dissent_core::tracker::catalog::{FilesView, ListingView};
 use dissent_core::TransferView;
 use dissent_ui_model::format::{format_bytes, limit_label, DEFAULT_LIMIT, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
-use iced::widget::{column, container, row, text, Space};
+use iced::widget::text::{IntoFragment, Wrapping};
+use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Color, Element, Length};
 
 use super::tracker::{self, Change, Health, SortKey};
 use super::transfers;
 use super::{saved, Msg, Page, State};
-use crate::ui::atoms::{muted_compact, overline_compact, 
-    btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, file_type_tile, input, progress_transfer, radio as kit_radio, route_tag, tip, ButtonKind, IconButton,
-    Round, TileSize, TipPosition,
+use crate::ui::atoms::{
+    btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, input_lg, label, lh, muted_compact, overline_compact, progress_transfer,
+    radio as kit_radio, route_tag, surface, tip, ButtonKind, IconButton, LabelScale, Round, Scale, Surface, TileSize, TipPosition, Tone, Typeset, Weight,
 };
 use crate::ui::molecules::{banner, count_tab, BannerKind};
 use crate::ui::organisms::header_bar;
 use crate::ui::palette::STORE_SEGMENTS;
-use crate::ui::{self, fonts, organisms, style, templates, tokens, Palette};
+use crate::ui::{self, organisms, templates, tokens, Palette};
 
-fn small<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+fn small<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     btn_sm(label, msg, ButtonKind::Secondary).into()
 }
 
-fn ghost<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+fn ghost<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     btn_sm(label, msg, ButtonKind::Ghost).into()
 }
 
-fn primary<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
+fn primary<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     btn_lg(label, msg, ButtonKind::Primary).into()
 }
 
@@ -56,7 +57,7 @@ pub fn view<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::image
 
 /// The page header in the chat header's place (`.chat-header`): `title` and what follows it, 56 px over a line.
 fn page_header<'a>(title: &'a str, after: Element<'a, Msg>) -> Element<'a, Msg> {
-    let r = row![text(title).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong).wrapping(text::Wrapping::None), after].spacing(tokens::S2).align_y(Alignment::Center);
+    let r = row![label(title, Scale::Head).weight(Weight::Bold).tone(Tone::Strong).wrapping(Wrapping::None), after].spacing(tokens::S2).align_y(Alignment::Center);
     header_bar(r.into(), None)
 }
 
@@ -91,7 +92,7 @@ fn transfers_page(state: &State) -> Element<'_, Msg> {
     let header = container(transfer_cells(overline_compact("File"), overline_compact("Direction"), overline_compact("Route"), overline_compact("Progress"), overline_compact("Actions"))).height(40).center_y(40).padding([0.0, tokens::S3]);
     let mut rows = column![header];
     if list.is_empty() {
-        rows = rows.push(container(text(state.transfer_tab.empty()).size(tokens::FS_SM).style(style::text::muted)).center_x(Length::Fill).padding(iced::Padding { top: 64.0, ..Default::default() }));
+        rows = rows.push(container(label(state.transfer_tab.empty(), Scale::Sm).tone(Tone::Muted)).center_x(Length::Fill).padding(iced::Padding { top: 64.0, ..Default::default() }));
     }
     for t in list {
         rows = rows.push(transfer_row(state, t));
@@ -120,8 +121,8 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
     let file = row![
         tile,
         column![
-            text(t.name.as_str()).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
-            text(format_bytes(t.size as f64)).size(tokens::FS_CAPTION).style(style::text::muted),
+            label(t.name.as_str(), Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong).wrapping(Wrapping::None),
+            label(format_bytes(t.size as f64), Scale::Caption).tone(Tone::Muted),
         ]
     ]
     .spacing(tokens::S2)
@@ -132,7 +133,7 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
         route = route.push(route_tag(tag, color));
     }
     if let Some(n) = note {
-        route = route.push(text(n).size(tokens::FS_META).style(style::text::muted));
+        route = route.push(label(n, Scale::Meta).tone(Tone::Muted));
     }
     let p = state.progress_of(t);
     let mut progress = column![].spacing(4);
@@ -140,9 +141,9 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
         progress = progress.push(crate::ui::atoms::progress(p as f32));
     }
     let shown = TransferView { progress: p, ..t.clone() };
-    progress = progress.push(text(transfers::status_text(&shown)).size(tokens::FS_CAPTION));
+    progress = progress.push(label(transfers::status_text(&shown), Scale::Caption));
     let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
-    let cells = transfer_cells(file, text(transfers::direction(t)).size(tokens::FS_SM), route, progress, actions);
+    let cells = transfer_cells(file, label(transfers::direction(t), Scale::Sm), route, progress, actions);
     // `min-h-18 px-s-3 py-2.5` with a line along its top.
     column![ui::atoms::separator(), container(cells).padding([10.0, tokens::S3]).height(Length::Shrink).center_y(Length::Shrink)].into()
 }
@@ -169,14 +170,14 @@ fn outline<'a>(label: &'a str, pressed: bool, msg: Option<Msg>, height: f32) -> 
 
 fn storage(state: &State) -> Element<'_, Msg> {
     let mut col = column![
-        text("Storage").size(17).line_height(text::LineHeight::Absolute(24.into())).font(fonts::BOLD).style(style::text::strong),
-        text("Partial and cancelled downloads are kept for 24 hours so they can resume, then cleared.").size(tokens::FS_SM).style(style::text::muted),
+        column_title("Storage"),
+        label("Partial and cancelled downloads are kept for 24 hours so they can resume, then cleared.", Scale::Sm).tone(Tone::Muted),
     ]
     .spacing(tokens::S4)
     .padding(tokens::S4)
     .width(Length::Fill);
     if let Some(s) = state.stats() {
-        let mut meter = column![row![text("Encrypted file store").size(tokens::FS_UI).width(Length::Fill), text(transfers::used_label(s)).size(tokens::FS_UI)]].spacing(tokens::S2);
+        let mut meter = column![row![label("Encrypted file store", Scale::Ui).width(Length::Fill), label(transfers::used_label(s), Scale::Ui)]].spacing(tokens::S2);
         let segs = transfers::segments(s);
         let mut bar = row![].height(6);
         let mut used = 0u16;
@@ -184,20 +185,20 @@ fn storage(state: &State) -> Element<'_, Msg> {
             let w = (seg.share * 1000.0).round() as u16;
             if w > 0 {
                 used += w;
-                bar = bar.push(container(Space::new()).width(Length::FillPortion(w)).height(6).style(style::container::fill(color)));
+                bar = bar.push(surface(Space::new(), Surface::FillColor(color)).width(Length::FillPortion(w)).height(6));
             }
         }
         if used < 1000 {
             bar = bar.push(Space::new().width(Length::FillPortion(1000 - used)).height(6));
         }
-        meter = meter.push(container(bar).width(Length::Fill).height(6).clip(true).style(style::container::patch(|p| p.elevated, 3.0)));
+        meter = meter.push(surface(bar, Surface::Patch(|p| p.elevated, 3.0)).width(Length::Fill).height(6).clip(true));
         let mut legend = column![].spacing(4);
         for (seg, color) in segs.iter().zip(STORE_SEGMENTS) {
             legend = legend.push(
                 row![
-                    container(Space::new()).width(8).height(8).style(style::container::patch_color(color, 2.0)),
-                    text(seg.label).size(tokens::FS_META).style(style::text::muted).width(Length::Fill),
-                    text(format_bytes(seg.bytes as f64)).size(tokens::FS_META).style(style::text::muted),
+                    surface(Space::new(), Surface::PatchColor(color, 2.0)).width(8).height(8),
+                    label(seg.label, Scale::Meta).tone(Tone::Muted).width(Length::Fill),
+                    label(format_bytes(seg.bytes as f64), Scale::Meta).tone(Tone::Muted),
                 ]
                 .spacing(tokens::S2)
                 .align_y(Alignment::Center),
@@ -207,38 +208,36 @@ fn storage(state: &State) -> Element<'_, Msg> {
     }
     let max = state.max_download().unwrap_or(DEFAULT_LIMIT);
     col = col.push(
-        container(
+        surface(
             column![
-                text("Largest file you’ll accept").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-                text(format!("{}. Larger files never download on their own; you can still choose to download one.", limit_label(max)))
-                    .size(tokens::FS_CAPTION)
-                    .line_height(text::LineHeight::Absolute(18.into()))
-                    .style(style::text::muted)
+                label("Largest file you’ll accept", Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong),
+                label(format!("{}. Larger files never download on their own; you can still choose to download one.", limit_label(max)), Scale::Caption)
+                    .line_height(lh(18.0)).tone(Tone::Muted)
                     .align_x(Alignment::Center),
             ]
             .spacing(4)
             .align_x(Alignment::Center),
+            Surface::Patch(|p| p.sidebar, tokens::R2),
         )
         .padding(tokens::S4)
-        .width(Length::Fill)
-        .style(style::container::patch(|p| p.sidebar, tokens::R2)),
+        .width(Length::Fill),
     );
     if let Some(settings) = state.settings() {
         let opts: Vec<Element<'_, Msg>> = transfers::AUTO_ACCEPT.iter().map(|(bytes, label)| outline(label, settings.auto_accept_bytes == *bytes, Some(Msg::AutoAccept(*bytes)), 32.0)).collect();
-        col = col.push(column![text("Auto-accept files up to").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong), row(opts).spacing(tokens::S2).wrap()].spacing(tokens::S2));
+        col = col.push(column![label("Auto-accept files up to", Scale::Sm).weight(Weight::Semibold).tone(Tone::Strong), row(opts).spacing(tokens::S2).wrap()].spacing(tokens::S2));
         let mut folder = column![
-            text("Save downloads to").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong),
-            text(&settings.download_dir).size(tokens::FS_META).style(style::text::muted),
+            label("Save downloads to", Scale::Sm).weight(Weight::Semibold).tone(Tone::Strong),
+            label(&settings.download_dir, Scale::Meta).tone(Tone::Muted),
         ]
         .spacing(tokens::S2);
         if let Some(problem) = state.dir_error().or(settings.download_dir_problem.as_deref()) {
-            folder = folder.push(text(problem).size(tokens::FS_SM).style(style::text::danger));
+            folder = folder.push(label(problem, Scale::Sm).tone(Tone::Danger));
         }
         folder = folder.push(outline("Change", false, Some(Msg::ChangeDownloadDir), tokens::BTN_H));
         if !settings.download_dir_is_default {
             folder = folder.push(ghost("Reset to default", Some(Msg::ResetDownloadDir)));
         }
-        folder = folder.push(text("Downloads already running finish in the folder they started in. New ones and retries use this one.").size(tokens::FS_META).style(style::text::muted));
+        folder = folder.push(label("Downloads already running finish in the folder they started in. New ones and retries use this one.", Scale::Meta).tone(Tone::Muted));
         col = col.push(folder);
     }
     ui::atoms::scroll(col).height(Length::Fill).into()
@@ -254,7 +253,7 @@ fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::ima
         // `EmptyNode`: a 40 px faint glyph, the title in 16 semibold, a muted line, centred in the page.
         let empty = column![
             container(state.icons.themed(ui::Icon::Bookmark, 40.0, |p| p.faint)).padding(iced::Padding { bottom: tokens::S2, ..Default::default() }),
-            text("No saved messages").size(tokens::FS_BODY).font(fonts::SEMIBOLD),
+            label("No saved messages", Scale::Body).weight(Weight::Semibold),
             muted_compact("Use Bookmark Message in a message's menu to keep it here."),
         ]
         .spacing(tokens::S1)
@@ -274,7 +273,7 @@ fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::ima
         col = col.push(container(overline_compact("Reminders")).padding([tokens::S3, 0.0]));
         for r in &saved.reminders {
             let jump = r.place.clone().map(|place| Msg::Jump(dissent_ui_model::links::MessageLink { place, message_id: r.message_id.clone() }));
-            let due = text(format!("Due {}", saved::when(r.when_ms))).size(tokens::FS_META).style(style::text::accent);
+            let due = label(format!("Due {}", saved::when(r.when_ms)), Scale::Meta).tone(Tone::Accent);
             col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into(), kit, images));
         }
     }
@@ -286,10 +285,10 @@ fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::ima
 fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>, kit: &'a ui::Kit, images: Option<&'a ui::images::ImageCache>) -> Element<'a, Msg> {
     // The row sends nothing; the map only gives it this area's message type.
     let message = crate::areas::chat::saved_row(&r.item, &r.item.author_name, kit, images, r.avatar.as_deref()).map(|()| Msg::Opened(Ok(())));
-    container(row![container(message).width(Length::Fill), container(actions).padding(iced::Padding { top: tokens::S2, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start))
+    let line = row![container(message).width(Length::Fill), container(actions).padding(iced::Padding { top: tokens::S2, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start);
+    surface(line, Surface::Patch(|p| p.panel, tokens::R2))
         .padding(iced::Padding { top: tokens::S2, right: tokens::S3, bottom: tokens::S2, left: 0.0 })
         .width(Length::Fill)
-        .style(style::container::patch(|p| p.panel, tokens::R2))
         .into()
 }
 
@@ -307,10 +306,10 @@ fn tracker_page<'a>(state: &'a State, community: &'a str) -> Element<'a, Msg> {
 }
 
 fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) -> Element<'a, Msg> {
-    let pick = |label: String, count: Option<usize>, on: bool, msg: Msg| -> Element<'a, Msg> {
-        let mut r = row![text(label).size(tokens::FS_UI).width(Length::Fill)];
+    let pick = |name: String, count: Option<usize>, on: bool, msg: Msg| -> Element<'a, Msg> {
+        let mut r = row![label(name, Scale::Ui).width(Length::Fill)];
         if let Some(c) = count {
-            r = r.push(text(c.to_string()).size(tokens::FS_META));
+            r = r.push(label(c.to_string(), Scale::Meta));
         }
         button_with(r, ButtonKind::Row { selected: on }).on_press(msg).width(Length::Fill).padding([6.0, tokens::S2]).into()
     };
@@ -328,22 +327,22 @@ fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) 
     }
     col = col.push(container(overline_compact("Type")).padding([tokens::S2, 0.0]));
     for t in &view.all_types {
-        col = col.push(kit_checkbox(!f.hidden_types.contains(t)).label(t.as_str()).text_size(tokens::FS_UI).on_toggle(move |_| Msg::Filter(Change::ToggleType(t.clone()))));
+        col = col.push(kit_checkbox(!f.hidden_types.contains(t)).label(t.as_str()).label_scale(Scale::Ui).on_toggle(move |_| Msg::Filter(Change::ToggleType(t.clone()))));
     }
     let tags = tracker::top_tags(view);
     if !tags.is_empty() {
         col = col.push(container(overline_compact("Tags")).padding([tokens::S2, 0.0]));
         let chips = tags.into_iter().map(|t| {
             let on = f.tag.as_deref() == Some(t.as_str());
-            button_with(text(format!("#{t}")).size(tokens::FS_SM), ButtonKind::Tab { selected: on }).on_press(Msg::Filter(Change::Tag(t))).padding([2.0, tokens::S2]).into()
+            button_with(label(format!("#{t}"), Scale::Sm), ButtonKind::Tab { selected: on }).on_press(Msg::Filter(Change::Tag(t))).padding([2.0, tokens::S2]).into()
         });
         col = col.push(row(chips).spacing(tokens::S1).wrap());
     }
     col = col.push(container(overline_compact("Health")).padding([tokens::S2, 0.0]));
-    for (h, label, hint) in Health::ALL {
+    for (h, name, hint) in Health::ALL {
         col = col.push(row![
-            kit_radio(label, h, Some(f.health), |h| Msg::Filter(Change::Health(h))).text_size(tokens::FS_UI).width(Length::Fill),
-            text(hint).size(tokens::FS_META).style(style::text::muted)
+            kit_radio(name, h, Some(f.health), |h| Msg::Filter(Change::Health(h))).label_scale(Scale::Ui).width(Length::Fill),
+            label(hint, Scale::Meta).tone(Tone::Muted)
         ]);
     }
     ui::atoms::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
@@ -372,8 +371,8 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     .collect::<Vec<_>>()
     .join(" · ");
     let top = row![
-        input("Search files", &f.query).on_input(|q| Msg::Filter(Change::Query(q))).size(tokens::FS_BODY).line_height(text::LineHeight::default()).width(280).padding(8),
-        container(text(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" })).size(tokens::FS_SM).style(style::text::muted).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        input_lg("Search files", &f.query).on_input(|q| Msg::Filter(Change::Query(q))).width(280).padding(8),
+        container(label(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" }), Scale::Sm).tone(Tone::Muted).wrapping(Wrapping::None)).width(Length::Fill).clip(true),
         tip_below(
             btn_icon(icons, ui::Icon::Plus, "Add files", add_files.as_ref().map(|_| Msg::Add(super::adding::Msg::AddFiles)), ButtonKind::Primary),
             match &add_files { Some(t) => format!("Add files to {}", t.name), None if view.categories.is_empty() => "No categories yet".into(), None => "You cannot add to this category".into() },
@@ -393,7 +392,7 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     };
     let header = row(SortKey::ALL.map(|k| {
         let mark = if f.sort == k { if f.desc { " ▼" } else { " ▲" } } else { "" };
-        button_with(text(format!("{}{mark}", k.label().to_uppercase())).size(tokens::FS_META).font(fonts::SEMIBOLD), ButtonKind::Ghost)
+        button_with(label(format!("{}{mark}", k.label().to_uppercase()), Scale::Meta).weight(Weight::Semibold), ButtonKind::Ghost)
             .on_press(Msg::Filter(Change::Sort(k)))
             .padding(0)
             .width(Length::FillPortion(portion(k)))
@@ -403,19 +402,19 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     let mut table = column![header].spacing(tokens::S1);
     for l in &rows[range.clone()] {
         let cells = [
-            column![text(&l.name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong), text(l.tags.iter().take(3).map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")).size(tokens::FS_META).style(style::text::muted)].into(),
-            text(cats.get(l.category.as_str()).copied().unwrap_or("")).size(tokens::FS_UI).style(style::text::muted).into(),
-            text(format_bytes(l.size as f64)).size(tokens::FS_UI).into(),
-            text(l.seeders.to_string()).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(match Health::of(l) {
-                Health::Well => style::text::success,
-                Health::Needs => style::text::accent,
-                _ => style::text::danger,
+            column![label(&l.name, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong), label(l.tags.iter().take(3).map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "), Scale::Meta).tone(Tone::Muted)].into(),
+            label(cats.get(l.category.as_str()).copied().unwrap_or(""), Scale::Ui).tone(Tone::Muted).into(),
+            label(format_bytes(l.size as f64), Scale::Ui).into(),
+            label(l.seeders.to_string(), Scale::Ui).weight(Weight::Semibold).tone(match Health::of(l) {
+                Health::Well => Tone::Success,
+                Health::Needs => Tone::Accent,
+                _ => Tone::Danger,
             })
             .into(),
-            text(l.leechers.to_string()).size(tokens::FS_UI).into(),
-            text(l.completed.to_string()).size(tokens::FS_UI).into(),
-            text(date(l.added_ms)).size(tokens::FS_UI).style(style::text::muted).into(),
-            text(&l.lister_name).size(tokens::FS_UI).into(),
+            label(l.leechers.to_string(), Scale::Ui).into(),
+            label(l.completed.to_string(), Scale::Ui).into(),
+            label(date(l.added_ms), Scale::Ui).tone(Tone::Muted).into(),
+            label(&l.lister_name, Scale::Ui).into(),
         ];
         let cells: Vec<Element<'a, Msg>> = cells.into_iter().zip(SortKey::ALL).map(|(c, k): (Element<'a, Msg>, SortKey)| container(c).width(Length::FillPortion(portion(k))).into()).collect();
         table = table.push(
@@ -431,7 +430,7 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
             ""
         };
         if !note.is_empty() {
-            table = table.push(container(text(note).size(tokens::FS_BODY).style(style::text::muted)).center_x(Length::Fill).padding(tokens::S8));
+            table = table.push(container(label(note, Scale::Body).tone(Tone::Muted)).center_x(Length::Fill).padding(tokens::S8));
         } else {
             table = table.push(
                 container(btn_icon(icons, ui::Icon::Plus, "Create the first category", Some(Msg::Add(super::adding::Msg::NewCategory)), ButtonKind::Primary))
@@ -444,14 +443,14 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
         table = table.push(muted_compact(format!("{} more are locked until a member shares this server’s files key.", view.locked)));
     }
     let showing = if total == 0 { "Nothing to show".to_string() } else { format!("Showing {}–{} of {total}", range.start + 1, range.end) };
-    let mut pager = row![text(showing).size(tokens::FS_SM).style(style::text::muted).width(Length::Fill), muted_compact("Per page")].spacing(tokens::S2).align_y(Alignment::Center);
+    let mut pager = row![label(showing, Scale::Sm).tone(Tone::Muted).width(Length::Fill), muted_compact("Per page")].spacing(tokens::S2).align_y(Alignment::Center);
     for n in tracker::PAGE_SIZES {
-        pager = pager.push(button_with(text(n.to_string()).size(tokens::FS_SM), ButtonKind::Tab { selected: n == f.page_size }).on_press(Msg::Filter(Change::PageSize(n))).padding([4.0, tokens::S2]));
+        pager = pager.push(button_with(label(n.to_string(), Scale::Sm), ButtonKind::Tab { selected: n == f.page_size }).on_press(Msg::Filter(Change::PageSize(n))).padding([4.0, tokens::S2]));
     }
     pager = pager.push(ghost("Previous", (page > 1).then(|| Msg::Filter(Change::Page(page - 1)))));
     for n in tracker::page_numbers(page, pages) {
         pager = pager.push(match n {
-            Some(n) => Element::from(button_with(text(n.to_string()).size(tokens::FS_SM), ButtonKind::Tab { selected: n == page }).on_press(Msg::Filter(Change::Page(n))).padding([4.0, tokens::S2])),
+            Some(n) => Element::from(button_with(label(n.to_string(), Scale::Sm), ButtonKind::Tab { selected: n == page }).on_press(Msg::Filter(Change::Page(n))).padding([4.0, tokens::S2])),
             None => muted_compact("…").into(),
         });
     }
@@ -461,7 +460,7 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
 
 fn standing(view: &FilesView) -> Element<'_, Msg> {
     let s = &view.standing;
-    let mut col = column![overline_compact("Your standing"), text(tracker::level_label(view)).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong)].spacing(tokens::S3);
+    let mut col = column![overline_compact("Your standing"), label(tracker::level_label(view), Scale::Head).weight(Weight::Bold).tone(Tone::Strong)].spacing(tokens::S3);
     if let Some(next) = &s.next {
         let pct = (next.progress * 100.0).round();
         let need = if next.bytes_needed > 0 { format!("Seed {} more", format_bytes(next.bytes_needed as f64)) } else { "Enough bytes seeded".into() };
@@ -476,7 +475,7 @@ fn standing(view: &FilesView) -> Element<'_, Msg> {
     }
     let ratio = s.ratio.map_or("—".to_string(), |r| format!("{r:.2}"));
     for (k, v) in [("Ratio", ratio), ("Uploaded", format_bytes(s.uploaded as f64)), ("Downloaded", format_bytes(s.downloaded as f64)), ("Served", format!("{} members", s.served_members))] {
-        col = col.push(row![muted_compact(k), Space::new().width(Length::Fill), text(v).size(tokens::FS_UI).font(fonts::SEMIBOLD)]);
+        col = col.push(row![muted_compact(k), Space::new().width(Length::Fill), label(v, Scale::Ui).weight(Weight::Semibold)]);
     }
     let decay = if view.rules.decay_days > 0 { format!(", and credit fades after {} days without seeding", view.rules.decay_days) } else { String::new() };
     col = col.push(muted_compact(format!("Reputation comes from signed receipts that members send when they finish downloading from you. Each member counts once{decay}.")));
@@ -489,7 +488,7 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
     let crumb = row![ghost("← Files", Some(Msg::Filter(Change::Open(None)))), muted_compact("›"), muted_compact(category.map_or("", |c| c.name.as_str()))].spacing(tokens::S2).align_y(Alignment::Center);
     let tags = row(l.tags.iter().map(|t| ui::atoms::pill(format!("#{t}"), ui::Pill::Neutral))).spacing(tokens::S1);
     let info = column![
-        text(&l.name).size(tokens::FS_TITLE).font(fonts::BOLD).style(style::text::strong),
+        label(&l.name, Scale::Title).weight(Weight::Bold).tone(Tone::Strong),
         muted_compact(format!("{} · {} · Added {} by {}", l.kind, format_bytes(l.size as f64), date(l.added_ms), l.lister_name)),
         tags,
     ]
@@ -498,18 +497,18 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
     let mut side = column![].spacing(tokens::S1).align_x(Alignment::End);
     side = side.push(match l.local.as_str() {
         "downloaded" | "seeding" | "paused" => {
-            let label = match l.local.as_str() {
+            let status = match l.local.as_str() {
                 "downloaded" => "Downloaded",
                 "paused" => "Seeding paused",
                 _ if l.folder.is_some() => "You seed this folder",
                 _ => "You seed this file",
             };
-            text(label).size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::success).into()
+            label(status, Scale::Sm).weight(Weight::Semibold).tone(Tone::Success).into()
         }
         "downloading" => {
             let p = own.map_or(l.progress, |t| state.progress_of(t));
             let rate = own.filter(|t| t.rate_bps > 0).map(|t| format!(" · {}/s", format_bytes(t.rate_bps as f64))).unwrap_or_default();
-            text(format!("Downloading · {}%{rate}", (p * 100.0).round())).size(tokens::FS_SM).font(fonts::SEMIBOLD).into()
+            label(format!("Downloading · {}%{rate}", (p * 100.0).round()), Scale::Sm).weight(Weight::Semibold).into()
         }
         _ => primary(
             format!("Download · {}", format_bytes(l.size as f64)),
@@ -518,7 +517,7 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
     });
     side = side.push(muted_compact(format!("From {} {}", l.seeders, if l.seeders == 1 { "seeder" } else { "seeders" })));
     if let Some(over) = &l.over_limit {
-        side = side.push(text(over).size(tokens::FS_META).style(style::text::accent));
+        side = side.push(label(over, Scale::Meta).tone(Tone::Accent));
     }
     if l.size > RELEASED_LIMIT {
         side = side.push(muted_compact(OLDER_VERSIONS_NOTE));
@@ -528,10 +527,10 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
     }
     let mut page = column![crumb, row![info, side].spacing(tokens::S4)].spacing(tokens::S4).padding(tokens::S6);
     if let Some(d) = l.danger {
-        page = page.push(text(danger_text(d)).size(tokens::FS_SM).style(style::text::danger));
+        page = page.push(label(danger_text(d), Scale::Sm).tone(Tone::Danger));
     }
     if !l.description.is_empty() {
-        page = page.push(text(&l.description).size(tokens::FS_BODY));
+        page = page.push(label(&l.description, Scale::Body));
     }
     let fp = &l.fingerprint;
     let short_fp = if fp.len() > 12 { format!("b3:{}…{}", &fp[..6], &fp[fp.len() - 6..]) } else { format!("b3:{fp}") };
@@ -549,11 +548,11 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
         facts.insert(4, ("Linked folder", folder));
     }
     for (k, v) in facts {
-        page = page.push(row![container(muted_compact(k)).width(160), text(v).size(tokens::FS_UI).style(style::text::strong)]);
+        page = page.push(row![container(muted_compact(k)).width(160), label(v, Scale::Ui).tone(Tone::Strong)]);
     }
     page = page.push(column![
-        text(format!("Downloaded completely {} {}", l.completed, if l.completed == 1 { "time" } else { "times" })).size(tokens::FS_SM),
-        text(format!("First listed by {} · {}", l.lister_name, date(l.added_ms))).size(tokens::FS_SM),
+        label(format!("Downloaded completely {} {}", l.completed, if l.completed == 1 { "time" } else { "times" }), Scale::Sm),
+        label(format!("First listed by {} · {}", l.lister_name, date(l.added_ms)), Scale::Sm),
     ]);
     if !l.also_listed_by.is_empty() {
         page = page.push(muted_compact(format!("Also listed by {} (same file, merged)", l.also_listed_by.join(", "))));
@@ -569,12 +568,14 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
         page = page.push(local);
     }
     page = page.push(
-        container(column![
-            text("Every piece is checked against the file’s fingerprint as it arrives, so a bad seeder can’t slip in wrong bytes.").size(tokens::FS_SM),
-            text("Nothing is opened until the whole file is in and verified.").size(tokens::FS_SM),
-        ])
-        .padding(tokens::S4)
-        .style(style::container::card),
+        surface(
+            column![
+            label("Every piece is checked against the file’s fingerprint as it arrives, so a bad seeder can’t slip in wrong bytes.", Scale::Sm),
+            label("Nothing is opened until the whole file is in and verified.", Scale::Sm),
+            ],
+            Surface::Card,
+        )
+        .padding(tokens::S4),
     );
     ui::atoms::scroll(page).height(Length::Fill).into()
 }

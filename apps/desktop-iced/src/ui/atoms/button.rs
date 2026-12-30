@@ -58,6 +58,18 @@ pub fn button_with<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, kind: 
     button(content).style(move |t, s| style::button::style(Palette::of(t), kind, s))
 }
 
+/// A key to bind around any `content` (Push to Talk's key): the field fill and edge, accent text and edge while
+/// `waiting` for a key. The caller sets the padding, size and handler.
+pub fn key_bind_button<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, waiting: bool) -> button::Button<'a, M> {
+    button(content).style(style::button::key_bind(waiting))
+}
+
+/// A bordered option row around any `content` (Create Channel's Text and Voice): 8 px corners, a 1 px edge, the
+/// elevated fill while hovered. The caller sets the padding, size and handler.
+pub fn option_card<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>) -> button::Button<'a, M> {
+    button(content).style(style::button::option_card)
+}
+
 /// A round call control, `w` by `h`, with a 28 px glyph in the look's ink (`call-controls.tsx`, `incoming.tsx`).
 /// `None` draws it at half strength.
 pub fn round_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: Option<M>, look: Round, w: f32, h: f32) -> button::Button<'a, M> {

@@ -4,18 +4,19 @@
 //! [`State::panel`].
 
 use dissent_ui_model::people;
-use iced::widget::{column, container, pin, row, stack, text, Column, Space};
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, pin, row, stack, Column, Space};
 use iced::{Alignment, Color, Element, Length};
 
 use super::look::{banner, Ink, ProfileLook};
 use super::rows::{avatar, banner_background, short_tag};
 use super::{Act, Look, Msg, State};
 use crate::ui::atoms::button::IconButton;
-use crate::ui::atoms::{button_with, separator, ButtonKind, Round, ServerAvatar};
+use crate::ui::atoms::{button_with, label, lh, panel_name, separator, surface, ButtonKind, Round, Scale, ServerAvatar, Surface, Tone, Typeset, Weight};
 use crate::ui::icons::Icons;
 use crate::ui::organisms::right_column;
 use crate::ui::palette::{Palette, THEMED_TEXT};
-use crate::ui::{fonts, organisms::menu, style, tokens, AvatarSize, Icon, Placement};
+use crate::ui::{organisms::menu, tokens, AvatarSize, Icon, Placement};
 
 /// The banner's height (`h-[104px]`).
 const BANNER_H: f32 = 104.0;
@@ -34,9 +35,9 @@ pub enum Mutuals {
 
 /// A row of the open list: 32 px, a mark, the name, hover-tinted (`FriendList` / `MutualList`).
 fn list_row<'a>(mark: Element<'a, Msg>, name: &'a str, tail: Option<String>, ink: Ink) -> Element<'a, Msg> {
-    let mut r = row![mark, text(name).size(tokens::FS_SM).font(fonts::MEDIUM).color(ink.text).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
+    let mut r = row![mark, label(name, Scale::Sm).weight(Weight::Medium).tone(Tone::Color(ink.text)).wrapping(Wrapping::None).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
     if let Some(t) = tail {
-        r = r.push(text(t).size(tokens::FS_META).font(fonts::MONO).color(ink.muted));
+        r = r.push(label(t, Scale::Meta).weight(Weight::Mono).tone(Tone::Color(ink.muted)));
     }
     container(r).height(32).padding([0.0, tokens::S1]).align_y(Alignment::Center).width(Length::Fill).into()
 }
@@ -68,8 +69,8 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     let kit = look.kit;
     let p = *kit.palette();
     let Some(view) = state.profile(peer) else {
-        let band = container(Space::new()).width(Length::Fill).height(BANNER_H).style(style::container::background(banner_background(peer)));
-        let loading = container(text("Loading profile…").size(tokens::FS_SM).style(style::text::muted)).padding(tokens::S4);
+        let band = surface(Space::new(), Surface::Background(banner_background(peer))).width(Length::Fill).height(BANNER_H);
+        let loading = container(label("Loading profile…", Scale::Sm).tone(Tone::Muted)).padding(tokens::S4);
         return column![band, loading].into();
     };
     let shown = ProfileLook::of_user(view);
@@ -102,7 +103,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     // `ring-panel`: the ring is the panel's colour, or the themed card's.
     let ring = if colors.is_some() { ink.ring } else { p.panel };
     let pic = avatar(look.images, peer, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(ring);
-    let ringed = container(pic).padding(RING).style(style::container::patch_color(ring, 50.0));
+    let ringed = surface(pic, Surface::PatchColor(ring, 50.0)).padding(RING);
     let top = stack![
         column![banner(look.images, &shown, BANNER_H), Space::new().height(AVATAR + RING - OVER)],
         pin(container(corner).align_right(Length::Fill).padding(tokens::S2)).width(Length::Fill),
@@ -110,9 +111,9 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     ];
 
     let mut body = Column::new().padding(iced::Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S4, left: tokens::S4 }).height(Length::Fill);
-    body = body.push(text(view.display_name.as_str()).size(18).font(fonts::SEMIBOLD).line_height(text::LineHeight::Absolute(24.into())).color(ink.strong));
+    body = body.push(panel_name(view.display_name.as_str()).tone(Tone::Color(ink.strong)));
     body = body.push(
-        container(text(format!("{}·{}", view.display_name, short_tag(peer))).size(tokens::FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).color(ink.muted))
+        container(label(format!("{}·{}", view.display_name, short_tag(peer)), Scale::Sm).weight(Weight::Mono).line_height(lh(20.0)).tone(Tone::Color(ink.muted)))
             .padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }),
     );
     // `MutualSummary`: one muted line, the friends' faces and count, a dot, and the servers' count. Each count opens
@@ -120,8 +121,8 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     let open = state.panel_list;
     let toggle = move |which: Mutuals| Msg::PanelList(if open == Some(which) { None } else { Some(which) });
     let part = |s: String, msg: Option<Msg>| {
-        let label = text(s).size(tokens::FS_CAPTION).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
-        button_with(label, ButtonKind::Quiet { themed: ink.themed }).padding(0).on_press_maybe(msg)
+        let caption = label(s, Scale::Caption).weight(Weight::Medium).wrapping(Wrapping::None);
+        button_with(caption, ButtonKind::Quiet { themed: ink.themed }).padding(0).on_press_maybe(msg)
     };
     let mut social = row![].spacing(tokens::S2).align_y(Alignment::Center).height(24);
     if !view.mutual_friends.is_empty() {
@@ -132,7 +133,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
         .spacing(-4.0);
         social = social
             .push(row![faces, part(format!("{n} Mutual Friend{}", if n == 1 { "" } else { "s" }), Some(toggle(Mutuals::Friends)))].spacing(6).align_y(Alignment::Center))
-            .push(text("•").size(tokens::FS_CAPTION).color(p.faint));
+            .push(label("•", Scale::Caption).tone(Tone::Color(p.faint)));
     }
     let servers = view.mutual_communities.len();
     social = social.push(part(format!("{servers} Mutual Server{}", if servers == 1 { "" } else { "s" }), (servers > 0).then(|| toggle(Mutuals::Servers))));
@@ -156,11 +157,11 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
             .push(Space::new().height(tokens::S4))
             .push(separator())
             .push(Space::new().height(tokens::S4))
-            .push(text("Member Since").size(tokens::FS_META).font(fonts::SEMIBOLD).color(ink.strong))
-            .push(container(text(people::long_date(since, &chrono::Local)).size(tokens::FS_UI).color(ink.text)).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }));
+            .push(label("Member Since", Scale::Meta).weight(Weight::Semibold).tone(Tone::Color(ink.strong)))
+            .push(container(label(people::long_date(since, &chrono::Local), Scale::Ui).tone(Tone::Color(ink.text))).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }));
     }
     body = body.push(Space::new().height(Length::Fill));
-    let full = button_with(container(text("View Full Profile").size(tokens::FS_SM).font(fonts::MEDIUM)).center_x(Length::Fill).center_y(tokens::BTN_H), ButtonKind::Outline)
+    let full = button_with(container(label("View Full Profile", Scale::Sm).weight(Weight::Medium)).center_x(Length::Fill).center_y(tokens::BTN_H), ButtonKind::Outline)
         .width(Length::Fill)
         .height(tokens::BTN_H)
         .padding(0)
@@ -169,7 +170,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
 
     let content = column![top, body].height(Length::Fill);
     let themed: Element<'a, Msg> = match colors {
-        Some(_) => container(content).width(Length::Fill).height(Length::Fill).style(style::container::fixed(super::look::card_style(&p, colors, iced::Shadow::default()))).into(),
+        Some(_) => surface(content, Surface::Fixed(super::look::card_style(&p, colors, iced::Shadow::default()))).width(Length::Fill).height(Length::Fill).into(),
         None => content.into(),
     };
     // Not scrolled: the panel is short, and View Full Profile sits at the bottom (`mt-auto`).

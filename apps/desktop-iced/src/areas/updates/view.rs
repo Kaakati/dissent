@@ -8,10 +8,10 @@ use iced::widget::Column;
 use iced::{Element, Length};
 
 use super::{Msg, Phase, State};
-use crate::ui::atoms::{body_lg, btn, btn_icon, muted_lg, progress_lg, ButtonKind as B};
+use crate::ui::atoms::{body_lg, btn, btn_icon, muted_lg, progress_lg, ButtonKind as B, Typeset, Weight};
 use crate::ui::molecules::bullet_list;
 use crate::ui::organisms::{dialog, Layer};
-use crate::ui::{fonts, tokens, Icon, Kit};
+use crate::ui::{tokens, Icon, Kit};
 
 /// A block of the release notes, as the web UI's `ReleaseNotes` reads Markdown: "## …" lines are dropped (the dialog
 /// names the version), deeper headings become small headings, "- ", "* " and "• " lines become a bullet list, and
@@ -58,7 +58,7 @@ fn release_notes<'a>(info: &'a UpdateInfo) -> Element<'a, Msg> {
     let mut col = Column::new().spacing(tokens::S2);
     for block in notes(text_) {
         col = col.push(match block {
-            Block::Heading(h) => Element::from(body_lg(h).font(fonts::SEMIBOLD)),
+            Block::Heading(h) => Element::from(body_lg(h).weight(Weight::Semibold)),
             Block::Line(l) => body_lg(l).into(),
             Block::List(items) => bullet_list(items.into_iter().map(|item| body_lg(item).width(Length::Fill).into()).collect(), 22.0),
         });

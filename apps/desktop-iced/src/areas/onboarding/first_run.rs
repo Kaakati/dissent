@@ -9,17 +9,20 @@ use std::time::Duration;
 
 use dissent_app::Services;
 use dissent_core::{Engine, EngineEvent, MeView};
-use iced::widget::{button, column, container, responsive, row, text, text_editor, Space};
+use iced::widget::button::Button;
+use iced::widget::{column, container, responsive, row, text_editor, Space};
 use iced::{Alignment, Element, Length, Task};
 
 use super::{brand, callout};
 use crate::areas::files::os::{Pick, PickFn};
 use crate::areas::Cx;
 use crate::boot::Booted;
-use crate::ui::atoms::{button_with, field_checkbox, input, lh, text_area, tip, Avatar, AvatarSize, ButtonKind, TipPosition};
+use crate::ui::atoms::{
+    button_with, display, field_checkbox, hero, input_inline, input_mono, label, lead, lh, scroll, surface, text_area, tip, Avatar, AvatarSize, ButtonKind, LabelScale, Scale, Surface, TipPosition, Tone, Typeset, Weight,
+};
 use crate::ui::icons::Icon;
 use crate::ui::style::button::Button as B;
-use crate::ui::{atoms, fonts, organisms, style, templates, tokens, Palette};
+use crate::ui::{atoms, organisms, templates, tokens, Palette};
 
 /// How long a copied phrase stays on the clipboard.
 pub const CLEAR_AFTER: Duration = Duration::from_secs(60);
@@ -431,14 +434,9 @@ impl State {
         let left = column![
             brand(),
             Space::new().height(tokens::S4),
-            text("You are your key, not an account.").size(51).line_height(lh(60.0)).font(fonts::BOLD).style(style::text::strong),
-            container(
-                text("No sign-up, email or phone number. Your identity was just created on this device, and no company keeps a list of users.")
-                    .size(17)
-                    .line_height(lh(28.0))
-                    .style(style::text::muted)
-            )
-            .max_width(440),
+            hero("You are your key, not an account."),
+            container(lead("No sign-up, email or phone number. Your identity was just created on this device, and no company keeps a list of users."))
+                .max_width(440),
             Space::new().height(Length::Fill),
             column![
                 step("1", "Pick a display name", Step::Done),
@@ -461,16 +459,8 @@ impl State {
         // The React card is one row: avatar, name and tag, help text (`bg-panel px-s-5 py-s-4 gap-s-4`). Here the name
         // is an input that looks like the name line, and the avatar is the button that picks a picture.
         let name = column![
-            input("Set a display name later", &self.name)
-                .id(iced::widget::Id::new(NAME_ID))
-                .on_input(Msg::Name)
-                .size(17)
-                .line_height(lh(24.0))
-                .font(fonts::SEMIBOLD)
-                .padding([0.0, 0.0])
-                .width(Length::Fill)
-                .style(style::input::bare),
-            text(tag).size(tokens::FS_UI).line_height(lh(20.0)).font(fonts::MONO).style(style::text::muted),
+            input_inline("Set a display name later", &self.name).id(iced::widget::Id::new(NAME_ID)).on_input(Msg::Name).width(Length::Fill),
+            label(tag, Scale::Ui).line_height(lh(20.0)).weight(Weight::Mono).tone(Tone::Muted),
         ]
         .width(Length::Fill);
         let avatar = tip(
@@ -478,7 +468,7 @@ impl State {
             if self.picture_busy { "Saving…" } else { "Choose picture" },
             TipPosition::Top,
         );
-        let help = text("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.").size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::muted);
+        let help = label("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.", Scale::Ui).line_height(lh(20.0)).tone(Tone::Muted);
         // Where the help beside it would leave the name under `NAME_MIN`, the help moves under the name.
         let left_w = (width - PAGE_GAPS - RIGHT_MIN).clamp(0.0, LEFT_W);
         let card_inner = (width - PAGE_GAPS - left_w).min(RIGHT_MAX) - 2.0 * tokens::S5;
@@ -488,10 +478,7 @@ impl State {
         } else {
             row![avatar, column![name, help].spacing(tokens::S1).width(Length::Fill)].spacing(tokens::S4).align_y(Alignment::Center).into()
         };
-        let profile = container(card)
-        .padding([tokens::S4, tokens::S5])
-        .width(Length::Fill)
-        .style(style::container::card);
+        let profile = surface(card, Surface::Card).padding([tokens::S4, tokens::S5]).width(Length::Fill);
 
         // The phrase (`grid-cols-4 gap-2.5 rounded-lg bg-ink p-s-4`): 52 px cells on the sidebar surface, the number
         // right-aligned in 22 px, faint.
@@ -500,34 +487,34 @@ impl State {
         for (r, chunk) in words.chunks(4).enumerate() {
             grid = grid.push(
                 row(chunk.iter().enumerate().map(|(i, w)| {
-                    container(
+                    surface(
                         row![
-                            text(format!("{}", r * 4 + i + 1)).size(tokens::FS_CAPTION).font(fonts::MONO).style(style::text::faint).width(22).align_x(iced::alignment::Horizontal::Right),
-                            text(w).size(tokens::FS_BODY).font(fonts::MONO).style(style::text::strong),
+                            label(format!("{}", r * 4 + i + 1), Scale::Caption).weight(Weight::Mono).tone(Tone::Faint).width(22).align_x(iced::alignment::Horizontal::Right),
+                            label(w, Scale::Body).weight(Weight::Mono).tone(Tone::Strong),
                         ]
                         .spacing(tokens::S3)
                         .align_y(Alignment::Center),
+                        Surface::Patch(|p| p.sidebar, tokens::R2),
                     )
                     .padding([0.0, tokens::S4])
                     .height(52)
                     .center_y(52)
                     .width(Length::Fill)
-                    .style(style::container::patch(|p| p.sidebar, tokens::R2))
                     .into()
                 }))
                 .spacing(10),
             );
         }
-        let grid = container(grid).padding(tokens::S4).width(Length::Fill).style(style::container::patch(|p| p.ink, tokens::R2));
+        let grid = surface(grid, Surface::Patch(|p| p.ink, tokens::R2)).padding(tokens::S4).width(Length::Fill);
 
         // The actions (`gap-s-3`): the box and its label take the room left, then 44 px buttons.
-        let tall = |b: button::Button<'a, Msg>| b.padding([13.0, tokens::S5]);
+        let tall = |b: Button<'a, Msg>| b.padding([13.0, tokens::S5]);
         let mut actions = row![
             field_checkbox(self.saved)
                 .label("I wrote these words down somewhere safe")
                 .on_toggle(Msg::Saved)
                 .spacing(tokens::S3)
-                .text_size(tokens::FS_UI)
+                .label_scale(Scale::Ui)
                 .text_line_height(lh(20.0))
                 .width(Length::Fill),
             tall(atoms::btn_icon(icons, Icon::Copy, "Copy", (!words.is_empty()).then_some(Msg::Copy), B::Outline)),
@@ -541,29 +528,28 @@ impl State {
         actions = actions.push(atoms::btn("Continue", ready.then_some(Msg::Continue { guardians: false }), B::Primary).padding([13.0, tokens::S6]));
 
         let mut right = column![
-            text("Your recovery phrase").size(29).line_height(lh(38.0)).font(fonts::BOLD).style(style::text::strong),
-            text(format!("With these {} words you can restore yourself on a new computer. Nobody else holds a copy, so nobody can recover it for you.", words.len()))
-                .size(tokens::FS_BODY)
+            display("Your recovery phrase"),
+            label(format!("With these {} words you can restore yourself on a new computer. Nobody else holds a copy, so nobody can recover it for you.", words.len()), Scale::Body)
                 .line_height(lh(22.0))
-                .style(style::text::muted),
+                .tone(Tone::Muted),
             grid,
             callout(icons, true, "Anyone with these words controls your identity. Keep them offline and never share them."),
             actions,
         ]
         .spacing(tokens::S6);
         if let Some(e) = &self.error {
-            right = right.push(text(e).size(tokens::FS_UI).style(style::text::danger));
+            right = right.push(label(e, Scale::Ui).tone(Tone::Danger));
         }
-        let body = |t: &'a str| text(t).size(tokens::FS_BODY).line_height(lh(22.0));
+        let body = |t: &'a str| label(t, Scale::Body).line_height(lh(22.0));
         // `text-accent-text hover:underline`.
         let link = |t: &'a str, m: Msg| {
             button_with(body(t), ButtonKind::TextAccent).on_press(m).padding(0)
         };
         right = right.push(
             row![
-                body("Already have an identity?").style(style::text::muted),
+                body("Already have an identity?").tone(Tone::Muted),
                 link("Restore from a recovery phrase", Msg::OpenRestore),
-                body("or").style(style::text::muted),
+                body("or").tone(Tone::Muted),
                 link("link this computer to it", Msg::OpenLink),
             ]
             .spacing(tokens::S1)
@@ -572,13 +558,10 @@ impl State {
         // The right side (`items-center gap-s-6 py-[60px] bg-chat`): the profile card and the phrase column, each at most
         // 960 px wide, centred.
         let right = column![profile, right].spacing(tokens::S6).max_width(RIGHT_MAX);
-        let right = container(iced::widget::scrollable(container(right).center_x(Length::Fill).padding([60.0, 0.0])).direction(style::scroll::thin()).style(style::scroll::default))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(style::container::section(|p| p.chat));
+        let right = surface(scroll(container(right).center_x(Length::Fill).padding([60.0, 0.0])), Surface::Section(|p| p.chat)).width(Length::Fill).height(Length::Fill);
         // `grid-cols-[640px_minmax(0,1fr)] gap-s-2 bg-rail p-s-2`.
-        let left = container(left).width(left_w).height(Length::Fill).style(style::container::section(|p| p.sidebar));
-        container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(style::container::patch(|p| p.rail, 0.0)).into()
+        let left = surface(left, Surface::Section(|p| p.sidebar)).width(left_w).height(Length::Fill);
+        surface(row![left, right].spacing(tokens::S2), Surface::Patch(|p| p.rail, 0.0)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).into()
     }
 
     pub fn view<'a>(&'a self, _cx: &Cx<'a>) -> Element<'a, Msg> {
@@ -599,7 +582,7 @@ impl State {
                         text_area(phrase).placeholder("24 recovery words, separated by spaces").on_action(Msg::RestoreEdit),
                     );
                 if let Some(e) = error {
-                    d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
+                    d = d.push(label(e, Scale::Sm).tone(Tone::Danger));
                 }
                 let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Restore", (!busy).then_some(Msg::Restore), B::Primary));
                 vec![organisms::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
@@ -608,15 +591,15 @@ impl State {
                 let mut d = organisms::dialog("Link to an existing identity")
                     .description("Makes this computer a new device of an identity you already have. Its current, new identity is replaced.")
                     .close(icons, Msg::CloseDialog)
-                    .push(text("On a device that has your identity, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant.").size(tokens::FS_UI).line_height(lh(20.0)));
+                    .push(label("On a device that has your identity, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant.", Scale::Ui).line_height(lh(20.0)));
                 d = match code {
-                    None => d.push(text("Making a link code…").size(tokens::FS_SM).style(style::text::muted)),
-                    Some(Err(e)) => d.push(text(e).size(tokens::FS_SM).style(style::text::danger)),
-                    Some(Ok(c)) => d.push(atoms::input::<Msg>("", c).font(fonts::MONO).size(tokens::FS_META)),
+                    None => d.push(label("Making a link code…", Scale::Sm).tone(Tone::Muted)),
+                    Some(Err(e)) => d.push(label(e, Scale::Sm).tone(Tone::Danger)),
+                    Some(Ok(c)) => d.push(input_mono::<Msg>("", c)),
                 };
                 d = d.push(atoms::input("Paste the grant here", grant).on_input(Msg::Grant).on_submit(Msg::FinishLink));
                 if let Some(e) = error {
-                    d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
+                    d = d.push(label(e, Scale::Sm).tone(Tone::Danger));
                 }
                 let ready = !busy && matches!(code, Some(Ok(_))) && !grant.trim().is_empty();
                 let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Finish linking", ready.then_some(Msg::FinishLink), B::Primary));
@@ -649,21 +632,18 @@ enum Step {
 
 /// One step of the list (`Step` in `onboarding.tsx`): 48 px, the 28 px dot (green and empty when done, accent with the
 /// number when current, a 2 px faint ring when to do), the label 16 px; the current row is selected and semibold.
-fn step<'a>(n: &'a str, label: &'a str, state: Step) -> Element<'a, Msg> {
+fn step<'a>(n: &'a str, name: &'a str, state: Step) -> Element<'a, Msg> {
     let ink: fn(&Palette) -> iced::Color = if state == Step::Todo { |p| p.muted } else { |p| p.on_accent };
-    let number = text(if state == Step::Done { "" } else { n }).size(tokens::FS_CAPTION).font(fonts::BOLD).style(style::text::of(ink));
-    let dot = container(number).center(28);
-    let dot: Element<'a, Msg> = match state {
-        Step::Done => dot.style(style::container::patch(|p| p.success, 14.0)).into(),
-        Step::Current => dot.style(style::container::patch(|p| p.accent, 14.0)).into(),
-        Step::Todo => dot.style(style::container::hoop(|p| p.faint, 2.0, 14.0)).into(),
+    let number = label(if state == Step::Done { "" } else { n }, Scale::Caption).weight(Weight::Bold).tone(Tone::Of(ink));
+    let look = match state {
+        Step::Done => Surface::Patch(|p| p.success, 14.0),
+        Step::Current => Surface::Patch(|p| p.accent, 14.0),
+        Step::Todo => Surface::Hoop(|p| p.faint, 2.0, 14.0),
     };
+    let dot = surface(number, look).center(28);
     let current = state == Step::Current;
-    let label = text(label).size(tokens::FS_BODY).line_height(lh(22.0)).font(if current { fonts::SEMIBOLD } else { fonts::MEDIUM }).style(if current { style::text::strong } else { style::text::muted });
-    let line = container(row![dot, label].spacing(14).align_y(Alignment::Center)).padding([0.0, tokens::S3]).height(48).center_y(48).width(Length::Fill);
-    if current {
-        line.style(style::container::patch(|p| p.selected, tokens::R2)).into()
-    } else {
-        line.into()
-    }
+    let name = label(name, Scale::Body).line_height(lh(22.0)).weight(if current { Weight::Semibold } else { Weight::Medium }).tone(if current { Tone::Strong } else { Tone::Muted });
+    let content = row![dot, name].spacing(14).align_y(Alignment::Center);
+    let line = if current { surface(content, Surface::Patch(|p| p.selected, tokens::R2)) } else { container(content) };
+    line.padding([0.0, tokens::S3]).height(48).center_y(48).width(Length::Fill).into()
 }

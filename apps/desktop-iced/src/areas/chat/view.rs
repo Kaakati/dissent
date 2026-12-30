@@ -16,8 +16,8 @@ use dissent_ui_model::mentions::MentionRef;
 use dissent_ui_model::time::{clock_label, head_stamp_label, Locale};
 use dissent_ui_model::typing::{typing_parts, Part};
 use dissent_ui_model::ui_prefs::Density;
-use iced::widget::text::LineHeight;
-use iced::widget::{column, container, image, lazy, mouse_area, pin, row, scrollable, stack, text, Column, Row as IRow, Space};
+use iced::widget::text::{LineHeight, Wrapping};
+use iced::widget::{column, container, image, lazy, mouse_area, pin, row, stack, Column, Row as IRow, Space};
 use iced::{border, Alignment, Color, Element, Length, Padding};
 
 use super::attachments::Look;
@@ -26,14 +26,14 @@ use super::overhang::Overhang;
 use super::rich::{self, Link, OnLink};
 use super::target::Target;
 use super::{attachments, composer, composer_id, edit_id, invite, Msg, PlaceInfo, State};
-use crate::ui::atoms::{self, button_with, ButtonKind, IconButton, Round, TipPosition};
+use crate::ui::atoms::{self, button_with, emoji as emoji_text, italic, label, rich_at, run, run_in, scroll, scroll_x, surface, ButtonKind, IconButton, Round, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::atoms::avatar::hue_of;
 use crate::ui::palette::oklch;
 use crate::ui::organisms::menu::{self, Entry, Item as MenuItem};
 use crate::ui::molecules::{avatar_group, empty_state, labelled_rule, search_field, Face};
 use crate::ui::palette::hex_color;
 use crate::ui::organisms::popover;
-use crate::ui::{fonts, style, Align, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Icons, Kit, Mode, Palette, Pill, Placement, Side};
+use crate::ui::{Align, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Icons, Kit, Mode, Palette, Pill, Placement, Side};
 
 /// `--msg-gutter`, `--msg-right`: the avatar column and the room kept right of the text for the hover bar.
 const GUTTER: f32 = 72.0;
@@ -64,8 +64,8 @@ fn icon_button<'a>(icons: &Icons, icon: Icon, msg: Msg) -> iced::widget::Button<
 }
 
 /// A 1 px rule, a bar or a tint in a colour of the look.
-fn fill(c: Color) -> impl Fn(&iced::Theme) -> container::Style {
-    style::container::block(c, 0.0)
+fn fill(c: Color) -> Surface {
+    Surface::Block(c, 0.0)
 }
 
 /// A row's padding above and below (`chat.css`: `--msg-pad`, and `--msg-group-gap` above the first message of a
@@ -141,7 +141,7 @@ impl<'a> Faces<'a> {
 /// The pane with no app around it: what [`State::view`] shows, and what the screenshot tests render.
 pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Element<'a, Msg> {
     let Some(target) = state.open() else {
-        return container(text("Pick a conversation").style(style::text::muted)).center(Length::Fill).into();
+        return container(label("Pick a conversation", Scale::Body).tone(Tone::Muted)).center(Length::Fill).into();
     };
     let p = kit.palette();
     let place = state.place();
@@ -153,7 +153,7 @@ pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Element<'
     if let Some(e) = state.error() {
         main = main.push(
             container(
-                row![text(e.to_string()).size(14).style(style::text::danger).width(Length::Fill), icon_button(&kit.icons, Icon::X, Msg::DismissError)]
+                row![label(e.to_string(), Scale::Ui).tone(Tone::Danger).width(Length::Fill), icon_button(&kit.icons, Icon::X, Msg::DismissError)]
                     .align_y(Alignment::Center),
             )
             .padding([6, 16]),
@@ -165,12 +165,12 @@ pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Element<'
     main = main.push(timeline(state, target, faces, kit));
     main = main.push(typing_line(state));
     main = main.push(composer_view(state, target, place, kit));
-    let base: Element<'a, Msg> = container(main).style(style::container::fixed(style::container::surface(p, p.chat))).width(Length::Fill).height(Length::Fill).into();
+    let base: Element<'a, Msg> = surface(main, Surface::Tinted(p.chat)).width(Length::Fill).height(Length::Fill).into();
     if !state.dropping {
         return base;
     }
-    let hint = container(text("Drop files to attach them").size(19).font(fonts::SEMIBOLD).style(style::text::strong)).padding(24).style(style::container::dialog);
-    stack![base, container(hint).center(Length::Fill).style(style::container::scrim)].into()
+    let hint = surface(label("Drop files to attach them", Scale::Head).weight(Weight::Semibold).tone(Tone::Strong), Surface::Dialog).padding(24);
+    stack![base, surface(hint, Surface::Scrim).center(Length::Fill)].into()
 }
 
 /// The pane's header alone, for the shell to span over the pane and the right column; `None` when `chrome` hides it
@@ -191,7 +191,7 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
     let place = faces.place;
     let p = kit.palette();
     let title = place.map_or("", |p| p.title.as_str());
-    let name = text(title.to_string()).size(16).line_height(LineHeight::Absolute(19.0.into())).font(fonts::SEMIBOLD).color(p.text_strong);
+    let name = label(title.to_string(), Scale::Body).line_height(LineHeight::Absolute(19.0.into())).weight(Weight::Semibold).color(p.text_strong);
     let mut head = IRow::new().spacing(8).align_y(Alignment::Center);
     match target {
         Target::Channel { .. } => head = head.push(kit.icons.themed(Icon::Hash, 24.0, |p| p.muted)).push(name),
@@ -202,8 +202,8 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
             head = head
                 .push(pair(members, faces))
                 .push(name)
-                .push(text(format!("{n} member{}", if n == 1 { "" } else { "s" })).size(11).color(p.muted))
-                .push(container(text("Members only").size(11).font(fonts::SEMIBOLD)).padding([3, 8]).style(style::container::pill_of(Pill::Success)));
+                .push(label(format!("{n} member{}", if n == 1 { "" } else { "s" }), Scale::Meta).color(p.muted))
+                .push(surface(label("Members only", Scale::Meta).weight(Weight::Semibold), Surface::Pill(Pill::Success)).padding([3, 8]));
         }
     }
     let mut tools = IRow::new().spacing(4).align_y(Alignment::Center);
@@ -258,22 +258,22 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
         .align_y(Alignment::Center)
         .height(55)
         .padding(Padding { left: 16.0, right: 8.0, ..Padding::ZERO });
-    column![bar, container(Space::new()).width(Length::Fill).height(1).style(fill(p.border))].into()
+    column![bar, surface(Space::new(), fill(p.border)).width(Length::Fill).height(1)].into()
 }
 
 fn pins<'a>(state: &'a State, place: Option<&'a PlaceInfo>) -> Element<'a, Msg> {
     let ids = place.map_or(&[][..], |p| p.pinned.as_slice());
-    let mut col = Column::new().spacing(4).push(text("Pinned messages").size(12).font(fonts::SEMIBOLD).style(style::text::muted));
+    let mut col = Column::new().spacing(4).push(label("Pinned messages", Scale::Caption).weight(Weight::Semibold).tone(Tone::Muted));
     if ids.is_empty() {
-        col = col.push(text("No pinned messages").size(14).style(style::text::muted));
+        col = col.push(label("No pinned messages", Scale::Ui).tone(Tone::Muted));
     }
     for id in ids {
         let shown = state.find(id).map_or_else(|| "A message from further back".to_string(), |m| m.text.chars().take(120).collect());
         let place = state.open().map(Target::place);
         let jump = place.map(|place| Msg::JumpTo(links::MessageLink { place, message_id: id.clone() }));
-        col = col.push(button_with(text(shown).size(14), ButtonKind::Ghost).width(Length::Fill).on_press_maybe(jump));
+        col = col.push(button_with(label(shown, Scale::Ui), ButtonKind::Ghost).width(Length::Fill).on_press_maybe(jump));
     }
-    container(container(col).padding(12).width(Length::Fill).style(style::container::menu)).padding([8, 16]).into()
+    container(surface(col, Surface::Menu).padding(12).width(Length::Fill)).padding([8, 16]).into()
 }
 
 /// Everything a message body's look depends on, as `lazy`'s dependency.
@@ -294,11 +294,11 @@ fn welcome<'a>(target: &'a Target, faces: Faces<'a>, kit: &'a Kit) -> Element<'a
     let place = faces.place;
     let p = kit.palette();
     let title = place.map_or("", |p| p.title.as_str());
-    let h2 = |s: String| text(s).size(23).line_height(LineHeight::Absolute(30.0.into())).font(fonts::BOLD).color(p.text_strong);
-    let muted = |s: String| text(s).size(16).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted);
+    let h2 = |s: String| label(s, Scale::Title).line_height(LineHeight::Absolute(30.0.into())).weight(Weight::Bold).color(p.text_strong);
+    let muted = |s: String| label(s, Scale::Body).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted);
     let col = match target {
         Target::Channel { .. } => column![
-            container(kit.icons.themed(Icon::Hash, 36.0, |p| p.text_strong)).center(68).style(style::container::block(p.elevated, 34.0)),
+            surface(kit.icons.themed(Icon::Hash, 36.0, |p| p.text_strong), Surface::Block(p.elevated, 34.0)).center(68),
             Space::new().height(12),
             h2(format!("Welcome to #{title}!")),
             Space::new().height(4),
@@ -308,14 +308,14 @@ fn welcome<'a>(target: &'a Target, faces: Faces<'a>, kit: &'a Kit) -> Element<'a
             faces.avatar(peer, title).size(AvatarSize::Xl),
             Space::new().height(12),
             h2(title.to_string()),
-            text(format!("{title}·{}", dissent_ui_model::people::short_address(peer))).size(16).font(fonts::MONO).color(p.muted),
+            label(format!("{title}·{}", dissent_ui_model::people::short_address(peer)), Scale::Body).weight(Weight::Mono).color(p.muted),
             Space::new().height(4),
             muted("This conversation goes straight between your devices. Nobody in between keeps a copy.".into()),
         ],
         Target::Group { .. } => {
             let members = place.map_or(&[][..], |p| p.group.as_slice());
             let faces = IRow::with_children(members.iter().map(|(id, name)| {
-                container(faces.avatar(id, name).custom_px(56.0, 17.0)).padding(4).style(style::container::block(p.chat, 32.0)).into()
+                surface(faces.avatar(id, name).custom_px(56.0, 17.0), Surface::Block(p.chat, 32.0)).padding(4).into()
             }))
             .spacing(-20.0);
             column![
@@ -334,7 +334,7 @@ fn timeline<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, kit: &'a
     let place = faces.place;
     let Some(tl) = state.timeline() else { return Column::new().height(Length::Fill).into() };
     if !tl.loaded() {
-        return container(text("Loading messages…").style(style::text::muted)).center(Length::Fill).into();
+        return container(label("Loading messages…", Scale::Body).tone(Tone::Muted)).center(Length::Fill).into();
     }
     let all: Vec<&Item> = tl.items.iter().chain(tl.sending.iter()).collect();
     let names: Vec<&str> = all.iter().map(|m| place.map_or(m.author_name.as_str(), |p| p.name_of(m))).collect();
@@ -362,13 +362,13 @@ fn timeline<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, kit: &'a
     let mut children: Vec<Element<'a, Msg>> = Vec::with_capacity(rows.len() + 3);
     if tl.older.is_some() {
         children.push(
-            container(row![kit.icons.themed(Icon::Loader2, 16.0, |p| p.muted), text("Loading older messages").size(11).style(style::text::muted)].spacing(8).align_y(Alignment::Center))
+            container(row![kit.icons.themed(Icon::Loader2, 16.0, |p| p.muted), label("Loading older messages", Scale::Meta).tone(Tone::Muted)].spacing(8).align_y(Alignment::Center))
                 .center_x(Length::Fill)
                 .padding([8, 0])
                 .into(),
         );
     } else if tl.capped && !tl.history_start {
-        children.push(container(text(format!("Showing the newest {HISTORY_CAP} messages.")).size(11).style(style::text::faint)).center_x(Length::Fill).padding([8, 0]).into());
+        children.push(container(label(format!("Showing the newest {HISTORY_CAP} messages."), Scale::Meta).tone(Tone::Faint)).center_x(Length::Fill).padding([8, 0]).into());
     }
     if tl.history_start && !searching {
         children.push(welcome(target, faces, kit));
@@ -386,7 +386,7 @@ fn timeline<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, kit: &'a
             Row::NewMessages { .. } => divider("New messages".into(), p.accent_text, p.accent_text, Padding { top: 8.0, right: 16.0, bottom: 8.0, left: 16.0 }),
             Row::Notice { index } | Row::System { index } => {
                 let m = all[index_of[index]];
-                container(text(m.notice.clone().unwrap_or_else(|| m.text.clone())).size(13).style(style::text::muted))
+                container(label(m.notice.clone().unwrap_or_else(|| m.text.clone()), Scale::Sm).tone(Tone::Muted))
                     .padding(Padding { top: 6.0, right: MSG_RIGHT, bottom: 6.0, left: gutter_w(state.density()) })
                     .into()
             }
@@ -406,12 +406,11 @@ fn timeline<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, kit: &'a
     // the list is only as tall as its rows, at the bottom of the space.
     // `direction` before `anchor_bottom`: setting the direction replaces the scrollbar, anchor and all, and an
     // unanchored list opens at its oldest message and reads its offsets from the top.
-    let list = scrollable(column)
+    // `scroll` sets the direction (and the kit's look) first.
+    let list = scroll(column)
         .id(state.list.clone())
-        .direction(style::scroll::thin())
         .anchor_bottom()
         .on_scroll(Msg::Scrolled)
-        .style(style::scroll::default)
         .height(Length::Shrink)
         .width(Length::Fill);
     container(list).height(Length::Fill).width(Length::Fill).align_bottom(Length::Fill).into()
@@ -440,23 +439,23 @@ fn gutter_w(density: Density) -> f32 {
 fn reply_line<'a>(r: &'a dissent_core::ReplyPreview, here: &links::MessagePlace, gutter: f32, faces: Faces<'a>, p: &'static Palette) -> Element<'a, Msg> {
     let missing = r.text.is_none() || r.locked;
     let connector = stack![
-        pin(container(Space::new()).width(32).height(2).style(fill(p.border_strong))).x(36).y(11),
-        pin(container(Space::new()).width(2).height(13).style(fill(p.border_strong))).x(36).y(11),
+        pin(surface(Space::new(), fill(p.border_strong)).width(32).height(2)).x(36).y(11),
+        pin(surface(Space::new(), fill(p.border_strong)).width(2).height(13)).x(36).y(11),
     ]
     .width(gutter)
     .height(24);
     let mut line = IRow::new().spacing(6).align_y(Alignment::Center).push(connector);
     if missing {
         let why = if r.locked { "Original message is encrypted" } else { "Original message was deleted" };
-        line = line.push(text(why).size(13).font(iced::Font { style: iced::font::Style::Italic, ..fonts::MEDIUM }).color(p.muted));
+        line = line.push(italic(why, Scale::Sm, Weight::Medium).color(p.muted));
     } else {
         let seed = if r.author.is_empty() { r.author_name.as_str() } else { r.author.as_str() };
         let who = if r.author_name.is_empty() { "unknown".to_string() } else { r.author_name.clone() };
         let snippet: String = r.text.as_deref().map(dissent_ui_model::markdown::markdown_plain).unwrap_or_default().lines().next().unwrap_or("").to_string();
         line = line
             .push(faces.avatar(seed, &r.author_name).size(AvatarSize::Xs))
-            .push(text(who).size(13).font(fonts::MEDIUM).color(p.text).wrapping(text::Wrapping::None))
-            .push(text(snippet).size(13).font(fonts::MEDIUM).color(p.muted).wrapping(text::Wrapping::None));
+            .push(label(who, Scale::Sm).weight(Weight::Medium).color(p.text).wrapping(Wrapping::None))
+            .push(label(snippet, Scale::Sm).weight(Weight::Medium).color(p.muted).wrapping(Wrapping::None));
     }
     let jump = (!r.id.is_empty()).then(|| Msg::JumpTo(links::MessageLink { place: here.clone(), message_id: r.id.clone() }));
     button_with(container(line).height(22).clip(true), ButtonKind::Bare).padding(Padding { bottom: 2.0, ..Padding::ZERO }).width(Length::Fill).on_press_maybe(jump).into()
@@ -502,9 +501,9 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
                     .line_height(LineHeight::default())
                     .height(Length::Shrink),
                 row![
-                    button_with(text("Save").size(13).font(fonts::SEMIBOLD), ButtonKind::Primary).padding([7, 12]).on_press(Msg::EditKey(composer::Key2::Send)),
-                    button_with(text("Cancel").size(13).font(fonts::SEMIBOLD), ButtonKind::Outline).padding([7, 12]).on_press(Msg::EditKey(composer::Key2::Escape)),
-                    text("Enter to save · Esc to cancel").size(11).style(style::text::faint),
+                    button_with(label("Save", Scale::Sm).weight(Weight::Semibold), ButtonKind::Primary).padding([7, 12]).on_press(Msg::EditKey(composer::Key2::Send)),
+                    button_with(label("Cancel", Scale::Sm).weight(Weight::Semibold), ButtonKind::Outline).padding([7, 12]).on_press(Msg::EditKey(composer::Key2::Escape)),
+                    label("Enter to save · Esc to cancel", Scale::Meta).tone(Tone::Faint),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -526,7 +525,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
         container(avatar).padding(Padding { left: 16.0, ..Padding::ZERO }).into()
     } else if hovered {
         let right = if density == Density::Compact { 8.0 } else { 16.0 };
-        container(text(clock_label(m.ms as i64, &chrono::Local, Locale::EnUs)).size(10).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).wrapping(text::Wrapping::None))
+        container(label(clock_label(m.ms as i64, &chrono::Local, Locale::EnUs), Scale::Tiny).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).wrapping(Wrapping::None))
             .align_right(Length::Fill)
             .padding(Padding { right, ..Padding::ZERO })
             .into()
@@ -536,7 +535,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     let mention = m.mentions_me || m.mentions_everyone;
     let mut line = IRow::new();
     let gutter_left = if mention {
-        line = line.push(container(Space::new()).width(3).height(Length::Fill).style(fill(p.accent)));
+        line = line.push(surface(Space::new(), fill(p.accent)).width(3).height(Length::Fill));
         gutter - 3.0
     } else {
         gutter
@@ -561,7 +560,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     };
     // The toolbar stays while its reaction picker is open: the picker floats from its button.
     let bar = ((hovered || menu_open || picker_open) && real && editing.is_none()).then(|| toolbar(state, place, m, kit));
-    let row_el = Overhang::new(container(inner).width(Length::Fill).style(style::container::fixed(style::container::surface(p, bg))), bar, 16.0, -16.0);
+    let row_el = Overhang::new(surface(inner, Surface::Tinted(bg)).width(Length::Fill), bar, 16.0, -16.0);
     let id = m.id.clone();
     let right = m.id.clone();
     let with_menu: Element<'a, Msg> = if real {
@@ -596,8 +595,8 @@ pub fn saved_row<'a>(m: &'a Item, name: &'a str, kit: &'a Kit, images: Option<&'
 fn head<'a>(m: &Item, name: &str, p: &'static Palette) -> Element<'a, Msg> {
     let who = if name.is_empty() { "unknown".to_string() } else { name.to_string() };
     row![
-        text(who).size(16).line_height(LineHeight::Absolute(LH_BODY.into())).font(fonts::MEDIUM).color(author_color(&m.author)).wrapping(text::Wrapping::None),
-        text(head_stamp_label(m.ms as i64, &chrono::Local, Locale::EnUs)).size(12).color(p.muted).wrapping(text::Wrapping::None),
+        label(who, Scale::Body).line_height(LineHeight::Absolute(LH_BODY.into())).weight(Weight::Medium).color(author_color(&m.author)).wrapping(Wrapping::None),
+        label(head_stamp_label(m.ms as i64, &chrono::Local, Locale::EnUs), Scale::Caption).color(p.muted).wrapping(Wrapping::None),
     ]
     .spacing(6)
     .align_y(Alignment::Center)
@@ -618,13 +617,12 @@ fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictu
         col = col.push(head(m, name, p));
     }
     let faint = faint(m);
-    let italic = iced::Font { style: iced::font::Style::Italic, ..fonts::SANS };
     let files = !m.attachments.is_empty() && !m.deleted;
     let content: Option<Element<'static, Msg>> = if m.deleted {
-        Some(text("message deleted").size(16).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).font(italic).into())
+        Some(italic("message deleted", Scale::Body, Weight::Regular).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).into())
     } else if m.locked {
         let why = if m.before_join { "🔒 Sent before you joined" } else { "🔒 This message is waiting for a key" };
-        Some(text(why).size(16).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).into())
+        Some(label(why, Scale::Body).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).into())
     } else if m.text.is_empty() {
         // A file-only message has no empty text line.
         (!files).then(|| Space::new().height(LH_BODY).into())
@@ -638,7 +636,7 @@ fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictu
     };
     if let Some(content) = content {
         if m.edited && !m.deleted {
-            col = col.push(column![content, text("(edited)").size(11).color(p.muted)]);
+            col = col.push(column![content, label("(edited)", Scale::Meta).color(p.muted)]);
         } else {
             col = col.push(content);
         }
@@ -667,15 +665,15 @@ fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictu
 fn embed(m: &Item, e: &super::item::Preview, pics: &super::pictures::Pictures, p: &'static Palette) -> Element<'static, Msg> {
     let mut c = Column::new().spacing(8);
     if !e.site.is_empty() {
-        c = c.push(text(e.site.clone()).size(11).color(p.text));
+        c = c.push(label(e.site.clone(), Scale::Meta).color(p.text));
     }
     c = c.push(
-        button_with(text(e.title.clone()).size(16).line_height(LineHeight::Absolute(LH_BODY.into())).font(fonts::SEMIBOLD).color(p.link), ButtonKind::Bare)
+        button_with(label(e.title.clone(), Scale::Body).line_height(LineHeight::Absolute(LH_BODY.into())).weight(Weight::Semibold).color(p.link), ButtonKind::Bare)
             .padding(0)
             .on_press(Msg::Link(m.id.clone(), Link::Url(e.url.clone()))),
     );
     if let Some(d) = &e.description {
-        c = c.push(text(d.clone()).size(14).line_height(LineHeight::Absolute(20.0.into())).color(p.text));
+        c = c.push(label(d.clone(), Scale::Ui).line_height(LineHeight::Absolute(20.0.into())).color(p.text));
     }
     if let Some(h) = e.image.as_ref().and_then(|path| pics.get(&super::pictures::Source::Sealed(path.into()))) {
         c = c.push(container(iced::widget::image(h.clone()).content_fit(iced::ContentFit::ScaleDown).border_radius(4)).max_width(400));
@@ -685,16 +683,16 @@ fn embed(m: &Item, e: &super::item::Preview, pics: &super::pictures::Pictures, p
         .as_deref()
         .and_then(|t| u32::from_str_radix(t.trim_start_matches('#'), 16).ok())
         .map_or(p.border, hex_color);
-    container(
+    surface(
         row![
-            container(Space::new()).width(4).height(Length::Fill).style(fill(accent)),
+            surface(Space::new(), fill(accent)).width(4).height(Length::Fill),
             container(c).padding(Padding { top: 12.0, right: 16.0, bottom: 16.0, left: 12.0 }).width(Length::Fill),
         ]
         .height(Length::Shrink),
+        Surface::Block(p.sidebar, 4.0),
     )
     .max_width(432)
     .clip(true)
-    .style(style::container::block(p.sidebar, 4.0))
     .into()
 }
 
@@ -711,15 +709,14 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images
         for l in links::message_links(&m.text) {
             any = true;
             col = col.push(
-                button_with(row![kit.icons.themed(Icon::ArrowRight, 14.0, |p| p.link), text("Jump to message").size(13).style(style::text::link)].spacing(6).align_y(Alignment::Center), ButtonKind::Outline)
+                button_with(row![kit.icons.themed(Icon::ArrowRight, 14.0, |p| p.link), label("Jump to message", Scale::Sm).tone(Tone::Link)].spacing(6).align_y(Alignment::Center), ButtonKind::Outline)
                     .padding([2, 6])
                     .on_press(Msg::JumpTo(l)),
             );
         }
     }
-    let italic = iced::Font { style: iced::font::Style::Italic, ..fonts::SANS };
-    let note = |icon: Icon, label: String, color: Color| -> IRow<'a, Msg> {
-        row![kit.icons.view(icon, 16.0, color), text(label).size(11).line_height(LineHeight::Absolute(16.0.into())).font(italic).color(color)]
+    let note = |icon: Icon, line: String, color: Color| -> IRow<'a, Msg> {
+        row![kit.icons.view(icon, 16.0, color), italic(line, Scale::Meta, Weight::Regular).line_height(LineHeight::Absolute(16.0.into())).color(color)]
             .spacing(4)
             .align_y(Alignment::Center)
     };
@@ -729,23 +726,23 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images
         let reason = m.failed_reason.as_deref().map_or_else(|| "Not delivered.".to_string(), |r| format!("Not delivered: {r}."));
         let mut r = note(Icon::CircleAlert, reason, p.danger_text);
         if m.retryable {
-            r = r.push(button_with(text("Retry").size(11), ButtonKind::Link).padding(0).on_press(Msg::Retry(m.id.clone())));
+            r = r.push(button_with(label("Retry", Scale::Meta), ButtonKind::Link).padding(0).on_press(Msg::Retry(m.id.clone())));
         }
         col = col.push(r);
     } else if m.delivery == "queued" {
         any = true;
-        let label = match state.open() {
+        let line = match state.open() {
             Some(Target::Dm { .. }) => format!("{} is offline. Dissent will deliver this when they're back.", state.place().map_or("They", |p| p.title.as_str())),
             _ => "Waiting for a member to come online".to_string(),
         };
-        col = col.push(note(Icon::Clock, label, p.muted));
+        col = col.push(note(Icon::Clock, line, p.muted));
     }
     if !m.reactions.is_empty() && !m.deleted {
         any = true;
         let mut r = IRow::new().spacing(4).align_y(Alignment::Center);
         for re in &m.reactions {
             let mine = re.me;
-            let chip = button_with(row![text(re.emoji.clone()).size(15), text(re.count.to_string()).size(13).font(fonts::MEDIUM)].spacing(6).align_y(Alignment::Center), ButtonKind::Reaction { mine })
+            let chip = button_with(row![emoji_text(re.emoji.clone(), 15.0), label(re.count.to_string(), Scale::Sm).weight(Weight::Medium)].spacing(6).align_y(Alignment::Center), ButtonKind::Reaction { mine })
                 .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 6.0 })
                 .height(24)
                 .on_press(Msg::React(m.id.clone(), re.emoji.clone()));
@@ -787,7 +784,7 @@ fn toolbar<'a>(state: &'a State, place: Option<&'a PlaceInfo>, m: &'a Item, kit:
     }
     let more = icon_button(&kit.icons, Icon::Ellipsis, Msg::OpenMenu(m.id.clone(), None));
     r = r.push(menu::dropdown(more, state.button_menu_for(&m.id), &kit.icons, Placement::BELOW, Msg::MenuNav));
-    let bar = container(r).padding(1).style(style::container::toolbar);
+    let bar = surface(r, Surface::Toolbar).padding(1);
     // The bar keeps its row hovered when the pointer moves onto the part of it over the row above.
     mouse_area(bar).on_enter(Msg::Hover(Some(m.id.clone()))).into()
 }
@@ -830,14 +827,14 @@ fn picker<'a>(state: &'a State, pick: impl Fn(String) -> Msg, kit: &'a Kit) -> E
     for chunk in found.chunks(8) {
         let mut r = IRow::new();
         for e in chunk {
-            r = r.push(button_with(container(text(*e).size(21)).center(36), ButtonKind::Icon).padding(0).width(36).height(36).on_press(pick((*e).to_string())));
+            r = r.push(button_with(container(emoji_text(*e, 21.0)).center(36), ButtonKind::Icon).padding(0).width(36).height(36).on_press(pick((*e).to_string())));
         }
         grid = grid.push(r);
     }
     if found.is_empty() {
-        grid = grid.push(container(text("No emoji found").size(13).style(style::text::muted)).padding(8));
+        grid = grid.push(container(label("No emoji found", Scale::Sm).tone(Tone::Muted)).padding(8));
     }
-    container(
+    surface(
         column![
             row![
                 atoms::input("Search emoji", &state.picker_query).on_input(Msg::PickerQuery).size(13).line_height(LineHeight::default()).padding([7, 8]),
@@ -845,14 +842,14 @@ fn picker<'a>(state: &'a State, pick: impl Fn(String) -> Msg, kit: &'a Kit) -> E
             ]
             .spacing(4)
             .align_y(Alignment::Center),
-            scrollable(grid).height(Length::Shrink).direction(style::scroll::thin()).style(style::scroll::default),
+            scroll(grid).height(Length::Shrink),
         ]
         .spacing(8),
+        Surface::Menu,
     )
     .padding(8)
     .width(304)
     .max_height(340)
-    .style(style::container::menu)
     .into()
 }
 
@@ -865,11 +862,11 @@ fn typing_line<'a>(state: &'a State) -> Element<'a, Msg> {
         let spans: Vec<iced::widget::text::Span<'static, (), iced::Font>> = typing_parts(names)
             .into_iter()
             .map(|p| match p {
-                Part::Text(t) => iced::widget::span(t),
-                Part::Name(n) => iced::widget::span(n).font(fonts::SEMIBOLD),
+                Part::Text(t) => run(t),
+                Part::Name(n) => run_in(n, Weight::Semibold),
             })
             .collect();
-        let line = iced::widget::rich_text(spans).size(11).style(style::text::muted).on_link_click(|_: ()| -> Msg { unreachable!("typing names have no links") });
+        let line = rich_at(spans, Scale::Meta).tone(Tone::Muted).on_link_click(|_: ()| -> Msg { unreachable!("typing names have no links") });
         r = r.push(row![dot(), dot(), dot()].spacing(3)).push(line);
     }
     container(r).height(20).padding([0, 16]).align_y(Alignment::Center).into()
@@ -885,26 +882,28 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
     if let Some(list) = &c.mention {
         let mut rows = Column::new();
         for (i, cand) in list.rows.iter().enumerate() {
-            let mut label = row![text(cand.label.clone()).size(14)].spacing(6).align_y(Alignment::Center);
+            let mut who = row![label(cand.label.clone(), Scale::Ui)].spacing(6).align_y(Alignment::Center);
             if let Some(h) = &cand.handle {
-                label = label.push(text(format!("@{h}")).size(12).style(style::text::faint));
+                who = who.push(label(format!("@{h}"), Scale::Caption).tone(Tone::Faint));
             }
             let selected = i == list.selected;
-            rows = rows.push(button_with(label, ButtonKind::MenuRow { highlighted: selected, danger: false }).width(Length::Fill).padding([6, 8]).on_press(Msg::PickMention(i)));
+            rows = rows.push(button_with(who, ButtonKind::MenuRow { highlighted: selected, danger: false }).width(Length::Fill).padding([6, 8]).on_press(Msg::PickMention(i)));
         }
-        stack_col = stack_col.push(container(container(rows).padding(6).style(style::container::menu)).padding(Padding { bottom: 8.0, ..Padding::ZERO }));
+        stack_col = stack_col.push(container(surface(rows, Surface::Menu).padding(6)).padding(Padding { bottom: 8.0, ..Padding::ZERO }));
     }
     if let Some(r) = &c.reply {
         let spans: Vec<iced::widget::text::Span<'static, (), iced::Font>> =
-            vec![iced::widget::span("Replying to "), iced::widget::span(r.author_name.clone()).font(fonts::SEMIBOLD).color(p.text)];
-        let label = iced::widget::rich_text(spans).size(13).color(p.muted).on_link_click(|_: ()| -> Msg { unreachable!("no links") });
+            vec![run("Replying to "), run_in(r.author_name.clone(), Weight::Semibold).color(p.text)];
+        let line = rich_at(spans, Scale::Sm).color(p.muted).on_link_click(|_: ()| -> Msg { unreachable!("no links") });
         let radius = top_radius;
         stack_col = stack_col.push(
-            container(row![container(label).width(Length::Fill), icon_button(&kit.icons, Icon::X, Msg::CancelReply)].align_y(Alignment::Center))
-                .height(32)
-                .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 16.0 })
-                .align_y(Alignment::Center)
-                .style(style::container::outlined(p.input, radius, p.input_border)),
+            surface(
+                row![container(line).width(Length::Fill), icon_button(&kit.icons, Icon::X, Msg::CancelReply)].align_y(Alignment::Center),
+                Surface::OutlinedCorners(p.input, radius, p.input_border),
+            )
+            .height(32)
+            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 16.0 })
+            .align_y(Alignment::Center),
         );
     }
     if !c.staged.is_empty() {
@@ -913,12 +912,12 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         for (i, f) in c.staged.iter().enumerate() {
             chips = chips.push(attachments::chip(f, limit, i, look));
         }
-        let mut staged = column![scrollable(chips).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new().width(4).scroller_width(4))).style(style::scroll::default)].spacing(4);
+        let mut staged = column![scroll_x(chips, 4.0)].spacing(4);
         if c.staged.iter().any(|f| f.size.is_some_and(|s| s > dissent_ui_model::format::RELEASED_LIMIT)) {
-            staged = staged.push(text(dissent_ui_model::format::OLDER_VERSIONS_NOTE).size(11).style(style::text::faint));
+            staged = staged.push(label(dissent_ui_model::format::OLDER_VERSIONS_NOTE, Scale::Meta).tone(Tone::Faint));
         }
         let radius = if c.reply.is_some() { border::Radius::from(0.0) } else { top_radius };
-        stack_col = stack_col.push(container(staged).padding([8, 12]).width(Length::Fill).style(style::container::patch_color(p.elevated, radius)));
+        stack_col = stack_col.push(surface(staged, Surface::PatchCorners(p.elevated, radius)).padding([8, 12]).width(Length::Fill));
     }
     let placeholder = match target {
         Target::Channel { .. } => format!("Message #{}", place.map_or("", |p| p.title.as_str())),
@@ -926,7 +925,7 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         Target::Group { .. } => format!("Message {}", place.map_or("", |p| p.title.as_str())),
     };
     let escape = c.mention.is_some() || c.reply.is_some();
-    let editor = atoms::text_area(&c.content)
+    let editor = atoms::text_area_bare(&c.content)
         .id(composer_id())
         .placeholder(placeholder)
         .on_action(Msg::Edit)
@@ -937,15 +936,14 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         .height(Length::Shrink)
         // The editor's height limits apply to its text, inside the padding: one 22 px line and 11 px above and below
         // make the 44 px field.
-        .max_height(160.0 - 22.0)
-        .style(style::input::composer);
+        .max_height(160.0 - 22.0);
     let lg = |icon: Icon, msg: Msg| icon_btn(&kit.icons, icon, 24.0, msg);
     let send = IconButton::new(&kit.icons, Icon::SendHorizontal, ButtonKind::AccentIcon)
         .glyph_ink(&kit.icons, Icon::SendHorizontal, 24.0)
         .on_press(Msg::Key(composer::Key2::Send))
         .into_button();
     let radius = if has_top { border::Radius { top_left: 0.0, top_right: 0.0, bottom_right: 8.0, bottom_left: 8.0 } } else { border::Radius::from(8.0) };
-    let field = container(
+    let field = surface(
         row![
             container(lg(Icon::Plus, Msg::Attach)).padding([6, 0]),
             editor,
@@ -960,15 +958,15 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
             container(send).padding([6, 0]),
         ]
         .align_y(Alignment::End),
+        Surface::OutlinedCorners(p.input, radius, p.input_border),
     )
     .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 12.0 })
-    .width(Length::Fill)
-    .style(style::container::outlined(p.input, radius, p.input_border));
+    .width(Length::Fill);
     stack_col = stack_col.push(field);
     if let Some(left) = state.slowmode_left(super::now_ms()) {
-        stack_col = stack_col.push(container(text(format!("Slowmode: you can send again in {left} s")).size(11).style(style::text::faint)).padding([4, 4]));
+        stack_col = stack_col.push(container(label(format!("Slowmode: you can send again in {left} s"), Scale::Meta).tone(Tone::Faint)).padding([4, 4]));
     } else if let Some(s) = place.map(|p| p.slowmode_s).filter(|s| *s > 0) {
-        stack_col = stack_col.push(container(text(format!("Slowmode is on: one message every {s} s")).size(11).style(style::text::faint)).padding([4, 4]));
+        stack_col = stack_col.push(container(label(format!("Slowmode is on: one message every {s} s"), Scale::Meta).tone(Tone::Faint)).padding([4, 4]));
     }
     container(stack_col).padding(Padding { top: 0.0, right: 8.0, bottom: 8.0, left: 8.0 }).into()
 }

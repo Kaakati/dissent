@@ -6,7 +6,7 @@ use dissent_ui_model::disclaimer::{self, Block};
 use dissent_ui_model::format::{self, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
 use dissent_ui_model::settings::{self as rules, IpChoice, METER_BARS, SCALE_MAX, SCALE_MIN};
 use dissent_ui_model::ui_prefs::{Density, Look, NotifyContent, UiPrefs, FONT_SCALES, VOLUME_STEP};
-use iced::widget::{column, container, row, text, Column, Row, Space};
+use iced::widget::{column, container, row, Column, Row, Space};
 use iced::{Alignment, Element, Length};
 
 use super::parts::{self, btn, check, field, heading, hint, line, list, list_row, radio_row, radio_with, select, Kind, Part};
@@ -15,13 +15,16 @@ use crate::areas::Cx;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::organisms::Layer;
 use crate::ui::atoms::avatar::DECORATION_SCALE;
-use crate::ui::atoms::{button_with, decoration_art, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
+use crate::ui::atoms::{
+    address_mono, button_with, decoration_art, gradient, input, input_settings_search, key_bind_button, label, lh, rich_at, run, segment, slider as level_slider, slider_over_meter, surface, swatch, swatch_box, tile, tip, ButtonKind, Scale, Surface,
+    SwatchEdge, TipPosition, Tone, Typeset, Weight,
+};
 use crate::ui::molecules::{bullet_list_with, Bullets, NavRow};
 use crate::ui::palette::{hex_color, rgb8};
 use crate::ui::templates::settings_window;
-use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
+use crate::ui::tokens::{ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
 use crate::ui::decorations::Art;
-use crate::ui::{fonts, organisms, style, templates, Avatar, AvatarSize, Kit};
+use crate::ui::{organisms, templates, Avatar, AvatarSize, Kit};
 
 /// The disclaimer shipped with the app, shown read-only from About.
 pub const DISCLAIMER: &str = include_str!("../../../../../DISCLAIMER.md");
@@ -31,7 +34,7 @@ type E<'a> = Element<'a, Msg>;
 pub fn view<'a>(s: &'a State, cx: &Cx<'a>, kit: &'a Kit) -> E<'a> {
     let icons = &kit.icons;
     let Some(page) = s.page() else { return Space::new().into() };
-    let title = text(page.label()).size(FS_TITLE).line_height(lh(30.0)).font(fonts::BOLD).style(style::text::strong);
+    let title = label(page.label(), Scale::Title).line_height(lh(30.0)).weight(Weight::Bold).tone(Tone::Strong);
     let base = settings_window(icons, nav(s, page, icons), title.into(), page_view(s, page, cx, icons), Msg::Close);
     let mut layers: Vec<Layer<'a, Msg>> = Vec::new();
     if s.disclaimer_open() {
@@ -45,14 +48,14 @@ pub fn view<'a>(s: &'a State, cx: &Cx<'a>, kit: &'a Kit) -> E<'a> {
 
 /// The search field and the section rows (`bg-rail border-white/[0.06]` search, 36 px rows).
 fn nav<'a>(s: &'a State, page: Page, icons: &Icons) -> Column<'a, Msg> {
-    let search = input("Search", s.query()).on_input(Msg::Search).padding([0.0, S3]).size(FS_SM).line_height(lh(40.0)).style(style::input::settings_search);
+    let search = input_settings_search("Search", s.query()).on_input(Msg::Search);
     let mut col = Column::new().push(search).push(Space::new().height(S3));
     col = col.push(
-        container(text("YOU").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted)).height(32).padding([0.0, 10.0]).align_y(Alignment::Center),
+        container(label("YOU", Scale::Meta).weight(Weight::Semibold).tone(Tone::Muted)).height(32).padding([0.0, 10.0]).align_y(Alignment::Center),
     );
     let found = super::matching(s.query());
     if found.is_empty() {
-        col = col.push(container(text("No matching settings").size(FS_BODY).style(style::text::muted)).padding([0.0, 10.0]));
+        col = col.push(container(label("No matching settings", Scale::Body).tone(Tone::Muted)).padding([0.0, 10.0]));
     }
     for p in found {
         let on = p == page;
@@ -87,7 +90,7 @@ fn end<'a>(e: E<'a>) -> E<'a> {
 
 /// The heading some pages repeat under the title (`<h2 className="mb-s-2 text-head font-bold">`).
 fn page_heading<'a>(title: &'a str) -> E<'a> {
-    container(text(title).size(FS_HEAD).line_height(text::LineHeight::Absolute(24.into())).font(fonts::BOLD).style(style::text::strong))
+    container(label(title, Scale::Head).line_height(lh(24.0)).weight(Weight::Bold).tone(Tone::Strong))
         .padding(iced::Padding { bottom: S2, ..Default::default() })
         .into()
 }
@@ -169,7 +172,7 @@ fn account_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     }
     let mut banner_col = column![grid].spacing(S3).max_width(440);
     if me.banner.is_some() || me.banner_preset.is_some() {
-        let remove = button_with(text("Remove Banner").size(FS_UI).font(fonts::MEDIUM).style(style::text::danger), ButtonKind::Link)
+        let remove = button_with(label("Remove Banner", Scale::Ui).weight(Weight::Medium).tone(Tone::Danger), ButtonKind::Link)
             .padding(0)
             .on_press_maybe((!busy).then(|| am(account::Msg::ClearBanner)));
         banner_col = banner_col.push(remove);
@@ -180,9 +183,9 @@ fn account_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     // The profile colours: each picker under its label (the native app types the colour beside its swatch).
     let saved = me.theme.as_ref().map(|t| (t.primary, t.accent));
     let draft = &a.theme;
-    let picker = |label: &'a str, hex: &'a str, on: fn(String) -> account::Msg| -> E<'a> {
+    let picker = |name: &'a str, hex: &'a str, on: fn(String) -> account::Msg| -> E<'a> {
         column![
-            text(label).size(FS_SM).font(fonts::MEDIUM).style(style::text::body),
+            label(name, Scale::Sm).weight(Weight::Medium).tone(Tone::Body),
             row![
                 colour_swatch(dissent_ui_model::profile_theme::from_hex(hex)),
                 container(field("#rrggbb", hex, Some(move |v| Msg::Account(on(v))), None)).width(112),
@@ -286,7 +289,7 @@ fn handle_rows<'a>(a: &'a account::State, h: &'a dissent_app::website_handles::S
             }
             buttons.push(btn(icons, Some(Icon::Trash2), "Remove", Kind::Secondary, Some(Msg::Ask(super::Ask::RemoveHandle))));
             vec![
-                row![icons.themed(Icon::AtSign, ICON_SM, |p| p.text_strong), text(handle).size(FS_BODY).font(fonts::SEMIBOLD)]
+                row![icons.themed(Icon::AtSign, ICON_SM, |p| p.text_strong), label(handle, Scale::Body).weight(Weight::Semibold)]
                     .spacing(S1)
                     .align_y(Alignment::Center)
                     .into(),
@@ -308,25 +311,25 @@ fn handle_rows<'a>(a: &'a account::State, h: &'a dissent_app::website_handles::S
     }
 }
 
-fn record_row<'a>(icons: &Icons, label: &'static str, value: &'a str) -> E<'a> {
+fn record_row<'a>(icons: &Icons, name: &'static str, value: &'a str) -> E<'a> {
     row![
-        container(text(label).size(FS_SM).style(style::text::muted)).width(56),
+        container(label(name, Scale::Sm).tone(Tone::Muted)).width(56),
         parts::code(value),
-        parts::icon_btn(icons, Icon::Copy, label, Some(Msg::Account(account::Msg::Copy { what: label, value: value.to_string() }))),
+        parts::icon_btn(icons, Icon::Copy, name, Some(Msg::Account(account::Msg::Copy { what: name, value: value.to_string() }))),
     ]
     .spacing(S2)
     .align_y(Alignment::Center)
     .into()
 }
 
-fn address_row<'a>(icons: &Icons, label: &'static str, full: String) -> E<'a> {
+fn address_row<'a>(icons: &Icons, name: &'static str, full: String) -> E<'a> {
     let short = dissent_ui_model::people::short_address(&full);
     let shown = if short.is_empty() { "—".to_string() } else { short };
-    let copy = (!full.is_empty()).then(|| Msg::Account(account::Msg::Copy { what: label, value: full.clone() }));
+    let copy = (!full.is_empty()).then(|| Msg::Account(account::Msg::Copy { what: name, value: full.clone() }));
     row![
-        text(label).size(FS_BODY).style(style::text::muted),
-        text(shown).size(15).font(fonts::MONO).style(style::text::strong),
-        parts::icon_btn(icons, Icon::Copy, label, copy),
+        label(name, Scale::Body).tone(Tone::Muted),
+        address_mono(shown),
+        parts::icon_btn(icons, Icon::Copy, name, copy),
     ]
     .spacing(S2)
     .align_y(Alignment::Center)
@@ -350,7 +353,7 @@ fn deco_tile<'a>(icons: &Icons, face: DecoFace<'_>, on: bool, name: &'a str, pre
     let face: E<'a> = match face {
         DecoFace::Glyph(i) => icons.themed(i, ICON, |p| p.muted).into(),
         DecoFace::Art(Some(art), _) => decoration_art(art, DECO_TILE_ART, false),
-        DecoFace::Art(None, Some(n)) => text(n.to_string()).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).into(),
+        DecoFace::Art(None, Some(n)) => label(n.to_string(), Scale::Sm).weight(Weight::Semibold).tone(Tone::Muted).into(),
         DecoFace::Art(None, None) => Space::new().into(),
     };
     tip(tile(face, on).width(DECO_TILE).height(DECO_TILE).on_press_maybe(press), name, TipPosition::Top)
@@ -360,7 +363,7 @@ fn deco_tile<'a>(icons: &Icons, face: DecoFace<'_>, on: bool, name: &'a str, pre
 fn banner_upload_tile<'a>(icons: &Icons, picture: Option<&iced::widget::image::Handle>, on: bool, press: Option<Msg>) -> E<'a> {
     let face: E<'a> = match picture {
         Some(h) => iced::widget::image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Cover).border_radius(R2).into(),
-        None => column![icons.themed(Icon::Image, ICON_SM, |p| p.muted), text("Upload Image").size(FS_META).font(fonts::MEDIUM)]
+        None => column![icons.themed(Icon::Image, ICON_SM, |p| p.muted), label("Upload Image", Scale::Meta).weight(Weight::Medium)]
             .spacing(2)
             .align_x(Alignment::Center)
             .into(),
@@ -397,7 +400,7 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
     ));
     col = col.push(
         row![
-            container(text(format!("GUARDIANS — {} OF {}", r.guardians.len(), rules::MAX_GUARDIANS)).size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted))
+            container(label(format!("GUARDIANS — {} OF {}", r.guardians.len(), rules::MAX_GUARDIANS), Scale::Meta).weight(Weight::Semibold).tone(Tone::Muted))
                 .padding(iced::Padding { top: S2, ..Default::default() })
                 .width(Length::Fill),
             btn(icons, Some(Icon::UserPlus), "Add guardian", Kind::Outline, Some(rm(R::TogglePicker))),
@@ -418,7 +421,7 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
                 }
             }
         };
-        col = col.push(container(inner).padding(S2).width(Length::Fill).style(style::container::patch(|p| p.sidebar, R2)));
+        col = col.push(surface(inner, Surface::Patch(|p| p.sidebar, R2)).padding(S2).width(Length::Fill));
     }
     let rows: Vec<E<'a>> = r
         .guardians
@@ -426,14 +429,14 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
         .map(|g| {
             let short = dissent_ui_model::people::short_address(&account::user_address(&g.root_id));
             let who = column![
-                text(g.display_name.as_str()).size(FS_BODY).style(style::text::strong),
-                text(format!("·{short}")).size(FS_META).font(fonts::MONO).style(style::text::muted),
+                label(g.display_name.as_str(), Scale::Body).tone(Tone::Strong),
+                label(format!("·{short}"), Scale::Meta).weight(Weight::Mono).tone(Tone::Muted),
             ]
             .width(Length::Fill);
             let line = row![
                 Avatar::new(&g.root_id, &g.display_name).size(AvatarSize::Md),
                 who,
-                text(rules::shared_label(g.shared)).size(FS_UI).style(style::text::muted),
+                label(rules::shared_label(g.shared), Scale::Ui).tone(Tone::Muted),
                 parts::icon_btn(icons, Icon::X, "Remove guardian", Some(rm(R::Remove(g.root_id.clone())))),
             ]
             .spacing(S3)
@@ -441,7 +444,7 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
             container(line).padding([0.0, S2]).height(56).align_y(Alignment::Center).into()
         })
         .collect();
-    col = col.push(container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(style::container::panel_row));
+    col = col.push(surface(Column::with_children(rows).spacing(2), Surface::PanelRow).padding(S2).width(Length::Fill));
     let count = r.guardians.len().max(1);
     let choices: Vec<E<'a>> = (1..=count)
         .map(|n| {
@@ -456,18 +459,17 @@ fn recovery_page<'a>(r: &'a pages::Recovery, icons: &'a Icons) -> E<'a> {
         vec![Row::with_children(choices).spacing(S2).wrap().into(), parts::para(rules::threshold_hint(r.threshold, r.guardians.len()))],
     ));
     col = col.push(
-        container(
+        surface(
             row![
                 container(icons.themed(Icon::KeyRound, ICON_SM, |p| p.accent_text)).padding(iced::Padding { top: 2.0, ..Default::default() }),
-                text("Saving signs this list with your key and shares it with your devices. To recover, open Recover account on a new device and send the link it shows to your guardians.")
-                    .size(FS_UI)
-                    .style(style::text::muted),
+                label("Saving signs this list with your key and shares it with your devices. To recover, open Recover account on a new device and send the link it shows to your guardians.", Scale::Ui)
+                    .tone(Tone::Muted),
             ]
             .spacing(S3),
+            Surface::PanelRow,
         )
         .padding([14.0, S4])
-        .width(Length::Fill)
-        .style(style::container::panel_row),
+        .width(Length::Fill),
     );
     col = col.push(gap());
     col = col.push(parts::block(
@@ -515,8 +517,8 @@ fn devices_page<'a>(d: &'a devices::State, cx: &Cx<'a>, icons: &'a Icons) -> E<'
                 .iter()
                 .map(|v| {
                     let mut r = row![column![
-                        text(v.name.as_str()).size(FS_BODY).style(style::text::strong),
-                        text(devices::seen_line(v)).size(FS_META).style(style::text::muted),
+                        label(v.name.as_str(), Scale::Body).tone(Tone::Strong),
+                        label(devices::seen_line(v), Scale::Meta).tone(Tone::Muted),
                     ]
                     .width(Length::Fill)]
                     .spacing(S3)
@@ -527,7 +529,7 @@ fn devices_page<'a>(d: &'a devices::State, cx: &Cx<'a>, icons: &'a Icons) -> E<'
                     container(r).padding([0.0, S2]).height(56).align_y(Alignment::Center).into()
                 })
                 .collect();
-            container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(style::container::panel_row).into()
+            surface(Column::with_children(rows).spacing(2), Surface::PanelRow).padding(S2).width(Length::Fill).into()
         }
     };
     let has = cx.services.is_some();
@@ -882,10 +884,10 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     let db = if v.running { v.db } else { rules::SILENT_DB };
     let lit = rules::lit_bars(db);
     let bars = (0..METER_BARS).map(|i| {
-        let bar = if i < lit { style::container::patch(|p| p.success, 1) } else { style::container::patch(|p| p.input_border, 1) };
-        container(Space::new()).width(Length::Fill).height(22).style(bar).into()
+        let bar = if i < lit { Surface::Patch(|p| p.success, 1.0) } else { Surface::Patch(|p| p.input_border, 1.0) };
+        surface(Space::new(), bar).width(Length::Fill).height(22).into()
     });
-    let test = button_with(container(text(if v.testing { "Stop Mic Test" } else { "Mic Test" }).size(FS_UI).font(fonts::SEMIBOLD)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
+    let test = button_with(container(label(if v.testing { "Stop Mic Test" } else { "Mic Test" }, Scale::Ui).weight(Weight::Semibold)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
         .height(36)
         .padding([0.0, S4])
         .on_press_maybe(v.running.then(|| vm(V::ToggleTest)));
@@ -905,7 +907,7 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     }
     parts_list.push(Part::Choices("Input Profile", profile));
 
-    let inline = |label: &'a str, sel: E<'a>| -> E<'a> { row![text(label).size(FS_BODY).style(style::text::strong), sel].spacing(S3).height(32).align_y(Alignment::Center).into() };
+    let inline = |name: &'a str, sel: E<'a>| -> E<'a> { row![label(name, Scale::Body).tone(Tone::Strong), sel].spacing(S3).height(32).align_y(Alignment::Center).into() };
     if set.profile == Profile::Custom {
         let noise = if set.noise_suppression == NoiseMode::Standard { "Standard" } else { "None" };
         parts_list.push(Part::Block(
@@ -947,16 +949,16 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     let lit = (rules::level_position(db) * 100.0).round() as u16;
     let mut level = Row::new().width(Length::Fill).height(Length::Fill);
     if lit > 0 {
-        level = level.push(container(Space::new()).width(Length::FillPortion(lit)).height(Length::Fill).style(style::container::patch(|p| p.success, 0)));
+        level = level.push(surface(Space::new(), Surface::Patch(|p| p.success, 0.0)).width(Length::FillPortion(lit)).height(Length::Fill));
     }
     if lit < 100 {
         level = level.push(Space::new().width(Length::FillPortion(100 - lit)));
     }
-    let track = container(level).height(8).width(Length::Fill).clip(true).style(style::container::level_track);
+    let track = surface(level, Surface::LevelTrack).height(8).width(Length::Fill).clip(true);
     let sens_slider = if auto {
-        level_slider(SCALE_MIN..=SCALE_MAX, shown, |_| Msg::Dismiss).style(style::slider::over_meter)
+        slider_over_meter(SCALE_MIN..=SCALE_MAX, shown, |_| Msg::Dismiss)
     } else {
-        level_slider(SCALE_MIN..=SCALE_MAX, set.threshold_db.round(), |x| Msg::Voice(V::Threshold(x))).step(1.0f32).style(style::slider::over_meter)
+        slider_over_meter(SCALE_MIN..=SCALE_MAX, set.threshold_db.round(), |x| Msg::Voice(V::Threshold(x))).step(1.0f32)
     };
     let meter = iced::widget::stack![container(track).height(32).center_y(32), container(sens_slider).height(32).center_y(32)].height(32);
     parts_list.push(Part::Block(
@@ -965,8 +967,8 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
             check("Automatically Adjust Input Sensitivity", auto, true, |on| Msg::Voice(V::AutoSensitivity(on))),
             meter.into(),
             row![
-                text(rules::sensitivity_note(auto)).size(FS_META).style(style::text::muted).width(Length::Fill),
-                text(format!("{shown} dB")).size(FS_META).font(fonts::MONO).style(style::text::strong),
+                label(rules::sensitivity_note(auto), Scale::Meta).tone(Tone::Muted).width(Length::Fill),
+                label(format!("{shown} dB"), Scale::Meta).weight(Weight::Mono).tone(Tone::Strong),
             ]
             .spacing(S3)
             .into(),
@@ -976,12 +978,11 @@ fn voice_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     let mut ptt = vec![check("Push to Talk", set.push_to_talk, true, |on| Msg::Voice(V::PushToTalk(on)))];
     if set.push_to_talk {
         let binding = v.binding;
-        let label = if binding { "Press a key (Esc cancels)".to_string() } else { rules::key_label(set.ptt_key.as_deref()) };
+        let key = if binding { "Press a key (Esc cancels)".to_string() } else { rules::key_label(set.ptt_key.as_deref()) };
         ptt.push(
-            button_with(container(text(label).size(FS_UI).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Bare)
+            key_bind_button(container(label(key, Scale::Ui).weight(Weight::Medium)).height(Length::Fill).align_y(Alignment::Center), binding)
                 .height(32)
                 .padding([0.0, S3])
-                .style(style::button::key_bind(binding))
                 .on_press(vm(if binding { V::BindCancel } else { V::Bind }))
                 .into(),
         );
@@ -1008,7 +1009,7 @@ fn keybinds_page<'a>(s: &'a State, icons: &'a Icons) -> E<'a> {
     let rows: Vec<E<'a>> = SHORTCUTS
         .iter()
         .map(|(keys, what)| {
-            row![container(text(*keys).size(FS_SM).font(fonts::MONO).style(style::text::strong)).width(220), text(*what).size(FS_UI)]
+            row![container(label(*keys, Scale::Sm).weight(Weight::Mono).tone(Tone::Strong)).width(220), label(*what, Scale::Ui)]
                 .spacing(S3)
                 .align_y(Alignment::Center)
                 .into()
@@ -1030,9 +1031,9 @@ fn downloads_page<'a>(s: &'a State, icons: &'a Icons) -> E<'a> {
     let dlm = Msg::Downloads;
     let Some(t) = d.transfer.as_ref() else { return loading() };
     // The folder (`download-folder.tsx`) and the two limits (`size-limits.tsx`), 24 px apart, with no block titles.
-    let label = |t: &'a str| -> E<'a> { text(t).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::strong).into() };
-    let small = |t: String| -> E<'a> { text(t).size(FS_META).style(style::text::muted).into() };
-    let mut folder = Column::new().spacing(S2).push(label("Save downloads to")).push(small(t.download_dir.clone()));
+    let caption = |t: &'a str| -> E<'a> { label(t, Scale::Sm).weight(Weight::Semibold).tone(Tone::Strong).into() };
+    let small = |t: String| -> E<'a> { label(t, Scale::Meta).tone(Tone::Muted).into() };
+    let mut folder = Column::new().spacing(S2).push(caption("Save downloads to")).push(small(t.download_dir.clone()));
     if let Some(p) = d.dir_error.as_deref().or(t.download_dir_problem.as_deref()) {
         folder = folder.push(parts::error(p));
     }
@@ -1053,12 +1054,12 @@ fn downloads_page<'a>(s: &'a State, icons: &'a Icons) -> E<'a> {
             Ok(_) => small("Larger files never download on their own. You can still choose to download one.".into()),
         };
         let input = input("10", &f.text).on_input(move |v| Msg::Downloads(Dl::Text(upload, v))).padding([0.0, S3]).line_height(lh(30.0)).width(112);
-        let save = button_with(container(text("Save").size(FS_SM).font(fonts::MEDIUM)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
+        let save = button_with(container(label("Save", Scale::Sm).weight(Weight::Medium)).height(Length::Fill).align_y(Alignment::Center), ButtonKind::Outline)
             .height(32)
             .padding([0.0, S5])
             .on_press_maybe(f.changed(saved).then(|| dlm(Dl::SaveLimit(upload))));
         column![
-            label(name),
+            caption(name),
             row![input, parts::select_box(icons, f.unit.label(), s.open_select(which), Msg::OpenSelect(which), Msg::Menu, Length::Shrink), save].spacing(S2).align_y(Alignment::Center),
             note,
         ]
@@ -1075,8 +1076,8 @@ fn downloads_page<'a>(s: &'a State, icons: &'a Icons) -> E<'a> {
 
 /// A status grid (`<dl className="grid grid-cols-[160px_1fr] gap-x-s-4 gap-y-s-1 text-sm">`).
 fn status_grid<'a>(rows: Vec<(&'static str, String)>) -> E<'a> {
-    let rows = rows.into_iter().map(|(label, value)| {
-        row![container(text(label).size(FS_SM).style(style::text::muted)).width(160), text(value).size(FS_SM).style(style::text::strong)]
+    let rows = rows.into_iter().map(|(name, value)| {
+        row![container(label(name, Scale::Sm).tone(Tone::Muted)).width(160), label(value, Scale::Sm).tone(Tone::Strong)]
             .spacing(S4)
             .into()
     });
@@ -1101,7 +1102,7 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
 
     let choice = IpChoice::of(d.hide_ip, d.tor);
     // `Hide my IP address` as a legend at body size, the choices 8 px apart; Which Tor indented under it.
-    let legend = |t: &'a str| -> E<'a> { container(text(t).size(FS_BODY).style(style::text::strong)).padding(iced::Padding { bottom: S1, ..Default::default() }).into() };
+    let legend = |t: &'a str| -> E<'a> { container(label(t, Scale::Body).tone(Tone::Strong)).padding(iced::Padding { bottom: S1, ..Default::default() }).into() };
     let mut ip = Column::new().spacing(S2).push(legend("Hide my IP address"));
     for c in IpChoice::ALL {
         ip = ip.push(radio_with(c.label(), c.hint(), c, Some(choice), |c| Msg::Network(N::HideIp(c))));
@@ -1142,7 +1143,7 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
         Some(Ok(r)) => {
             let mut list_col = Column::new().spacing(S2);
             list_col = list_col.push(line(vec![
-                text(format!("Home relay: {}", r.home.as_deref().unwrap_or("none yet"))).size(FS_SM).style(style::text::strong).width(Length::Fill).into(),
+                label(format!("Home relay: {}", r.home.as_deref().unwrap_or("none yet")), Scale::Sm).tone(Tone::Strong).width(Length::Fill).into(),
                 parts::btn_sm(icons, Some(Icon::RefreshCw), "Refresh", Some(nm(N::Refresh))),
             ]));
             if r.relays.is_empty() {
@@ -1154,21 +1155,21 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
                 let rows = r.relays.iter().map(|row| {
                     let off = d.disabled.contains(&row.url);
                     let pinned = d.pinned.contains(&row.url);
-                    let mut source = row![text(rules::relay_source_text(row.source, row.host.as_deref())).size(FS_META).style(style::text::muted)].spacing(S2);
+                    let mut source = row![label(rules::relay_source_text(row.source, row.host.as_deref()), Scale::Meta).tone(Tone::Muted)].spacing(S2);
                     if row.verified {
-                        source = source.push(text("Verified").size(FS_META).style(style::text::strong));
+                        source = source.push(label("Verified", Scale::Meta).tone(Tone::Strong));
                     }
                     let mut line = row![
-                        text(row.url.as_str()).size(FS_META).font(fonts::MONO).style(style::text::strong).width(Length::Fill),
+                        label(row.url.as_str(), Scale::Meta).weight(Weight::Mono).tone(Tone::Strong).width(Length::Fill),
                         source,
-                        text(rules::relay_latency(off, row.in_use, row.latency_ms)).size(FS_META).width(96).align_x(iced::alignment::Horizontal::Right),
-                        text(rules::relay_state(off, row.home, row.in_use)).size(FS_META).style(style::text::strong).width(64),
+                        label(rules::relay_latency(off, row.in_use, row.latency_ms), Scale::Meta).width(96).align_x(iced::alignment::Horizontal::Right),
+                        label(rules::relay_state(off, row.home, row.in_use), Scale::Meta).tone(Tone::Strong).width(64),
                         parts::btn_sm(icons, None, if pinned { "Unpin" } else { "Pin" }, (pinned || !(off || pin_full)).then(|| nm(N::Pin(row.url.clone())))),
                     ]
                     .spacing(S3)
                     .align_y(Alignment::Center);
                     line = line.push(if row.source == "community" {
-                        Element::from(text("Set by community").size(FS_META).style(style::text::muted).width(96).align_x(iced::alignment::Horizontal::Right))
+                        Element::from(label("Set by community", Scale::Meta).tone(Tone::Muted).width(96).align_x(iced::alignment::Horizontal::Right))
                     } else {
                         parts::btn_sm(icons, None, if off { "Turn on" } else { "Turn off" }, (!(pinned && !off)).then(|| nm(N::TurnOff(row.url.clone()))))
                     });
@@ -1184,15 +1185,13 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     }
     blocks.push((Some("Relays"), relays));
 
-    use iced::widget::text::Span;
-    let guide: E<'a> = iced::widget::text::Rich::with_spans([
-        Span::new("A relay you run carries encrypted traffic for the members of a server you belong to. Run it with the relay service on a machine with a domain name and a valid certificate. The "),
-        Span::new("guide").underline(true).link(()),
-        Span::new(" covers the setup."),
-    ])
-    .size(FS_SM)
-    .line_height(text::LineHeight::Absolute(19.into()))
-    .style(style::text::muted)
+    let guide: E<'a> = rich_at(vec![
+        run("A relay you run carries encrypted traffic for the members of a server you belong to. Run it with the relay service on a machine with a domain name and a valid certificate. The "),
+        run("guide").underline(true).link(()),
+        run(" covers the setup."),
+    ], Scale::Sm)
+    .line_height(lh(19.0))
+    .tone(Tone::Muted)
     .on_link_click(|_: ()| Msg::Out(super::Out::OpenLink(rules::HOSTING_GUIDE.to_string())))
     .into();
     let mut host = vec![guide];
@@ -1222,7 +1221,7 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
     ];
     if !d.relays.is_empty() {
         let rows = d.relays.iter().map(|r| {
-            row![text(r.as_str()).size(FS_META).font(fonts::MONO).style(style::text::strong).width(Length::Fill), parts::icon_btn(icons, Icon::X, "Remove", Some(nm(N::RemoveCustom(r.clone()))))]
+            row![label(r.as_str(), Scale::Meta).weight(Weight::Mono).tone(Tone::Strong).width(Length::Fill), parts::icon_btn(icons, Icon::X, "Remove", Some(nm(N::RemoveCustom(r.clone()))))]
                 .spacing(S2)
                 .height(32)
                 .align_y(Alignment::Center)
@@ -1273,7 +1272,7 @@ fn updates_page<'a>(u: &'a pages::Updates, icons: &'a Icons) -> E<'a> {
     let hidden = u.policy.as_ref().is_some_and(|p| p.hidden_ip);
     let mut top = vec![
         iced::widget::image(LOGO.clone()).width(64).height(64).into(),
-        text(version_line()).size(FS_BODY).into(),
+        label(version_line(), Scale::Body).into(),
         line(vec![btn(icons, Some(Icon::Download), if hidden { rules::CHECK_SHOWS_IP } else { "Check for updates" }, Kind::Outline, (!u.checking).then(|| Msg::Updates(U::Check)))]),
     ];
     if hidden {
@@ -1286,17 +1285,16 @@ fn updates_page<'a>(u: &'a pages::Updates, icons: &'a Icons) -> E<'a> {
     }
     top.push(hint("Decentralised chat. Your identity and messages stay on your devices and in the network, with no central server."));
     // The two licence lines, each name a link.
-    let link = |i: usize| Span::new(pages::LICENSES[i].0).link(i);
+    let link = |i: usize| run(pages::LICENSES[i].0).link(i);
     let licence = |spans: Vec<Span<'a, usize>>| -> E<'a> {
-        iced::widget::text::Rich::with_spans(spans)
-            .size(FS_SM)
-            .line_height(text::LineHeight::Absolute(19.into()))
+        rich_at(spans, Scale::Sm)
+            .line_height(lh(19.0))
             .on_link_click(|i: usize| Msg::Updates(U::Link(pages::LICENSES[i].1.to_string())))
             .into()
     };
     let licences = column![
-        licence(vec![Span::new("Dissent is licensed under "), link(0), Span::new(" or "), link(1), Span::new(".")]),
-        licence(vec![Span::new("Icons by Lucide (ISC). "), link(2), Span::new(".")]),
+        licence(vec![run("Dissent is licensed under "), link(0), run(" or "), link(1), run(".")]),
+        licence(vec![run("Icons by Lucide (ISC). "), link(2), run(".")]),
     ]
     .spacing(S1);
     parts::blocks(vec![(None, top), (Some("Licenses"), vec![licences.into()])])
@@ -1305,7 +1303,7 @@ fn updates_page<'a>(u: &'a pages::Updates, icons: &'a Icons) -> E<'a> {
 fn about_page<'a>(u: &'a pages::Updates, icons: &'a Icons) -> E<'a> {
     use pages::UpdatesMsg as U;
     let mut top = vec![
-        text(format!("Version {}", dissent_app::updates::current_version())).size(FS_BODY).line_height(text::LineHeight::Absolute(22.into())).style(style::text::strong).into(),
+        label(format!("Version {}", dissent_app::updates::current_version()), Scale::Body).line_height(lh(22.0)).tone(Tone::Strong).into(),
         hint("Free, open-source and peer-to-peer. Published under the MIT License or the Apache License 2.0, at your choice."),
     ];
     if let Some(p) = u.policy.as_ref().filter(|p| p.hidden_ip) {
@@ -1334,15 +1332,15 @@ fn about_page<'a>(u: &'a pages::Updates, icons: &'a Icons) -> E<'a> {
 
 fn disclaimer_layer<'a>(icons: &Icons) -> Layer<'a, Msg> {
     let mut col = Column::new().spacing(S3);
-    col = col.push(text(format!("Last updated: {}", disclaimer::updated(DISCLAIMER))).size(FS_SM).style(style::text::muted));
+    col = col.push(label(format!("Last updated: {}", disclaimer::updated(DISCLAIMER)), Scale::Sm).tone(Tone::Muted));
     for b in disclaimer::blocks(DISCLAIMER) {
         col = col.push(match b {
-            Block::Heading(h) => Element::from(text(h).size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong)),
-            Block::Paragraph(p) => text(p).size(FS_SM).into(),
+            Block::Heading(h) => Element::from(label(h, Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong)),
+            Block::Paragraph(p) => label(p, Scale::Sm).into(),
         });
     }
     let body = container(crate::ui::atoms::scroll(col.padding([0.0, S2]))).height(420);
-    let close = button_with(text("Close").font(fonts::SEMIBOLD).size(14), ButtonKind::Primary).padding([10.0, 20.0]).on_press(Msg::Disclaimer(false));
+    let close = button_with(label("Close", Scale::Ui).weight(Weight::Semibold), ButtonKind::Primary).padding([10.0, 20.0]).on_press(Msg::Disclaimer(false));
     let d = organisms::dialog(disclaimer::TITLE).push(body).action(close).close(icons, Msg::Disclaimer(false)).wide();
     Layer::new(d, Some(Msg::Disclaimer(false)))
 }

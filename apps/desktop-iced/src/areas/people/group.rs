@@ -3,15 +3,16 @@
 
 use dissent_core::{ContactEntry, ConversationSummary};
 use dissent_ui_model::people::{group_create_label, group_pick_line, matches_search, GROUP_MIN_PEOPLE, NEW_GROUP_NAME};
-use iced::widget::{column, container, row, text, Column, Row};
+use iced::widget::text::{LineHeight, Wrapping};
+use iced::widget::{column, container, row, Column, Row};
 use iced::{Alignment, Element, Length};
 
 use super::rows::{avatar, short_tag};
 use super::{Act, Look, Msg, State};
-use crate::ui::atoms::{button_with, field_checkbox, input, ButtonKind};
+use crate::ui::atoms::{button_with, field_checkbox, input, label, lh, ButtonKind, Scale, Tone, Typeset, Weight};
 use crate::ui::molecules::ListRow;
 use crate::ui::organisms::{right_column, titled_card};
-use crate::ui::{atoms::{self, scroll}, fonts, organisms::{self, menu}, style, tokens, AvatarSize, Icon};
+use crate::ui::{atoms::{self, scroll}, organisms::{self, menu}, style, tokens, AvatarSize, Icon};
 
 #[derive(Clone, Debug, Default)]
 pub struct NewGroup {
@@ -90,7 +91,7 @@ impl NewGroup {
         for (id, name, pic) in people.iter().filter(|(id, ..)| self.picked.iter().any(|p| p == id)) {
             chips = chips.push(
                 button_with(
-                    row![avatar(look.images, id, name, *pic, AvatarSize::Xs, None), text(*name).size(tokens::FS_UI), kit.icons.themed(Icon::X, 14.0, |p| p.muted)]
+                    row![avatar(look.images, id, name, *pic, AvatarSize::Xs, None), label(*name, Scale::Ui), kit.icons.themed(Icon::X, 14.0, |p| p.muted)]
                         .spacing(tokens::S1)
                         .align_y(Alignment::Center),
                     ButtonKind::Secondary,
@@ -106,8 +107,8 @@ impl NewGroup {
             let on = self.picked.iter().any(|p| p == id);
             let id_owned = id.to_string();
             let who = ListRow::two_line(
-                text(*name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong),
-                text(format!("·{}", short_tag(id))).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted),
+                label(*name, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong),
+                label(format!("·{}", short_tag(id)), Scale::Meta).weight(Weight::Mono).tone(Tone::Muted),
                 0.0,
             );
             let pick = field_checkbox(on).on_toggle(move |v| GroupMsg::Toggle(id_owned.clone(), v));
@@ -119,30 +120,30 @@ impl NewGroup {
             );
         }
         if shown.is_empty() {
-            list = list.push(text(if people.is_empty() { "Add a contact first." } else { "No contacts match." }).size(tokens::FS_SM).style(style::text::muted));
+            list = list.push(label(if people.is_empty() { "Add a contact first." } else { "No contacts match." }, Scale::Sm).tone(Tone::Muted));
         }
         let mut d = organisms::dialog("Create a group")
             .close(&kit.icons, GroupMsg::Cancel)
             .wide()
-            .push(text("Pick at least 2 people. Only the people in the group can read it.").size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())).style(style::text::muted))
-            .push(column![chips, input("Type a name or paste an address", &self.query).on_input(GroupMsg::Query).padding([8.0, 10.0]).line_height(text::LineHeight::default())].spacing(tokens::S2))
+            .push(label("Pick at least 2 people. Only the people in the group can read it.", Scale::Sm).line_height(lh(19.0)).tone(Tone::Muted))
+            .push(column![chips, input("Type a name or paste an address", &self.query).on_input(GroupMsg::Query).padding([8.0, 10.0]).line_height(LineHeight::default())].spacing(tokens::S2))
             .push(
                 row![
-                    text("CONTACTS").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill),
-                    text(count).size(tokens::FS_UI).font(fonts::MEDIUM).style(if ok { style::text::muted } else { style::text::warn }),
+                    label("CONTACTS", Scale::Sm).weight(Weight::Semibold).tone(Tone::Muted).width(Length::Fill),
+                    label(count, Scale::Ui).weight(Weight::Medium).tone(if ok { Tone::Muted } else { Tone::Warn }),
                 ]
                 .align_y(Alignment::Center),
             )
             .push(scroll(list).height(Length::Fixed(300.0)))
             .push(
                 column![
-                    text("GROUP NAME").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::muted),
+                    label("GROUP NAME", Scale::Sm).weight(Weight::Semibold).tone(Tone::Muted),
                     atoms::input(NEW_GROUP_NAME, &self.name).on_input(GroupMsg::Name),
                 ]
                 .spacing(tokens::S1),
             );
         if let Some(e) = &self.error {
-            d = d.push(text(e.as_str()).size(tokens::FS_SM).style(style::text::danger));
+            d = d.push(label(e.as_str(), Scale::Sm).tone(Tone::Danger));
         }
         d.action(atoms::btn("Cancel", Some(GroupMsg::Cancel), style::button::Button::Outline))
             .action(atoms::btn(group_create_label(self.picked.len()), (ok && !self.busy).then_some(GroupMsg::Create), style::button::Button::Primary))
@@ -164,8 +165,8 @@ pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a Conver
         } else {
             acts.push(Act::AskLeaveGroup { id: conv.id.clone(), name: conv.name.clone() });
         }
-        let name = row![text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(style::text::body)].spacing(6).align_y(Alignment::Center);
-        let tag = text(format!("{}·{}", m.display_name.to_lowercase(), short_tag(&m.root_id))).size(tokens::FS_META).font(fonts::MONO).wrapping(text::Wrapping::None).style(style::text::muted);
+        let name = row![label(m.display_name.as_str(), Scale::Ui).weight(Weight::Medium).wrapping(Wrapping::None).tone(Tone::Body)].spacing(6).align_y(Alignment::Center);
+        let tag = label(format!("{}·{}", m.display_name.to_lowercase(), short_tag(&m.root_id)), Scale::Meta).weight(Weight::Mono).wrapping(Wrapping::None).tone(Tone::Muted);
         let row_btn = ListRow::new(avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, None), ListRow::two_line(name, tag, 2.0), ButtonKind::Item { hovered: false, flat: false })
             .padding([6.0, tokens::S2])
             .on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), None))))
@@ -175,8 +176,8 @@ pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a Conver
         let row_el = menu::context(row_btn, state.menu_for(&key), &kit.icons, move |at| Msg::OpenMenu(k.clone(), acts.clone(), at), Msg::Menu);
         col = col.push(super::members::with_card(state, look, row_el, &m.root_id, None));
     }
-    let wide = |label: &'a str, msg: Msg, kind: ButtonKind| {
-        button_with(container(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_x(Length::Fill).center_y(tokens::BTN_H), kind).height(tokens::BTN_H).width(Length::Fill).on_press(msg)
+    let wide = |caption: &'a str, msg: Msg, kind: ButtonKind| {
+        button_with(container(label(caption, Scale::Ui).weight(Weight::Semibold)).center_x(Length::Fill).center_y(tokens::BTN_H), kind).height(tokens::BTN_H).width(Length::Fill).on_press(msg)
     };
     let foot = container(
         column![

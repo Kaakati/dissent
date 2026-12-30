@@ -1,14 +1,15 @@
 //! The pieces every settings page is built from (`settings/settings-ui.tsx`): a block with its small uppercase title
 //! under a divider, the hint line, checkbox and radio rows, buttons, fields and a select (a kit dropdown).
 
-use iced::widget::{column, container, row, text, Column, Space};
+use iced::widget::text::IntoFragment;
+use iced::widget::{column, container, row, Column, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::ui::atoms::{self, dropdown_box, icon_button, input, lh, mono, muted, overline, tip, ButtonKind, Compact, TipPosition};
+use crate::ui::atoms::{self, dropdown_box, icon_button, input, label, muted, muted_lg, overline, surface, tip, ButtonKind, Compact, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::organisms::menu::{self, Item, Menu, MenuMsg};
-use crate::ui::tokens::{FS_BODY, FS_META, FS_SM, S1, S2, S3, S6};
-use crate::ui::{atoms::separator, fonts, style, Placement};
+use crate::ui::tokens::{S1, S2, S3, S6};
+use crate::ui::{atoms::separator, Placement};
 
 pub use crate::ui::molecules::{check_row, radio_row, radio_row_with as radio_with};
 
@@ -63,28 +64,28 @@ pub fn heading<'a, M: 'a>(title: &'a str) -> Element<'a, M> {
 }
 
 /// The muted hint under a control.
-pub fn hint<'a, M: 'a>(line: impl text::IntoFragment<'a>) -> Element<'a, M> {
+pub fn hint<'a, M: 'a>(line: impl IntoFragment<'a>) -> Element<'a, M> {
     muted(line).into()
 }
 
 /// A muted paragraph at body size (`<p className="text-muted-foreground">`).
-pub fn para<'a, M: 'a>(line: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(line).size(FS_BODY).line_height(lh(22.0)).style(style::text::muted).into()
+pub fn para<'a, M: 'a>(line: impl IntoFragment<'a>) -> Element<'a, M> {
+    muted_lg(line).into()
 }
 
 /// A hint in the warning colour.
-pub fn warn<'a, M: 'a>(line: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(line).size(FS_SM).style(style::text::warn).into()
+pub fn warn<'a, M: 'a>(line: impl IntoFragment<'a>) -> Element<'a, M> {
+    label(line, Scale::Sm).tone(Tone::Warn).into()
 }
 
 /// An error line, in the danger colour.
-pub fn error<'a, M: 'a>(line: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(line).size(FS_SM).style(style::text::danger).into()
+pub fn error<'a, M: 'a>(line: impl IntoFragment<'a>) -> Element<'a, M> {
+    label(line, Scale::Sm).tone(Tone::Danger).into()
 }
 
 /// Body text in the strong colour.
-pub fn strong<'a, M: 'a>(line: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(line).size(FS_BODY).style(style::text::strong).into()
+pub fn strong<'a, M: 'a>(line: impl IntoFragment<'a>) -> Element<'a, M> {
+    label(line, Scale::Body).tone(Tone::Strong).into()
 }
 
 /// A checkbox with its label, one 32 px row; disabled unless `enabled`.
@@ -96,7 +97,7 @@ pub fn check<'a, M: Clone + 'a>(label: &'a str, on: bool, enabled: bool, toggle:
 pub type Kind = ButtonKind;
 
 /// A labelled button, optionally with an icon (the React `Button` at its default size). `None` disables it.
-pub fn btn<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl text::IntoFragment<'a>, kind: Kind, press: Option<M>) -> Element<'a, M> {
+pub fn btn<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl IntoFragment<'a>, kind: Kind, press: Option<M>) -> Element<'a, M> {
     match icon {
         Some(i) => atoms::btn_icon(icons, i, label, press, kind).into(),
         None => atoms::btn(label, press, kind).into(),
@@ -104,7 +105,7 @@ pub fn btn<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl tex
 }
 
 /// A small outline button (`variant="outline" size="sm"`): 36 px high, 14 px sides, a medium 13 px label.
-pub fn btn_sm<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl text::IntoFragment<'a>, press: Option<M>) -> Element<'a, M> {
+pub fn btn_sm<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl IntoFragment<'a>, press: Option<M>) -> Element<'a, M> {
     match icon {
         Some(i) => atoms::btn_icon(icons, i, label, press, ButtonKind::Outline).compact().into(),
         None => atoms::btn(label, press, ButtonKind::Outline).compact().into(),
@@ -129,8 +130,8 @@ pub fn field<'a, M: Clone + 'a>(placeholder: &str, value: &str, on_input: Option
 }
 
 /// A value in monospace on the field surface, as the website handle's record rows and addresses show.
-pub fn code<'a, M: 'a>(value: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    container(mono(value).size(FS_SM).style(style::text::strong)).padding([S1, S2]).width(Length::Fill).style(style::container::patch(|p| p.input, crate::ui::tokens::R1)).into()
+pub fn code<'a, M: 'a>(value: impl IntoFragment<'a>) -> Element<'a, M> {
+    surface(label(value, Scale::Sm).weight(Weight::Mono).tone(Tone::Strong), Surface::Patch(|p| p.input, crate::ui::tokens::R1)).padding([S1, S2]).width(Length::Fill).into()
 }
 
 /// A row of controls, 8 px apart, centred.
@@ -140,12 +141,12 @@ pub fn line<'a, M: 'a>(items: Vec<Element<'a, M>>) -> Element<'a, M> {
 
 /// A list surface (devices, guardians, inboxes): the bordered panel, 8 px in, rows 2 px apart.
 pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
-    container(Column::with_children(rows).spacing(2)).padding(S2).width(Length::Fill).style(style::container::panel_row).into()
+    surface(Column::with_children(rows).spacing(2), Surface::PanelRow).padding(S2).width(Length::Fill).into()
 }
 
 /// A list row, at least 56 px high: a title, a muted second line, and the row's controls on the right.
-pub fn list_row<'a, M: 'a>(title: impl text::IntoFragment<'a>, sub: impl text::IntoFragment<'a>, end: Vec<Element<'a, M>>) -> Element<'a, M> {
-    let mut r = row![column![text(title).size(FS_BODY).style(style::text::strong), text(sub).size(FS_META).style(style::text::muted)].width(Length::Fill)]
+pub fn list_row<'a, M: 'a>(title: impl IntoFragment<'a>, sub: impl IntoFragment<'a>, end: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let mut r = row![column![label(title, Scale::Body).tone(Tone::Strong), label(sub, Scale::Meta).tone(Tone::Muted)].width(Length::Fill)]
         .spacing(S3)
         .align_y(Alignment::Center);
     r = r.extend(end);
@@ -157,7 +158,7 @@ pub fn list_row<'a, M: 'a>(title: impl text::IntoFragment<'a>, sub: impl text::I
 pub fn select<'a, A: Clone + 'a, M: Clone + 'a>(
     icons: &Icons,
     label: &'a str,
-    shown: impl text::IntoFragment<'a>,
+    shown: impl IntoFragment<'a>,
     open: Option<&'a Menu<A>>,
     press: M,
     on: impl Fn(MenuMsg) -> M + Clone + 'a,
@@ -172,7 +173,7 @@ pub fn select<'a, A: Clone + 'a, M: Clone + 'a>(
 /// The select box alone, its menu dropping below it.
 pub fn select_box<'a, A: Clone + 'a, M: Clone + 'a>(
     icons: &Icons,
-    shown: impl text::IntoFragment<'a>,
+    shown: impl IntoFragment<'a>,
     open: Option<&'a Menu<A>>,
     press: M,
     on: impl Fn(MenuMsg) -> M + Clone + 'a,
@@ -183,11 +184,11 @@ pub fn select_box<'a, A: Clone + 'a, M: Clone + 'a>(
 
 /// A labelled slider row (`VolumeRow`, the sounds' Level): the label at body size, the slider at most 260 px, the value
 /// in small monospace, right-aligned in 48 px. One row at least 32 px high.
-pub fn level_row<'a, M: 'a>(label: &'a str, slider: impl Into<Element<'a, M>>, value: String) -> Element<'a, M> {
+pub fn level_row<'a, M: 'a>(title: &'a str, slider: impl Into<Element<'a, M>>, value: String) -> Element<'a, M> {
     row![
-        text(label).size(FS_BODY).style(style::text::strong),
+        label(title, Scale::Body).tone(Tone::Strong),
         container(slider).width(260),
-        text(value).size(FS_META).font(fonts::MONO).style(style::text::strong).width(48).align_x(iced::alignment::Horizontal::Right),
+        label(value, Scale::Meta).weight(Weight::Mono).tone(Tone::Strong).width(48).align_x(iced::alignment::Horizontal::Right),
     ]
     .spacing(S3)
     .height(32)

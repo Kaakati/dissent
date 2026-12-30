@@ -66,12 +66,9 @@ impl Strength {
 /// The brand line at the top of each card (`Brand` in `gate.tsx`): the owl on a 56 px accent tile with 16 px corners,
 /// and the name at 27/34 bold.
 fn brand<'a, M: 'a>() -> iced::Element<'a, M> {
-    use crate::ui::{fonts, style};
-    use iced::widget::{container, row, text};
-    row![
-        container(crate::ui::atoms::owl(32.0, |p| p.on_accent)).center(56).style(style::container::patch(|p| p.accent, 16.0)),
-        text("Dissent").size(27).line_height(iced::widget::text::LineHeight::Absolute(34.into())).font(fonts::BOLD).style(style::text::strong),
-    ]
+    use crate::ui::atoms::{owl, surface, wordmark, Surface};
+    use iced::widget::row;
+    row![surface(owl(32.0, |p| p.on_accent), Surface::Patch(|p| p.accent, 16.0)).center(56), wordmark()]
     .spacing(14)
     .align_y(iced::Alignment::Center)
     .into()

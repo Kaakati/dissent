@@ -212,6 +212,25 @@ impl Gallery {
         .spacing(tokens::S5)
         .align_y(Alignment::Center);
 
+        // `label` on each step of the scale, then each weight and tone; and the kit's surfaces.
+        let labels = {
+            use atoms::{label, Scale, Tone, Typeset, Weight};
+            let scales = [Scale::Tiny, Scale::Meta, Scale::Caption, Scale::Sm, Scale::Ui, Scale::Body, Scale::Head, Scale::Title];
+            let weights = [Weight::Regular, Weight::Medium, Weight::Semibold, Weight::Bold, Weight::Mono];
+            let tones = [Tone::Body, Tone::Strong, Tone::Muted, Tone::Faint, Tone::Accent, Tone::Danger, Tone::Success, Tone::Warn, Tone::Link];
+            column![
+                row(scales.map(|s| label(format!("{s:?}"), s).into())).spacing(tokens::S4).align_y(Alignment::Center),
+                row(weights.map(|w| label(format!("{w:?}"), Scale::Ui).weight(w).into())).spacing(tokens::S4),
+                row(tones.map(|t| label(format!("{t:?}"), Scale::Ui).tone(t).into())).spacing(tokens::S4),
+            ]
+            .spacing(tokens::S3)
+        };
+        let surfaces = {
+            use atoms::{surface, Surface};
+            let looks = [("Card", Surface::Card), ("Panel", Surface::Panel), ("Raised", Surface::Raised), ("Sunken", Surface::Sunken), ("Band", Surface::Band), ("Danger note", Surface::DangerNote)];
+            row(looks.map(|(name, look)| surface(atoms::body(name), look).padding(tokens::S3).into())).spacing(tokens::S4)
+        };
+
         let avatars = row![
             Avatar::new("alice", "Alice Liddell").size(AvatarSize::Xs),
             Avatar::new("bob", "Bob").size(AvatarSize::Sm).presence(Some(Presence::Online)),
@@ -522,6 +541,8 @@ impl Gallery {
             pills,
             controls,
             type_scale,
+            labels,
+            surfaces,
             atoms::separator(),
             avatars,
             glyphs,

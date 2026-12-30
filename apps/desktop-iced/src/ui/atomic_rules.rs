@@ -89,6 +89,7 @@ fn hits_in(line: &str, pattern: &str, kit: &BTreeSet<String>) -> usize {
             let through_kit = name.is_some_and(|n| before.ends_with("atoms::") || (!before.ends_with(':') && kit.contains(n)));
             (!starts_ident || !before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || (call && c == '.')))
                 && !path_start.trim_end().ends_with("->")
+                && !before.ends_with("fn ")
                 && !through_kit
         })
         .count()
@@ -177,11 +178,81 @@ const RAW_WIDGETS: &[&str] = &[
     "radio(",
     "progress_bar(",
     "tooltip(",
-    ".style(|",
-    ".style(move |",
+    "text(",
+    "rich_text(",
+    "rich_text!",
+    "span(",
+    "Span::new(",
+    "Text::new(",
+    ".style(",
+    ".font(",
+    ".text_size(",
+    ".size(FS_",
+    ".size(tokens::FS_",
     "Border {",
     "Style {",
 ];
+
+/// The `iced::widget` items a page may name: layout and the types of widget state. Anything with a look of its own
+/// comes from the kit.
+const LAYOUT_WIDGETS: &[&str] = &[
+    "column", "Column", "row", "Row", "keyed_column", "Space", "space", "stack", "Stack", "pin", "container", "Container",
+    "scrollable", "Scrollable", "mouse_area", "sensor", "responsive", "lazy", "image", "Image", "center", "opaque", "Id",
+    "operation", "Button", "TextInput", "Text", "text_editor", "text", "button", "text_input",
+];
+
+/// The `iced::widget` items `text` names that a page may not: each a bare item (`iced::widget::{text, row}` gives
+/// `text` and `row`) or the head of a path (`iced::widget::text_editor::Content` gives `text_editor`), checked against
+/// [`LAYOUT_WIDGETS`]; a bare `text`, `button` or `text_input` is a raw widget, a path through one (`text::Span`,
+/// `button::Button`) names a type.
+fn foreign_widgets(text: &str) -> Vec<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    let joined: String = code(text).join("\n");
+    for (at, _) in joined.match_indices("iced::widget::") {
+        let rest = &joined[at + "iced::widget::".len()..];
+        let items: Vec<String> = if let Some(inner) = rest.strip_prefix('{') {
+            let mut depth = 1;
+            let end = inner.char_indices().find(|(_, c)| {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            let list = &inner[..end.map_or(inner.len(), |(e, _)| e)];
+            let mut depth = 0;
+            let mut items = Vec::new();
+            let mut item = String::new();
+            for c in list.chars().chain([',']) {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        items.push(item.trim().to_string());
+                        item.clear();
+                        continue;
+                    }
+                    _ => {}
+                }
+                item.push(c);
+            }
+            items
+        } else {
+            vec![rest.chars().take_while(|c| ident(*c) || *c == ':').collect()]
+        };
+        for item in items.into_iter().filter(|i| !i.is_empty() && i != "self") {
+            let head: String = item.chars().take_while(|c| ident(*c)).collect();
+            let is_path = item[head.len()..].trim_start().starts_with("::");
+            let raw_alone = ["text", "button", "text_input"].contains(&head.as_str()) && !is_path;
+            if !LAYOUT_WIDGETS.contains(&head.as_str()) || raw_alone {
+                out.push(head);
+            }
+        }
+    }
+    out
+}
 
 /// Colours written out instead of read from the palette.
 const COLOUR_LITERALS: &[&str] = &["Color::from_rgb", "Color {", "Color::WHITE", "Color::BLACK"];
@@ -201,7 +272,7 @@ fn counts() -> BTreeMap<(Rule, String), usize> {
             continue;
         }
         if path.starts_with("areas/") || path.starts_with("views/") {
-            let n = count(&text, RAW_WIDGETS);
+            let n = count(&text, RAW_WIDGETS) + foreign_widgets(&text).len();
             if n > 0 {
                 map.insert((Rule::Raw, path.clone()), n);
             }
@@ -281,6 +352,15 @@ fn pages_use_atoms_and_colours_come_from_the_palette() {
 }
 
 #[test]
+fn pages_name_only_layout_from_iced() {
+    assert!(foreign_widgets("use iced::widget::{column, container, row, Space};").is_empty());
+    assert!(foreign_widgets("use iced::widget::text_editor::{self, Content};\nlet b: iced::widget::button::Button<'a, M>;").is_empty());
+    assert_eq!(foreign_widgets("use iced::widget::{column, text, tooltip};"), ["text", "tooltip"]);
+    assert_eq!(foreign_widgets("let t = iced::widget::text(\"x\");"), ["text"]);
+    assert!(foreign_widgets("use iced::widget::text::Span;").is_empty());
+}
+
+#[test]
 fn the_counter_skips_identifiers_comments_and_tests() {
     assert_eq!(hits("icon_button(x); button(y); iced::widget::button(z)", "button("), 2);
     assert_eq!(hits("a.style(|t| x).style(move |t| y)", ".style(|"), 1);
@@ -288,6 +368,7 @@ fn the_counter_skips_identifiers_comments_and_tests() {
     assert_eq!(hits("Color { a: 0.5, ..Color::BLACK }", "Color::BLACK"), 1);
     assert_eq!(hits("container::Style { a } button::Style {", "Style {"), 2);
     assert_eq!(hits("fn dim(c: Color) -> Color {", "Color {"), 0);
+    assert_eq!(hits("fn text(&mut self, id: Option<&Id>) { text(x) }", "text("), 1);
     assert_eq!(hits("fn s(t: &Theme) -> container::Style {", "Style {"), 0);
     assert_eq!(count("// button(\nbutton(\n#[cfg(test)]\nmod tests {\nbutton(\n", &["button("]), 1);
     assert_eq!(count("#[cfg(test)]\nmod shots;\nbutton(\n", &["button("]), 1);

@@ -11,15 +11,15 @@
 use std::sync::Arc;
 
 use dissent_core::{InvitePreviewView, InviteStatus};
-use iced::widget::{column, container, text};
+use iced::widget::{column, container};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Msg;
 use crate::store::lru::Lru;
-use crate::ui::atoms::{btn, button_with, muted, tip, ButtonKind, TipPosition};
+use crate::ui::atoms::{btn, button_with, label, muted, surface, tip, ButtonKind, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::icons::Icons;
 use crate::ui::organisms::server_card;
-use crate::ui::{fonts, style, tokens, ImageCache};
+use crate::ui::{tokens, ImageCache};
 
 /// Invite previews kept for the session (a preview shown once shows again without a click).
 pub const INVITES: usize = 64;
@@ -138,14 +138,14 @@ impl Invites {
 pub fn card<'a>(invites: &'a Invites, link: &str, icons: &Icons, images: Option<&'a ImageCache>) -> Element<'a, Msg> {
     let note = |title: &'static str, line: String, action: Option<Element<'a, Msg>>| -> Element<'a, Msg> {
         let mut c = column![
-            text(title).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-            muted(line).size(tokens::FS_SM)
+            label(title, Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong),
+            muted(line)
         ]
         .spacing(tokens::S1);
         if let Some(a) = action {
             c = c.push(container(a).padding(Padding { top: tokens::S2, ..Padding::ZERO }));
         }
-        container(c).padding(tokens::S4).width(Length::Fill).max_width(NOTE_MAX_W).style(style::container::sidebar_note).into()
+        surface(c, Surface::SidebarNote).padding(tokens::S4).width(Length::Fill).max_width(NOTE_MAX_W).into()
     };
     match invites.get(link) {
         None => note(
@@ -153,12 +153,7 @@ pub fn card<'a>(invites: &'a Invites, link: &str, icons: &Icons, images: Option<
             "Showing the preview contacts the devices this link names, so whoever runs them can see your IP address.".into(),
             Some(btn("Show preview", Some(Msg::ShowInvite(link.to_string())), ButtonKind::Secondary).into()),
         ),
-        Some(InviteCard::Loading) => container(muted("Loading invite…").size(tokens::FS_SM))
-            .padding(tokens::S4)
-            .width(Length::Fill)
-            .max_width(NOTE_MAX_W)
-            .style(style::container::sidebar_note)
-            .into(),
+        Some(InviteCard::Loading) => surface(muted("Loading invite…"), Surface::SidebarNote).padding(tokens::S4).width(Length::Fill).max_width(NOTE_MAX_W).into(),
         Some(InviteCard::Failed(e)) => note("Could not load this invite", e.clone(), Some(btn("Try again", Some(Msg::ShowInvite(link.to_string())), ButtonKind::Secondary).into())),
         Some(InviteCard::Ready { preview, joining }) => {
             let state = JoinButton::of(preview, *joining);
@@ -168,8 +163,8 @@ pub fn card<'a>(invites: &'a Invites, link: &str, icons: &Icons, images: Option<
                 JoinButton::Dead | JoinButton::Joining => None,
             };
             // `w-full justify-center font-semibold`: the label centred across the card.
-            let label = text(state.label()).size(tokens::FS_SM).font(fonts::SEMIBOLD).width(Length::Fill).align_x(Alignment::Center);
-            let button = button_with(label, ButtonKind::Invite { joined: state == JoinButton::Open }).padding([11.0, tokens::S5]).width(Length::Fill).on_press_maybe(press);
+            let caption = label(state.label(), Scale::Sm).weight(Weight::Semibold).width(Length::Fill).align_x(Alignment::Center);
+            let button = button_with(caption, ButtonKind::Invite { joined: state == JoinButton::Open }).padding([11.0, tokens::S5]).width(Length::Fill).on_press_maybe(press);
             let button: Element<'a, Msg> = if state == JoinButton::Open { tip(button, "Go to server", TipPosition::Top) } else { button.into() };
             server_card(icons, images, preview, Some(button))
         }

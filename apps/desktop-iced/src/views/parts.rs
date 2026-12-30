@@ -4,17 +4,18 @@ use dissent_core::{CommunitySummary, CommunityView, ConversationSummary, Presenc
 use dissent_ui_model::channel_layout::{self, Entry as LayoutEntry};
 use dissent_ui_model::people::{count_label, live_call_line};
 use dissent_ui_model::unread::channel_key;
-use iced::widget::{column, container, mouse_area, row, text, Column, Space};
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, mouse_area, row, Column, Space};
 use iced::{Alignment, Element, Length, Padding, Theme};
 
 use super::shell::{conv_key, now_ms, open_view, Act, Around, Ask, MenuFor, Msg, State};
 use crate::areas::people;
 use crate::store::Route;
-use crate::ui::atoms::{button_with, icon_button, pill_tall, slider as kit_slider, tip, unread_mark, ButtonKind, IconButton, TipPosition};
+use crate::ui::atoms::{button_with, icon_button, label, lh, pill_tall, slider as kit_slider, surface, tip, unread_mark, ButtonKind, IconButton, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::molecules::{avatar_group, collapsible_header, search_button, section_header, split_button as join_split, split_main, split_options, Face, ListRow};
 use crate::ui::organisms::{header_bar_padded, rail as kit_rail};
 use crate::ui::tokens::*;
-use crate::ui::{atoms::{pill, scroll, separator}, fonts, organisms::menu, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
+use crate::ui::{atoms::{pill, scroll, separator}, organisms::menu, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
 
 /// The owl mark (moved to the kit's atoms; onboarding still reaches it here).
 pub use crate::ui::atoms::owl;
@@ -125,7 +126,7 @@ pub fn sidebar_body<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> E
     match &around.store.route {
         Route::Server { community, channel } => match open_view(around.store, community) {
             Some(view) => server_sidebar(state, around, kit, view, channel.as_deref()),
-            None => container(text("Loading…").size(FS_SM).style(style::text::faint)).padding(S4).height(Length::Fill).into(),
+            None => container(label("Loading…", Scale::Sm).tone(Tone::Faint)).padding(S4).height(Length::Fill).into(),
         },
         _ => home_sidebar(state, around, kit),
     }
@@ -137,8 +138,8 @@ pub fn panel_height(strip: bool, bar: bool) -> f32 {
 }
 
 /// A line of text that never wraps: cut to about `max` px with "…" (the web UI's `truncate`), and clipped past that.
-fn one_line<'a>(s: &str, size: f32, max: f32) -> iced::widget::Text<'a, Theme> {
-    text(ellipsize(s, size, max)).size(size).wrapping(text::Wrapping::None)
+fn one_line<'a>(s: &str, scale: Scale, max: f32) -> iced::widget::Text<'a, Theme> {
+    label(ellipsize(s, scale.px(), max), scale).wrapping(Wrapping::None)
 }
 
 /// `s` shortened with "…" to fit about `max` px at `size` px (Google Sans averages a little over half an em a glyph).
@@ -162,9 +163,9 @@ fn transfers_row<'a>(kit: &Kit, active: usize) -> Element<'a, Msg> {
 }
 
 /// The quick links (`QuickLink`): 40 px, a 20 px muted icon, the label, and an optional badge on the right.
-fn nav_row_with<'a>(kit: &Kit, icon: Icon, label: &'a str, selected: bool, on: Msg, extra: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
-    let label = text(label).size(FS_UI).font(fonts::MEDIUM).width(Length::Fill).wrapping(text::Wrapping::None);
-    let mut r = ListRow::new(kit.icons.themed(icon, ICON, |p| p.muted), label, ButtonKind::Row { selected }).gap(S2).height(QUICK_H).on_press(on);
+fn nav_row_with<'a>(kit: &Kit, icon: Icon, name: &'a str, selected: bool, on: Msg, extra: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let name = label(name, Scale::Ui).weight(Weight::Medium).width(Length::Fill).wrapping(Wrapping::None);
+    let mut r = ListRow::new(kit.icons.themed(icon, ICON, |p| p.muted), name, ButtonKind::Row { selected }).gap(S2).height(QUICK_H).on_press(on);
     if let Some(extra) = extra {
         r = r.trail(extra);
     }
@@ -210,7 +211,7 @@ fn home_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Eleme
             list = list.push(conversation_row(state, around, kit, c));
         }
         if convs.is_empty() {
-            list = list.push(container(text("No conversations yet. Add a contact to start one.").size(FS_SM).style(style::text::muted)).padding(S2));
+            list = list.push(container(label("No conversations yet. Add a contact to start one.", Scale::Sm).tone(Tone::Muted)).padding(S2));
         }
     }
     column![header, scroll(list.padding(S2)).height(Length::Fill)].into()
@@ -252,11 +253,11 @@ fn conversation_row<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, c: &
     // Room for the text: the sidebar less its padding, the avatar and the gaps, and any marks on the right.
     let marks = [pinned, muted, c.mentions > 0 || (c.unread > 0 && !muted)].iter().filter(|m| **m).count() as f32;
     let room = SIDEBAR_W - S2 * 4.0 - 32.0 - S3 - marks * 24.0;
-    let title = one_line(name, FS_BODY, room).font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM }).line_height(text::LineHeight::Absolute(20.into())).style(if strong { style::text::strong } else { style::text::muted });
+    let title = one_line(name, Scale::Body, room).weight(if unread { Weight::Semibold } else { Weight::Medium }).line_height(lh(20.0)).tone(if strong { Tone::Strong } else { Tone::Muted });
     let mut lines = column![title];
     if let Some(s) = sub {
-        let line = one_line(&s, FS_META, room).line_height(text::LineHeight::Absolute(16.into()));
-        lines = lines.push(if live.is_some() { line.style(style::text::success) } else { line.style(style::text::muted) });
+        let line = one_line(&s, Scale::Meta, room).line_height(lh(16.0));
+        lines = lines.push(line.tone(if live.is_some() { Tone::Success } else { Tone::Muted }));
     }
     let mut r = ListRow::new(avatar, lines.width(Length::Fill), ButtonKind::Row { selected }).height(ROW_DM).on_press(Msg::Navigate(route));
     if c.mentions > 0 && !selected {
@@ -289,7 +290,7 @@ fn stack_dot<'a>(row_el: Element<'a, Msg>, h: f32) -> Element<'a, Msg> {
 fn server_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'a CommunityView, channel: Option<&str>) -> Element<'a, Msg> {
     let cid = view.id.clone();
     let title = row![
-        one_line(view.name.as_str(), FS_BODY, SIDEBAR_W - S2 * 4.0 - ICON_SM - S2).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),
+        one_line(view.name.as_str(), Scale::Body, SIDEBAR_W - S2 * 4.0 - ICON_SM - S2).weight(Weight::Semibold).tone(Tone::Strong).width(Length::Fill),
         kit.icons.themed(Icon::ChevronDown, ICON_SM, |p| p.muted)
     ]
     .spacing(S2)
@@ -322,7 +323,7 @@ fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'
     let hide_muted = snap.is_some_and(|s| s.prefs(&view.id).hide_muted_channels);
     let mut col = Column::new().spacing(2);
     if view.channels.is_empty() {
-        return container(text("No channels yet.").size(FS_SM).style(style::text::muted)).padding(S2).into();
+        return container(label("No channels yet.", Scale::Sm).tone(Tone::Muted)).padding(S2).into();
     }
     let entries = layout_of(view);
     let push_channel = |col: Column<'a, Msg>, id: &str| -> Column<'a, Msg> {
@@ -419,11 +420,10 @@ fn channel_row<'a>(
         Icon::Hash
     };
     let strong = selected || unread;
-    let name = text(ch.name.as_str())
-        .size(FS_UI)
-        .font(if unread { fonts::SEMIBOLD } else { fonts::MEDIUM })
-        .wrapping(text::Wrapping::None)
-        .style(if strong { style::text::strong } else { style::text::muted })
+    let name = label(ch.name.as_str(), Scale::Ui)
+        .weight(if unread { Weight::Semibold } else { Weight::Medium })
+        .wrapping(Wrapping::None)
+        .tone(if strong { Tone::Strong } else { Tone::Muted })
         .width(Length::Fill);
     let mut r = ListRow::new(kit.icons.themed(icon, ICON, |p| p.muted), name, ButtonKind::Row { selected }).gap(S2).height(ROW_CHANNEL);
     if muted {
@@ -451,7 +451,7 @@ fn channel_row<'a>(
     for p in people {
         let picture_path = view.members.iter().find(|m| m.root_id == p.root_id).and_then(|m| m.avatar.as_deref());
         let face = Avatar::new(&p.root_id, &p.display_name).picture(picture(state, picture_path)).decoration(state.images.decoration_of(&p.root_id, AvatarSize::Sm)).size(AvatarSize::Sm).speaking(p.speaking);
-        let name = text(p.display_name.as_str()).size(FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None).width(Length::Fill);
+        let name = label(p.display_name.as_str(), Scale::Sm).weight(Weight::Medium).wrapping(Wrapping::None).width(Length::Fill);
         let mut r = ListRow::new(face, name, ButtonKind::Row { selected: false })
             .gap(S2)
             .height(30.0)
@@ -502,11 +502,11 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
     let colors = look.colors();
     let ink = Ink::new(&p, colors);
     let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).decoration(state.images.decoration_of(root, AvatarSize::Xl)).size(AvatarSize::Xl).presence(Some(presence)).ring(ink.ring);
-    let ringed = container(pic).padding(6).style(style::container::patch_color(ink.ring, 46.0));
+    let ringed = surface(pic, Surface::PatchColor(ink.ring, 46.0)).padding(6);
     let tag = me.map(|m| format!("{}·{}", m.display_name, crate::areas::people::rows::short_tag(&m.root_id))).unwrap_or_default();
     let who = column![
-        text(name).size(FS_HEAD).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).color(ink.strong),
-        text(tag).size(FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).color(ink.muted),
+        label(name, Scale::Head).weight(Weight::Bold).line_height(lh(24.0)).color(ink.strong),
+        label(tag, Scale::Sm).weight(Weight::Mono).line_height(lh(20.0)).color(ink.muted),
     ]
     .spacing(2)
     .padding(iced::Padding { top: S2, left: S3, right: S3, bottom: S3 });
@@ -519,9 +519,8 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
     let _slot = rows.next();
     let grouped = |row: Element<'a, Msg>, first: bool| -> Element<'a, Msg> {
         let (t, b) = if first { (R2, 0.0) } else { (0.0, R2) };
-        let inner = container(row)
-            .padding(iced::Padding { top: if first { 4.0 } else { 0.0 }, bottom: if first { 0.0 } else { 4.0 }, left: 4.0, right: 4.0 })
-            .style(style::container::patch_color(ink.panel, iced::border::Radius { top_left: t, top_right: t, bottom_left: b, bottom_right: b }));
+        let inner = surface(row, Surface::PatchCorners(ink.panel, iced::border::Radius { top_left: t, top_right: t, bottom_left: b, bottom_right: b }))
+            .padding(iced::Padding { top: if first { 4.0 } else { 0.0 }, bottom: if first { 0.0 } else { 4.0 }, left: 4.0, right: 4.0 });
         container(inner).padding(iced::Padding { left: S3, right: S3, bottom: if first { 0.0 } else { S3 }, top: 0.0 }).into()
     };
     let mut col = column![top];
@@ -536,7 +535,7 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
         Some(_) => card_style(&p, colors, menu_style.shadow),
         None => menu_style,
     };
-    container(col).width(300).clip(true).style(style::container::fixed(look_style)).into()
+    surface(col, Surface::Fixed(look_style)).width(300).clip(true).into()
 }
 
 /// Room for your name on the user panel: its 306 px less the padding, the avatar and the controls.
@@ -567,10 +566,10 @@ fn split_button<'a>(state: &'a State, kit: &'a Kit, icon: Icon, label: &'a str, 
 /// A device menu's panel (`voice-menus.tsx`): its rows, with the volume slider (`SliderRow` in `menu-items.tsx`: the
 /// label and the percentage over a 0 to 200 range) in the empty header slot.
 fn device_panel<'a>(kit: &'a Kit, m: &'a crate::ui::Menu<Act>, volume: u32, input: bool) -> Element<'a, Msg> {
-    let label = if input { "Input Volume" } else { "Output Volume" };
+    let name = if input { "Input Volume" } else { "Output Volume" };
     let rows = menu::rows(m, 0, &kit.icons, Msg::Menu).into_iter().zip(m.level(0)).map(|(row, entry)| match entry {
         crate::ui::Entry::Header(h) if h.is_empty() => column![
-            container(row![text(label).size(FS_UI).font(fonts::MEDIUM).width(Length::Fill), text(format!("{volume}%")).size(FS_META).font(fonts::MONO).style(style::text::muted)].align_y(Alignment::End))
+            container(row![label(name, Scale::Ui).weight(Weight::Medium).width(Length::Fill), label(format!("{volume}%"), Scale::Meta).weight(Weight::Mono).tone(Tone::Muted)].align_y(Alignment::End))
                 .padding(iced::Padding { top: 6.0, left: S2, right: S2, bottom: 0.0 }),
             container(
                 kit_slider(0..=dissent_app::voice_settings::MAX_VOLUME, volume, move |v| Msg::Volume(input, v)).on_release(Msg::VolumeDone).width(Length::Fill)
@@ -580,7 +579,7 @@ fn device_panel<'a>(kit: &'a Kit, m: &'a crate::ui::Menu<Act>, volume: u32, inpu
         .into(),
         _ => row,
     });
-    container(column(rows)).width(crate::ui::tokens::MENU_W).padding(crate::ui::tokens::MENU_PAD).style(style::container::menu).into()
+    surface(column(rows), Surface::Menu).width(crate::ui::tokens::MENU_W).padding(crate::ui::tokens::MENU_PAD).into()
 }
 
 /// The user panel (`user-bar.tsx`): a rounded card with the voice strip while in a call, then your avatar, name and
@@ -602,8 +601,8 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
         let disconnect = IconButton::new(&kit.icons, Icon::PhoneOff, ButtonKind::Icon).glyph(&kit.icons, Icon::PhoneOff, ICON, |p| p.danger_text).on_press(Msg::Disconnect);
         let strip: Element<'a, Msg> = row![
             column![
-                text("Voice connected").size(FS_SM).font(fonts::SEMIBOLD).style(style::text::success),
-                one_line(&place, FS_META, 220.0).style(style::text::muted)
+                label("Voice connected", Scale::Sm).weight(Weight::Semibold).tone(Tone::Success),
+                one_line(&place, Scale::Meta, 220.0).tone(Tone::Muted)
             ]
             .width(Length::Fill),
             tip(disconnect, "Disconnect", TipPosition::Top),
@@ -625,8 +624,8 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
             row![
                 avatar,
                 column![
-                    one_line(shown, FS_BODY, PANEL_NAME_W).font(fonts::SEMIBOLD).line_height(text::LineHeight::Absolute(19.into())).style(style::text::strong),
-                    one_line(line, FS_META, PANEL_NAME_W).line_height(text::LineHeight::Absolute(16.into())).style(style::text::muted)
+                    one_line(shown, Scale::Body, PANEL_NAME_W).weight(Weight::Semibold).line_height(lh(19.0)).tone(Tone::Strong),
+                    one_line(line, Scale::Meta, PANEL_NAME_W).line_height(lh(16.0)).tone(Tone::Muted)
                 ]
             ]
             .spacing(S2)
@@ -676,5 +675,5 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
     .padding(iced::Padding { left: 10.0, right: S2, ..iced::Padding::ZERO })
     .into();
     col = col.push(controls.map(wrap));
-    container(col).width(Length::Fill).padding(1).style(style::container::raised).into()
+    surface(col, Surface::Raised).width(Length::Fill).padding(1).into()
 }

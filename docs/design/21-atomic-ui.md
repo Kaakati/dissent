@@ -10,7 +10,7 @@ lives in `apps/desktop-iced/src/ui/`; feature code lives in `src/areas/` and `sr
 | Level | Where | What belongs there | May use |
 |---|---|---|---|
 | Foundations (tokens) | `ui/tokens.rs`, `ui/palette.rs`, `ui/fonts.rs`, `ui/icons.rs`, `ui/style.rs` | Sizes, spacing, radii, type scale, colours (and colour maths such as `oklch`, `hue_color`, `ON_HUE`), fonts, the icon set, iced style functions | nothing above |
-| Atoms | `ui/atoms/` | One indivisible widget from plain values: `btn`, `btn_icon`, `icon_button` (`ButtonKind`), `input`, `text_area`, `toggle`, `checkbox`, `field_checkbox`, `radio`, `slider`, `progress`, `pill` (`Pill`), `Avatar` and `presence_dot` (`Presence`), `separator`, `scroll`, `tip`, text styles `title`, `heading`, `body`, `muted`, `overline`, `mono`, `lh` | foundations |
+| Atoms | `ui/atoms/` | One indivisible widget from plain values: `btn`, `btn_icon`, `icon_button` (`ButtonKind`), `input`, `text_area`, `toggle`, `checkbox`, `field_checkbox`, `radio`, `slider`, `progress`, `pill` (`Pill`), `Avatar` and `presence_dot` (`Presence`), `separator`, `scroll`, `tip`, `surface` (`Surface`), text: `label` (`Scale`, `Weight`, `Tone`, `Typeset`), `span`, `rich`, named styles `title`, `heading`, `body`, `muted`, `overline`, `mono`, `lh` | foundations |
 | Molecules | `ui/molecules/` | A few atoms with one job: `form_field` (`Help`), `search_field`, `copy_field`, `callout` (`CalloutKind`), `empty_state`, `section_header`, `MenuRow` (+ `menu_header`, `menu_separator`, `Mark`), `toast_card` (`ToastKind`) | atoms, foundations |
 | Organisms | `ui/organisms/` (generic) and the areas (feature ones) | A distinct section: `dialog`/`Dialog`, `Confirm`, `Layer`, the `menu` (state machine, context menu, dropdown), `popover` + `popover::card`, `Toasts`, `header_bar`, `right_column`, `card`, `server_card` (the deep-link dialog's and the chat invite card's). The lowest level that may know app data (the menu takes the engine's presence; `From<dissent_core::Presence> for atoms::Presence` lives in `organisms/mod.rs`) | molecules, atoms, foundations, `dissent_core` |
 | Templates | `ui/templates/` | Layout skeletons with no content: `app_shell` (rail, sidebar, pane, right column, floating user panel), `host` (the app with dialog layers over it) | organisms and below |
@@ -61,11 +61,17 @@ They land in `target/ui-shots/atomic/` (`atoms-dark`, `atoms-light` for the whol
    `dissent_app`; molecules no `organisms`, `templates` or those crates; organisms no `templates`; no level uses
    `crate::areas`, `crate::views` or `crate::app`. Strict from day one.
 2. Raw widgets (`raw`): files in `areas/` and `views/` count calls to `button(`, `text_input(`, `text_editor(`,
-   `checkbox(`, `toggler(`, `slider(`, `pick_list(`, `radio(`, `progress_bar(`, `tooltip(`, and inline styling
-   `.style(|`, `.style(move |`, `Border {`, `Style {`. Method calls (`.radio(`), longer names (`icon_button(`) and
-   return types (`-> Style {`) do not count, nor do calls through the kit: `atoms::checkbox(`, or a bare `checkbox(`
-   in a file that imports `checkbox` from `crate::ui::atoms` (so import atoms by their own names, never aliased to
-   dodge the count).
+   `checkbox(`, `toggler(`, `slider(`, `pick_list(`, `radio(`, `progress_bar(`, `tooltip(`, raw text (`text(`,
+   `rich_text(`, `span(`, `Span::new(`, `Text::new(`), any `.style(`, `.font(`, `.text_size(`, a text size from the
+   tokens (`.size(FS_..)`), and `Border {`, `Style {`. They also count every `iced::widget` item they name outside
+   layout and widget-state types (`column`, `row`, `Space`, `stack`, `pin`, `container`, `scrollable`, `mouse_area`,
+   `sensor`, `responsive`, `lazy`, `image`, `Id`, `operation`, paths such as `text_editor::Content`). Method calls
+   (`.radio(`), longer names (`icon_button(`), function definitions (`fn text(`) and return types (`-> Style {`) do
+   not count, nor do calls through the kit: `atoms::checkbox(`, or a bare `checkbox(` in a file that imports
+   `checkbox` from `crate::ui::atoms` (so import atoms by their own names, never aliased to dodge the count).
+   Text comes from the typography atoms (`label(t, Scale::..)` with `Typeset`'s `.weight(Weight::..)` and
+   `.tone(Tone::..)`, or a named style such as `heading`, `muted`, `overline`); a container's look from
+   `surface(content, Surface::..)`.
 3. Literal colours (`colour`): every file except `ui/palette.rs` and `ui/tokens.rs` counts `Color::from_rgb*`,
    `Color {`, `Color::WHITE`, `Color::BLACK`.
 

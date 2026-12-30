@@ -8,14 +8,14 @@ use std::sync::Arc;
 
 use dissent_app::profile::{self, Choice, ChooserInfo, PortableLink, Unlock};
 use dissent_app::Services;
-use iced::widget::{column, container, row, text, Space};
+use iced::widget::{column, container, row, Space};
 use iced::{Element, Length, Task};
 
 use super::{brand, callout, Strength};
 use crate::boot::{Booted, NotStarted};
 use crate::ui::style::button::Button as B;
-use crate::ui::atoms::{button_with, ButtonKind};
-use crate::ui::{atoms, fonts, style, tokens};
+use crate::ui::atoms::{button_with, input_mono, label, lh, scroll, surface, ButtonKind, Scale, Surface, Tone, Typeset, Weight};
+use crate::ui::{atoms, tokens};
 
 /// The four ways to use a portable exe, in order (`OPTIONS`).
 pub const OPTIONS: [(Choice, &str, &str, bool); 4] = [
@@ -287,10 +287,9 @@ impl Gate {
     }
 
     pub fn view(&self) -> Element<'_, Msg> {
-        let lh = |px: f32| iced::widget::text::LineHeight::Absolute(px.into());
         // `h1 text-title font-bold` and a plain `p text-muted-foreground` (the body size).
-        let title = |t: &'static str| text(t).size(tokens::FS_TITLE).line_height(lh(30.0)).font(fonts::BOLD).style(style::text::strong);
-        let muted = |t: &'static str| text(t).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::muted);
+        let title = |t: &'static str| label(t, Scale::Title).line_height(lh(30.0)).weight(Weight::Bold).tone(Tone::Strong);
+        let muted = |t: &'static str| label(t, Scale::Body).line_height(lh(22.0)).tone(Tone::Muted);
         let mut card = column![].spacing(tokens::S3);
         match &self.screen {
             Screen::Chooser { installed_profile } => {
@@ -300,8 +299,8 @@ impl Gate {
                     let missing = needs_installed && !installed_profile;
                     // `grid gap-s-1 rounded-lg border border-border-strong bg-sidebar p-s-4 hover:bg-hover disabled:opacity-55`.
                     let body = column![
-                        text(name).size(tokens::FS_UI).line_height(lh(20.0)).font(fonts::SEMIBOLD).style(style::text::strong),
-                        text(if missing { NO_INSTALLED } else { sentence }).size(tokens::FS_META).line_height(lh(16.0)).style(style::text::muted),
+                        label(name, Scale::Ui).line_height(lh(20.0)).weight(Weight::Semibold).tone(Tone::Strong),
+                        label(if missing { NO_INSTALLED } else { sentence }, Scale::Meta).line_height(lh(16.0)).tone(Tone::Muted),
                     ]
                     .spacing(tokens::S1);
                     card = card.push(button_with(body, ButtonKind::Choice).on_press_maybe((!missing && !self.busy).then_some(Msg::Pick(choice))).width(Length::Fill).padding(tokens::S4));
@@ -325,7 +324,7 @@ impl Gate {
                 }));
                 card = card.push(atoms::input("", &self.pass).id("gate-passphrase").secure(true).on_input(Msg::Pass).on_submit(Msg::Submit));
                 if creating {
-                    card = card.push(text(Strength::of(&self.pass).text()).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::muted));
+                    card = card.push(label(Strength::of(&self.pass).text(), Scale::Body).line_height(lh(22.0)).tone(Tone::Muted));
                     card = card.push(atoms::input("", &self.again).secure(true).on_input(Msg::Again).on_submit(Msg::Submit));
                     card = card.push(callout(&self.icons, true, "Keep this safe. Without it this portable profile can’t be opened."));
                 }
@@ -338,7 +337,7 @@ impl Gate {
                 card = card.push(muted("On the computer with your installed Dissent, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant."));
                 card = card.push(
                     row![
-                        atoms::input("", code).font(fonts::MONO).size(tokens::FS_META),
+                        input_mono("", code),
                         atoms::btn("Copy code", Some(Msg::CopyCode), B::Outline),
                     ]
                     .spacing(tokens::S2)
@@ -353,7 +352,7 @@ impl Gate {
             }
             Screen::Failed(e) => {
                 card = card.push(brand()).push(title("Dissent could not start"));
-                card = card.push(text(e).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::danger));
+                card = card.push(label(e, Scale::Body).line_height(lh(22.0)).tone(Tone::Danger));
             }
         }
         // The error and status lines (`p role="alert"`, `p role="status"`) are there even when empty.
@@ -388,19 +387,15 @@ impl Gate {
         // `w-[min(420px,100%)] gap-s-3 rounded-lg border bg-sidebar p-s-8` on `bg-rail p-s-4`, centred.
         // The chooser has no button: its empty error line is the last thing in the card.
         let bottom = if action_shown { tokens::S8 } else { tokens::S8 + tokens::S3 };
-        let card = container(card).padding(iced::Padding { bottom, ..iced::Padding::new(tokens::S8) }).width(Length::Fixed(420.0)).style(style::container::section(|p| p.sidebar));
-        container(iced::widget::scrollable(container(card).center_x(Length::Fill).padding(tokens::S4)).direction(style::scroll::thin()).style(style::scroll::default))
+        let card = surface(card, Surface::Section(|p| p.sidebar)).padding(iced::Padding { bottom, ..iced::Padding::new(tokens::S8) }).width(Length::Fixed(420.0));
+        surface(scroll(container(card).center_x(Length::Fill).padding(tokens::S4)), Surface::Patch(|p| p.rail, 0.0))
             .center(Length::Fill)
-            .style(style::container::patch(|p| p.rail, 0.0))
             .into()
     }
 }
 
 /// The error or status line under the fields.
 fn line(t: &str, danger: bool) -> Element<'_, Msg> {
-    text(t)
-        .size(tokens::FS_BODY)
-        .line_height(iced::widget::text::LineHeight::Absolute(22.into()))
-        .style(if danger { style::text::danger } else { style::text::muted })
+    label(t, Scale::Body).line_height(lh(22.0)).tone(if danger { Tone::Danger } else { Tone::Muted })
         .into()
 }

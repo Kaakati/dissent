@@ -6,16 +6,17 @@
 
 use dissent_core::AttachmentView;
 use dissent_ui_model::format::{self, FileDanger, FileIcon};
-use iced::widget::{column, container, image, row, text, Column, Row};
+use iced::widget::text::Wrapping;
+use iced::widget::{column, container, image, row, Column, Row};
 use iced::{Alignment, Color, ContentFit, Element, Length};
 
 use super::composer::over_limit;
 use super::pictures::Source;
 use super::target::Staged;
 use super::Msg;
-use crate::ui::atoms::{self, button_with, ButtonKind, Chip, IconButton, Round, TileSize};
+use crate::ui::atoms::{self, button_with, label, surface, ButtonKind, Chip, IconButton, Round, Scale, Surface, TileSize, Typeset, Weight};
 use crate::ui::palette::{DANGER_EDGE, ON_MEDIA, OVERLAY_CAPTION};
-use crate::ui::{fonts, style, Icon, Icons, Palette};
+use crate::ui::{Icon, Icons, Palette};
 
 /// The states "Download all" fetches: not here yet, and not too large or waiting for a source.
 pub const FETCHABLE: [&str; 4] = ["available", "paused", "failed", "disk_full"];
@@ -144,7 +145,7 @@ fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static
         "failed" | "disk_full" => {
             let p = look.p;
             r = r.push(
-                button_with(row![look.icons.view(Icon::RotateCcw, 16.0, p.text_strong), text("Retry").size(13).font(fonts::SEMIBOLD)].spacing(6).align_y(Alignment::Center), ButtonKind::Outline)
+                button_with(row![look.icons.view(Icon::RotateCcw, 16.0, p.text_strong), label("Retry", Scale::Sm).weight(Weight::Semibold)].spacing(6).align_y(Alignment::Center), ButtonKind::Outline)
                     .padding([9, 12])
                     .on_press(download),
             );
@@ -166,22 +167,22 @@ fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static
 pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) -> Element<'static, Msg> {
     let p = look.p;
     let ext = format::ext_of(&a.name);
-    let mut name = row![text(a.name.clone()).size(14).font(fonts::SEMIBOLD).color(p.link).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
+    let mut name = row![label(a.name.clone(), Scale::Ui).weight(Weight::Semibold).color(p.link).wrapping(Wrapping::None)].spacing(6).align_y(Alignment::Center);
     if !ext.is_empty() {
         name = name.push(atoms::file_type_tile(ext.to_uppercase(), TileSize::Tag { danger: a.danger.is_some() }));
     }
-    let mut meta = row![text(format::format_size(Some(a.size))).size(12).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
+    let mut meta = row![label(format::format_size(Some(a.size)), Scale::Caption).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     if let Some(s) = state_text(a, unshown) {
-        meta = meta.push(text(s).size(12).color(if failed { p.danger_text } else { p.muted }).wrapping(text::Wrapping::None));
+        meta = meta.push(label(s, Scale::Caption).color(if failed { p.danger_text } else { p.muted }).wrapping(Wrapping::None));
     }
     let mut body = column![name, meta].spacing(2).width(Length::Fill);
     if let Some(d) = danger_text(a) {
-        body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.danger_text), text(d).size(12).color(p.danger_text)].spacing(6));
+        body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.danger_text), label(d, Scale::Caption).color(p.danger_text)].spacing(6));
     }
     if failed {
         if let Some(e) = a.error.as_ref().filter(|e| state_text(a, unshown).as_deref() != Some(e.as_str())) {
-            body = body.push(text(e.clone()).size(12).color(p.danger_text));
+            body = body.push(label(e.clone(), Scale::Caption).color(p.danger_text));
         }
     }
     if matches!(a.state.as_str(), "downloading" | "paused") {
@@ -189,18 +190,18 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
         body = body.push(atoms::progress_transfer(a.progress.clamp(0.0, 1.0) as f32, paused));
     }
     if a.state == "downloading" && a.sources.len() > 1 {
-        body = body.push(text(format!("From {} sources", a.sources.len())).size(11).color(p.muted));
+        body = body.push(label(format!("From {} sources", a.sources.len()), Scale::Meta).color(p.muted));
     }
     let line = if failed { DANGER_EDGE } else { p.border };
-    container(
+    surface(
         row![look.icons.view(glyph(format::icon_for(Some(&a.mime), Some(&a.name))), 20.0, p.muted), body, actions(a, message, look)]
             .spacing(12)
             .align_y(Alignment::Center),
+        Surface::Outlined(p.sidebar, 8.0, line),
     )
     .padding(12)
     .width(Length::Fill)
     .max_width(520)
-    .style(style::container::outlined(p.sidebar, 8.0, line))
     .into()
 }
 
@@ -240,18 +241,18 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     let moving = a.state == "downloading";
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     let pct = format!("{}%", (a.progress.clamp(0.0, 1.0) * 100.0).round() as u32);
-    let label = |s: String| -> Element<'static, Msg> { text(s).size(14).font(fonts::SEMIBOLD).color(ON_MEDIA).into() };
+    let badge_label = |s: String| -> Element<'static, Msg> { label(s, Scale::Ui).weight(Weight::Semibold).color(ON_MEDIA).into() };
     // White on a dark round badge in both looks: it sits on the picture, not on the page (`.att-tile-badge`).
     let badge: Option<(Element<'static, Msg>, Color)> = if here {
         None
     } else if moving {
-        Some((label(pct), OVERLAY_CAPTION))
+        Some((badge_label(pct), OVERLAY_CAPTION))
     } else if failed {
-        Some((label("Retry".into()), p.danger))
+        Some((badge_label("Retry".into()), p.danger))
     } else if a.state == "too_large" {
-        Some((label("Too large".into()), OVERLAY_CAPTION))
+        Some((badge_label("Too large".into()), OVERLAY_CAPTION))
     } else if a.state == "waiting" {
-        Some((label("Waiting".into()), OVERLAY_CAPTION))
+        Some((badge_label("Waiting".into()), OVERLAY_CAPTION))
     } else if fetchable(a) {
         Some((look.icons.view(Icon::Download, 20.0, ON_MEDIA).into(), p.success))
     } else {
@@ -264,12 +265,7 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     let mut layers = iced::widget::Stack::new().push(face);
     if let Some((b, fill)) = badge {
         layers = layers.push(
-            container(
-                container(b)
-                    .center_y(40)
-                    .padding([0, 10])
-                    .style(style::container::block(fill, 20.0)),
-            )
+            container(surface(b, Surface::Block(fill, 20.0)).center_y(40).padding([0, 10]))
             .center(TILE),
         );
     }
@@ -327,7 +323,7 @@ pub fn list<'p>(
     }
     if let Some((ids, size)) = download_all(attachments) {
         col = col.push(
-            button_with(row![look.icons.view(Icon::Download, 16.0, look.p.text_strong), text(download_all_label(ids.len(), size)).size(13).font(fonts::SEMIBOLD)].spacing(8).align_y(Alignment::Center), ButtonKind::Outline)
+            button_with(row![look.icons.view(Icon::Download, 16.0, look.p.text_strong), label(download_all_label(ids.len(), size), Scale::Sm).weight(Weight::Semibold)].spacing(8).align_y(Alignment::Center), ButtonKind::Outline)
                 .padding([9, 12])
                 .on_press(Msg::DownloadAll(message.to_string())),
         );

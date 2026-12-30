@@ -13,7 +13,8 @@ use dissent_core::tracker::folders::FolderScan;
 use dissent_core::tracker::{CategoryId, DownloadRules, SeedLimit};
 use dissent_core::{CommunityId, Engine};
 use dissent_ui_model::format::format_bytes;
-use iced::widget::{column, container, row, text};
+use iced::widget::text::{LineHeight, Wrapping};
+use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Task};
 
 use super::os::Pick;
@@ -22,8 +23,11 @@ use super::{Out, Page, State};
 use crate::ui::organisms::Layer;
 use crate::ui::molecules::form_field_compact;
 use crate::ui::style::button::Button as Kind;
-use crate::ui::atoms::{chip_button, muted_compact, overline_compact, field_checkbox, file_type_tile, input, radio as kit_radio, select, TileSize};
-use crate::ui::{atoms, fonts, organisms, style, tokens};
+use crate::ui::atoms::{
+    chip_button, field_checkbox, file_type_tile, input, label, muted_compact, overline_compact, radio as kit_radio, select, surface, LabelScale, Scale, Surface, TileSize, Tone,
+    Typeset, Weight,
+};
+use crate::ui::{atoms, organisms, tokens};
 
 /// Who may add files to a new category (`WHO` in `files-section.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,19 +595,19 @@ fn file_row<'a>(path: &'a str, ext: &'a str, name: String, size: u64, state: Str
         tick = tick.on_toggle(move |_| super::Msg::Add(Msg::Toggle(path.to_owned())));
     }
     let tile = file_type_tile(if ext.is_empty() { "FILE" } else { ext }, TileSize::Wide);
-    let verdict = text(state_text(&state)).size(tokens::FS_SM).font(fonts::SEMIBOLD).width(160).align_x(Alignment::End).style(match state.as_str() {
-        "ready" => style::text::success,
-        "already_listed" => style::text::accent,
-        "checking" => style::text::muted,
-        _ => style::text::danger,
+    let verdict = label(state_text(&state), Scale::Sm).weight(Weight::Semibold).width(160).align_x(Alignment::End).tone(match state.as_str() {
+        "ready" => Tone::Success,
+        "already_listed" => Tone::Accent,
+        "checking" => Tone::Muted,
+        _ => Tone::Danger,
     });
-    container(
-        row![tick, tile, text(name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill).wrapping(text::Wrapping::None), muted_compact(format_bytes(size as f64)), verdict]
+    surface(
+        row![tick, tile, label(name, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong).width(Length::Fill).wrapping(Wrapping::None), muted_compact(format_bytes(size as f64)), verdict]
             .spacing(tokens::S3)
             .align_y(Alignment::Center),
+        Surface::PanelRow,
     )
     .padding([tokens::S2, tokens::S3])
-    .style(style::container::panel_row)
     .into()
 }
 
@@ -612,7 +616,7 @@ fn chip<'a>(t: &'a str, on: bool) -> Element<'a, super::Msg> {
 }
 
 fn small_input<'a>(value: &'a str, on: fn(String) -> Msg, enabled: bool) -> Element<'a, super::Msg> {
-    let mut i = input("", value).line_height(text::LineHeight::default()).width(80).padding([6.0, tokens::S2]);
+    let mut i = input("", value).line_height(LineHeight::default()).width(80).padding([6.0, tokens::S2]);
     if enabled {
         i = i.on_input(move |s| super::Msg::Add(on(s)));
     }
@@ -626,7 +630,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
     let close = super::Msg::Add(Msg::Close);
     let primary = |label: String, on: Option<Msg>| atoms::btn(label, on.map(super::Msg::Add), Kind::Primary);
     let cancel = atoms::btn("Cancel", Some(close.clone()), Kind::Ghost);
-    let error: Option<Element<'a, super::Msg>> = a.error.as_deref().map(|e| text(e).size(tokens::FS_SM).style(style::text::danger).into());
+    let error: Option<Element<'a, super::Msg>> = a.error.as_deref().map(|e| label(e, Scale::Sm).tone(Tone::Danger).into());
     let dialog: Element<'a, super::Msg> = match &a.form {
         Form::Category(d) => {
             let types = iced::widget::Row::with_children(view.map_or(&[][..], |v| v.all_types.as_slice()).iter().map(|t| chip(t, d.types.contains(t))))
@@ -634,19 +638,19 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .wrap();
             let ratio = row![
                 field_checkbox(d.ratio_on).on_toggle(|on| super::Msg::Add(Msg::RatioOn(on))),
-                text("Ask for a ratio of at least").size(tokens::FS_UI),
+                label("Ask for a ratio of at least", Scale::Ui),
                 small_input(&d.ratio, Msg::Ratio, d.ratio_on),
-                text("after").size(tokens::FS_UI),
+                label("after", Scale::Ui),
                 small_input(&d.after_gb, Msg::AfterGb, d.ratio_on),
-                text("GB").size(tokens::FS_UI),
+                label("GB", Scale::Ui),
             ]
             .spacing(tokens::S2)
             .align_y(Alignment::Center);
             let seed = row![
                 field_checkbox(d.seed_on).on_toggle(|on| super::Msg::Add(Msg::SeedOn(on))),
-                text("Ask people to seed for").size(tokens::FS_UI),
+                label("Ask people to seed for", Scale::Ui),
                 small_input(&d.hours, Msg::Hours, d.seed_on),
-                text("h after they download").size(tokens::FS_UI),
+                label("h after they download", Scale::Ui),
             ]
             .spacing(tokens::S2)
             .align_y(Alignment::Center);
@@ -683,7 +687,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             let chosen = all.iter().find(|t| t.id == f.category).cloned();
             let keep = row![
                 field_checkbox(f.keep_seeding).on_toggle(|on| super::Msg::Add(Msg::KeepSeeding(on))),
-                column![text("Keep seeding after one full copy has gone out").size(tokens::FS_UI).style(style::text::strong), muted_compact("Off: stops once members have received one full copy from you.")],
+                column![label("Keep seeding after one full copy has gone out", Scale::Ui).tone(Tone::Strong), muted_compact("Off: stops once members have received one full copy from you.")],
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
@@ -733,12 +737,12 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                     .spacing(tokens::S3);
                     let how = column![
                         row![
-                            kit_radio("List as one folder", false, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).text_size(tokens::FS_UI),
+                            kit_radio("List as one folder", false, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).label_scale(Scale::Ui),
                             muted_compact("Members see what is inside and download it whole."),
                         ]
                         .spacing(tokens::S2)
                         .align_y(Alignment::Center),
-                        kit_radio("List each file separately", true, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).text_size(tokens::FS_UI),
+                        kit_radio("List each file separately", true, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).label_scale(Scale::Ui),
                     ]
                     .spacing(4);
                     dlg = dlg
@@ -760,7 +764,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
 
 /// "Visible to" (`data-visible-to`): every member, or only the members ticked here, the owner and admins.
 fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
-    let pick = |label: &'static str, on: bool| kit_radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).text_size(tokens::FS_UI);
+    let pick = |label: &'static str, on: bool| kit_radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).label_scale(Scale::Ui);
     let mut col = column![overline_compact("Visible to"), pick("Every member", false), pick("Only some members", true)].spacing(tokens::S2);
     if d.restricted {
         let mut list = column![].spacing(4);
@@ -768,7 +772,7 @@ fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
             list = list.push(
                 field_checkbox(d.picked.contains(root))
                     .label(name.as_str())
-                    .text_size(tokens::FS_UI)
+                    .label_scale(Scale::Ui)
                     .on_toggle(move |_| super::Msg::Add(Msg::ToggleMember(root.clone()))),
             );
         }

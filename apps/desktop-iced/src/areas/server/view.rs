@@ -8,7 +8,8 @@ use dissent_ui_model::channel_layout::{Entry, VIRTUAL_TEXT, VIRTUAL_VOICE};
 use dissent_ui_model::moderation::{self, ACCESS_ROLES};
 use dissent_ui_model::roles::{self as role_rules, PERM_LABELS, ROLE_COLORS};
 use dissent_ui_model::server as rules;
-use iced::widget::{column, container, image, row, scrollable, stack, text, text_editor, Column, Space};
+use iced::widget::text::{IntoFragment, LineHeight};
+use iced::widget::{column, container, image, row, stack, text_editor, Column, Space};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::forms::{Access, Banner};
@@ -16,33 +17,45 @@ use super::{ChannelPage, ChannelSection, Dialog, LayoutOp, Msg, Page, PickFor, S
 use crate::areas::Cx;
 use crate::ui::organisms::dialog;
 use crate::ui::atoms::{
-    button_with, checkbox as kit_checkbox, icon_button, radio as kit_radio, select, slider as level_slider, swatch, text_area, tip, toggle, ButtonKind as B, SwatchEdge, TipPosition,
+    button_with, checkbox as kit_checkbox, heading, icon_button, label, lh, option_card, overline_compact, radio as kit_radio, scroll, select, slider as level_slider, surface, swatch,
+    text_area, tip, toggle, ButtonKind as B, LabelScale, Scale, Surface, SwatchEdge, TipPosition, Tone, Typeset, Weight,
 };
 use crate::ui::molecules::{banner, BannerKind, ListRow, NavRow};
 use crate::ui::palette::{hex_color, ROLE_DEFAULT};
 use crate::ui::templates::section_settings;
-use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8};
-use crate::ui::{atoms, fonts, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
+use crate::ui::tokens::{BTN_H, S1, S2, S3, S4, S6, S8};
+use crate::ui::{atoms, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
 
 type El<'a> = Element<'a, Msg>;
 
 // ---- small parts ----
 
-fn label<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
-    text(t).size(FS_CAPTION).font(fonts::BOLD).style(style::text::muted).into()
+/// A field's or the section list's caption: 12 px bold, muted.
+fn caption<'a>(t: impl IntoFragment<'a>) -> El<'a> {
+    label(t, Scale::Caption).weight(Weight::Bold).tone(Tone::Muted).into()
 }
 
-fn muted<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
-    text(t).size(FS_SM).style(style::text::muted).into()
+fn muted<'a>(t: impl IntoFragment<'a>) -> El<'a> {
+    atoms::muted_compact(t).into()
 }
 
-fn title<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
-    text(t).size(FS_HEAD).font(fonts::BOLD).style(style::text::strong).into()
+/// A danger line: 13 px on the font's own line height.
+fn danger<'a>(t: impl IntoFragment<'a>) -> El<'a> {
+    label(t, Scale::Sm).tone(Tone::Danger).into()
+}
+
+/// A card's or list's heading: 14 px semibold, strong.
+fn subhead<'a>(t: impl IntoFragment<'a>) -> iced::widget::Text<'a> {
+    label(t, Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong)
+}
+
+fn title<'a>(t: impl IntoFragment<'a>) -> El<'a> {
+    label(t, Scale::Head).weight(Weight::Bold).tone(Tone::Strong).into()
 }
 
 /// The pages' buttons: a 14 px medium label, 8 by 16 px padding, 40 px high.
-fn btn<'a>(t: impl text::IntoFragment<'a>, msg: Option<Msg>, kind: B) -> El<'a> {
-    button_with(text(t).size(FS_UI).font(fonts::MEDIUM), kind).on_press_maybe(msg).padding([S2, S4]).height(BTN_H).into()
+fn btn<'a>(t: impl IntoFragment<'a>, msg: Option<Msg>, kind: B) -> El<'a> {
+    button_with(label(t, Scale::Ui).weight(Weight::Medium), kind).on_press_maybe(msg).padding([S2, S4]).height(BTN_H).into()
 }
 
 /// The pages' icon buttons are 28 px square.
@@ -54,19 +67,19 @@ fn icon_btn<'a>(kit: &'a Kit, icon: Icon, label: &'static str, msg: Option<Msg>)
 
 /// The pages' fields: 8 by 12 px padding around 14 px text on the default line height.
 fn input<'a>(placeholder: &'a str, value: &'a str, on: impl Fn(String) -> Msg + 'a) -> iced::widget::TextInput<'a, Msg> {
-    atoms::input(placeholder, value).on_input(on).padding([S2, S3]).line_height(text::LineHeight::default())
+    atoms::input(placeholder, value).on_input(on).padding([S2, S3]).line_height(LineHeight::default())
 }
 
 fn field<'a>(name: &'a str, body: impl Into<El<'a>>) -> El<'a> {
-    column![label(name), body.into()].spacing(S2).into()
+    column![caption(name), body.into()].spacing(S2).into()
 }
 
 fn card<'a>(body: impl Into<El<'a>>) -> El<'a> {
-    container(body).padding(S4).width(Length::Fill).style(style::container::card).into()
+    surface(body, Surface::Card).padding(S4).width(Length::Fill).into()
 }
 
-fn pill<'a>(t: impl text::IntoFragment<'a>, kind: Pill) -> El<'a> {
-    container(text(t).size(FS_CAPTION).font(fonts::SEMIBOLD)).padding([2.0, S2]).style(style::container::pill_of(kind)).into()
+fn pill<'a>(t: impl IntoFragment<'a>, kind: Pill) -> El<'a> {
+    surface(label(t, Scale::Caption).weight(Weight::Semibold), Surface::Pill(kind)).padding([2.0, S2]).into()
 }
 
 /// A 28 px colour to pick, ringed when chosen.
@@ -98,7 +111,7 @@ fn nav_item<'a>(name: &'a str, selected: bool, msg: Msg) -> El<'a> {
 }
 
 fn nav_head<'a>(name: String) -> El<'a> {
-    container(text(name).size(FS_CAPTION).font(fonts::BOLD).style(style::text::muted)).padding([S2, S3]).into()
+    container(caption(name)).padding([S2, S3]).into()
 }
 
 // ---- pages ----
@@ -171,7 +184,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
         Banner::Upload(_) => muted("A new banner is picked. Save to publish it."),
         Banner::Preset(i) => {
             let (_, a, _) = rules::BANNER_PRESETS[*i as usize];
-            container(Space::new().height(120)).width(Length::Fill).style(style::container::patch_color(hex_color(a), 8)).into()
+            surface(Space::new().height(120), Surface::PatchColor(hex_color(a), 8.0)).width(Length::Fill).into()
         }
         Banner::None => muted("No banner."),
     };
@@ -208,7 +221,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
     for (value, text_) in rules::HISTORY {
         let all = value == "all";
         hist = hist.push(
-            kit_radio(text_, all, Some(history == "all"), Msg::History).text_size(FS_UI),
+            kit_radio(text_, all, Some(history == "all"), Msg::History).label_scale(Scale::Ui),
         );
     }
     if v.history_locked {
@@ -222,7 +235,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
         field(
             "DESCRIPTION",
             column![
-                text_area(&p.description).on_action(Msg::Description).height(110).padding(S3).line_height(text::LineHeight::default()),
+                text_area(&p.description).on_action(Msg::Description).height(110).padding(S3).line_height(LineHeight::default()),
                 muted(format!("{} / {}", d.description.chars().count(), rules::MAX_DESCRIPTION)),
             ]
             .spacing(S1)
@@ -236,7 +249,7 @@ fn profile<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Communi
 fn privacy<'a>(p: &'a ServerPage, v: &'a CommunityView) -> El<'a> {
     let status: El<'a> = match &p.member_only {
         None => muted("Checking the member devices…"),
-        Some(Err(e)) => text(e.clone()).size(FS_SM).style(style::text::danger).into(),
+        Some(Err(e)) => danger(e.clone()),
         Some(Ok(s)) => {
             let mut c = Column::new().spacing(S2);
             if s.waiting > 0 {
@@ -252,7 +265,7 @@ fn privacy<'a>(p: &'a ServerPage, v: &'a CommunityView) -> El<'a> {
         column![
             row![
                 column![
-                    text("Member-only server details").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+                    subhead("Member-only server details"),
                     muted("Members, names, roles and channels are sealed so only members can read them."),
                 ]
                 .spacing(S1)
@@ -281,7 +294,7 @@ fn channels<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> 
             row![
                 Space::new().width(if indent { S6 } else { 0.0 }),
                 kit.icons.themed(icon, 16.0, |p| p.muted),
-                text(ch.name.clone()).size(FS_UI).style(style::text::body).width(Length::Fill),
+                label(ch.name.clone(), Scale::Ui).tone(Tone::Body).width(Length::Fill),
                 icon_btn(kit, Icon::ArrowUp, "Move up", lay(LayoutOp::StepChannel { channel: id.clone(), up: true })),
                 icon_btn(kit, Icon::ArrowDown, "Move down", lay(LayoutOp::StepChannel { channel: id.clone(), up: false })),
                 icon_btn(kit, Icon::Settings, "Edit Channel", Some(Msg::EditChannel { community: c.clone(), channel: id })),
@@ -304,7 +317,7 @@ fn channels<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> 
                 let voice = k.id == VIRTUAL_VOICE;
                 list = list.push(
                     row![
-                        text(k.name.to_uppercase()).size(FS_CAPTION).font(fonts::BOLD).style(style::text::muted).width(Length::Fill),
+                        label(k.name.to_uppercase(), Scale::Caption).weight(Weight::Bold).tone(Tone::Muted).width(Length::Fill),
                         icon_btn(kit, Icon::Plus, "Create Channel", can.then(|| Msg::CreateChannel { community: c.clone(), voice, category: (!virt).then(|| k.id.clone()) })),
                         icon_btn(kit, Icon::ArrowUp, "Move up", lay(LayoutOp::StepCategory { category: k.id.clone(), up: true })),
                         icon_btn(kit, Icon::ArrowDown, "Move down", lay(LayoutOp::StepCategory { category: k.id.clone(), up: false })),
@@ -348,8 +361,8 @@ fn member_row<'a>(state: &'a State, m: &'a MemberInfo, actions: Vec<El<'a>>) -> 
     let (role, banned) = state.member_state(m);
     let avatar = Avatar::new(&m.root_id, &m.display_name).picture(picture(state, ImageKind::Avatar, m.avatar.as_deref())).size(AvatarSize::Sm);
     let name = ListRow::two_line(
-        text(m.display_name.clone()).size(FS_UI).font(fonts::MEDIUM).style(style::text::strong),
-        text(m.handle.clone().unwrap_or_else(|| m.suffix.clone())).size(FS_CAPTION).style(style::text::faint),
+        label(m.display_name.clone(), Scale::Ui).weight(Weight::Medium).tone(Tone::Strong),
+        label(m.handle.clone().unwrap_or_else(|| m.suffix.clone()), Scale::Caption).tone(Tone::Faint),
         0.0,
     );
     let mut r = ListRow::new(avatar, name, B::Bare).padding([S2, 0.0]);
@@ -415,9 +428,9 @@ fn roles<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Community
         list = list.push(
             button_with(
                 row![
-                    container(Space::new().width(12).height(12)).style(style::container::patch_color(color, 6)),
-                    text(r.name.clone()).size(FS_UI).width(Length::Fill),
-                    text(role_rules::members_label(count)).size(FS_CAPTION).style(style::text::faint),
+                    surface(Space::new().width(12).height(12), Surface::PatchColor(color, 6.0)),
+                    label(r.name.clone(), Scale::Ui).width(Length::Fill),
+                    label(role_rules::members_label(count), Scale::Caption).tone(Tone::Faint),
                 ]
                 .spacing(S2)
                 .align_y(Alignment::Center),
@@ -431,7 +444,7 @@ fn roles<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Community
     let honored = card(
         row![
             column![
-                text("Roles grant permissions").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+                subhead("Roles grant permissions"),
                 muted(match &p.roles_gate {
                     Some((off, out)) if !(off.is_empty() && out.is_empty()) => role_rules::gate_summary(off, out),
                     _ => "When on, holders of a custom role may do what it grants.".to_string(),
@@ -446,7 +459,7 @@ fn roles<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, v: &'a Community
         .align_y(Alignment::Center),
     );
     let top = row![
-        text("Custom roles").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),
+        subhead("Custom roles").width(Length::Fill),
         btn("Create Role", ed.can_manage_roles().then_some(Msg::SelectRole(None)), B::Primary),
     ]
     .align_y(Alignment::Center);
@@ -472,7 +485,7 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
         let can = editable && ed.can_grant(name);
         perms = perms.push(
             row![
-                column![text(label_).size(FS_UI).style(style::text::strong), text(hint).size(FS_CAPTION).style(style::text::faint)].width(Length::Fill),
+                column![label(label_, Scale::Ui).tone(Tone::Strong), label(hint, Scale::Caption).tone(Tone::Faint)].width(Length::Fill),
                 toggle(on).on_toggle_maybe(can.then_some(move |_| Msg::RolePerm(name.to_string()))),
             ]
             .align_y(Alignment::Center)
@@ -486,7 +499,7 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
                 let on = state.holds(role, &m.root_id);
                 let user = m.root_id.clone();
                 holders = holders.push(
-                    kit_checkbox(on).label(m.display_name.clone()).on_toggle_maybe(editable.then_some(move |on| Msg::AssignRole { user: user.clone(), on })).text_size(FS_UI),
+                    kit_checkbox(on).label(m.display_name.clone()).on_toggle_maybe(editable.then_some(move |on| Msg::AssignRole { user: user.clone(), on })).label_scale(Scale::Ui),
                 );
             }
         }
@@ -498,7 +511,7 @@ fn role_editor<'a>(state: &'a State, _kit: &'a Kit, f: &'a super::RoleForm, v: &
     actions = actions.push(btn("Close", Some(Msg::CloseRole), B::Ghost));
     card(
         column![
-            text(if f.id.is_some() { "Edit Role" } else { "New Role" }).size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+            subhead(if f.id.is_some() { "Edit Role" } else { "New Role" }),
             field("ROLE NAME", input("Role name", &f.draft.name, Msg::RoleName)),
             field("COLOUR", colors),
             field("POSITION", column![input("0", &f.position, Msg::RolePosition).width(110), muted(format!("Higher roles rank above lower ones. Yours goes up to {}.", ed.max_position()))].spacing(S1)),
@@ -517,7 +530,7 @@ fn bots<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, rv: &'a dissent_c
         list = list.push(
             row![
                 kit.icons.themed(Icon::Bot, 16.0, |p| p.muted),
-                text(b.name.clone()).size(FS_UI).style(style::text::strong).width(Length::Fill),
+                label(b.name.clone(), Scale::Ui).tone(Tone::Strong).width(Length::Fill),
                 icon_btn(kit, Icon::Trash2, "Remove Bot", can.then(|| Msg::RemoveBot { user: b.root_id.clone(), name: b.name.clone() })),
             ]
             .spacing(S2)
@@ -531,9 +544,9 @@ fn bots<'a>(state: &'a State, kit: &'a Kit, p: &'a ServerPage, rv: &'a dissent_c
     for r in state.roles_shown() {
         let on = p.bot_roles.contains(&r.id);
         let id = r.id.clone();
-        roles = roles.push(kit_checkbox(on).label(r.name.clone()).on_toggle(move |_| Msg::BotRole(id.clone())).text_size(FS_SM));
+        roles = roles.push(kit_checkbox(on).label(r.name.clone()).on_toggle(move |_| Msg::BotRole(id.clone())).label_scale(Scale::Sm));
     }
-    let mut col = column![text("Bots").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong), card(list)].spacing(S3);
+    let mut col = column![subhead("Bots"), card(list)].spacing(S3);
     if can {
         col = col.push(
             column![
@@ -550,10 +563,10 @@ fn invite_list<'a>(state: &'a State, kit: &'a Kit, expiry: usize) -> El<'a> {
     let now = super::now_ms();
     let mut picks = row![].spacing(S1);
     for (i, (name, _)) in rules::INVITE_EXPIRY.iter().enumerate() {
-        picks = picks.push(button_with(text(*name).size(FS_SM), B::Tab { selected: i == expiry }).on_press(Msg::InviteExpiry(i)).padding([S1, S3]));
+        picks = picks.push(button_with(label(*name, Scale::Sm), B::Tab { selected: i == expiry }).on_press(Msg::InviteExpiry(i)).padding([S1, S3]));
     }
     let make = column![
-        label("EXPIRE AFTER"),
+        caption("EXPIRE AFTER"),
         picks,
         row![btn("Create Invite", Some(Msg::NewInvite { full: false }), B::Primary), btn("Copy Full Link", Some(Msg::NewInvite { full: true }), B::Secondary)].spacing(S2),
         muted("A new link is copied. The full link also works while no member is online."),
@@ -572,8 +585,8 @@ fn invite_list<'a>(state: &'a State, kit: &'a Kit, expiry: usize) -> El<'a> {
                 c = c.push(
                     row![
                         column![
-                            text(i.id.chars().take(8).collect::<String>()).size(FS_UI).font(fonts::MEDIUM).style(style::text::strong),
-                            text(rules::invite_state(revoked, i.expires_ms, i.uses, now)).size(FS_CAPTION).style(if live { style::text::muted } else { style::text::danger }),
+                            label(i.id.chars().take(8).collect::<String>(), Scale::Ui).weight(Weight::Medium).tone(Tone::Strong),
+                            label(rules::invite_state(revoked, i.expires_ms, i.uses, now), Scale::Caption).tone(if live { Tone::Muted } else { Tone::Danger }),
                         ]
                         .width(Length::Fill),
                         icon_btn(kit, Icon::Copy, "Copy", live.then(|| Msg::Copy(i.link.clone()))),
@@ -650,8 +663,8 @@ fn overview<'a>(ch: &'a ChannelInfo, f: &'a super::forms::Follow<super::forms::C
         for (value, name, help) in rules::VISIBILITY {
             vis = vis.push(
                 column![
-                    kit_radio(name, value, Some(d.visibility.as_str()).filter(|v| *v == value).map(|_| value), Msg::Visibility).text_size(FS_UI),
-                    container(text(help).size(FS_CAPTION).style(style::text::faint)).padding(iced::Padding { left: S6, ..iced::Padding::ZERO }),
+                    kit_radio(name, value, Some(d.visibility.as_str()).filter(|v| *v == value).map(|_| value), Msg::Visibility).label_scale(Scale::Ui),
+                    container(label(help, Scale::Caption).tone(Tone::Faint)).padding(iced::Padding { left: S6, ..iced::Padding::ZERO }),
                 ]
                 .spacing(2),
             );
@@ -685,7 +698,7 @@ fn access_picker<'a>(state: &'a State, a: &'a Access, on_role: fn(String) -> Msg
     for (role, name) in ACCESS_ROLES {
         let fixed = moderation::access_role_fixed(role);
         roles = roles.push(
-            kit_checkbox(a.has_role(role)).label(name).on_toggle_maybe((enabled && !fixed).then_some(move |_| on_role(role.to_string()))).text_size(FS_UI),
+            kit_checkbox(a.has_role(role)).label(name).on_toggle_maybe((enabled && !fixed).then_some(move |_| on_role(role.to_string()))).label_scale(Scale::Ui),
         );
     }
     let mut members = Column::new().spacing(S2);
@@ -693,23 +706,23 @@ fn access_picker<'a>(state: &'a State, a: &'a Access, on_role: fn(String) -> Msg
         for m in v.members.iter().filter(|m| !m.banned && m.role != "owner" && m.role != "admin") {
             let id = m.root_id.clone();
             members = members.push(
-                kit_checkbox(a.members.contains(&m.root_id)).label(m.display_name.clone()).on_toggle_maybe(enabled.then_some(move |_| on_member(id.clone()))).text_size(FS_UI),
+                kit_checkbox(a.members.contains(&m.root_id)).label(m.display_name.clone()).on_toggle_maybe(enabled.then_some(move |_| on_member(id.clone()))).label_scale(Scale::Ui),
             );
         }
     }
-    column![field("ROLES", roles), field("MEMBERS", scrollable(members).height(Length::Shrink).style(style::scroll::default))].spacing(S4).into()
+    column![field("ROLES", roles), field("MEMBERS", scroll(members).height(Length::Shrink))].spacing(S4).into()
 }
 
 fn permissions<'a>(state: &'a State, p: &'a ChannelPage) -> El<'a> {
     if let Some(e) = &p.access_error {
-        return text(e.clone()).size(FS_SM).style(style::text::danger).into();
+        return danger(e.clone());
     }
     let Some(a) = &p.access else { return loading() };
     let d = &a.draft;
     let mut col = column![card(
         row![
             column![
-                text("Private Channel").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
+                subhead("Private Channel"),
                 muted("Only the roles and members picked here, and the owner and admins, can see and read it."),
             ]
             .spacing(S1)
@@ -742,19 +755,18 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let join = s.tab == Some(Tab::Join);
             // The tab list (`server-dialog.tsx`): 40 px tabs, 16 px medium, an accent underline under the open one, and
             // a 1 px line under them all. The underline is as wide as the label (Iced cannot size it to the text).
-            let tab = |label: &'static str, t: Tab, on: bool, w: f32| -> El<'a> {
-                let underline = container(Space::new()).width(w).height(2);
-                let underline = if on { underline.style(style::container::patch(|p| p.accent_text, 0)) } else { underline };
-                let label = text(label).size(16).line_height(lh(22.0)).font(fonts::MEDIUM).style(if on { style::text::strong } else { style::text::muted });
-                button_with(column![container(label).height(38).center_y(38), underline], B::Bare).on_press(Msg::Tab(t)).padding(0).into()
+            let tab = |name: &'static str, t: Tab, on: bool, w: f32| -> El<'a> {
+                let underline = if on { surface(Space::new(), Surface::Patch(|p| p.accent_text, 0.0)) } else { container(Space::new()) }.width(w).height(2);
+                let name = label(name, Scale::Body).line_height(lh(22.0)).weight(Weight::Medium).tone(if on { Tone::Strong } else { Tone::Muted });
+                button_with(column![container(name).height(38).center_y(38), underline], B::Bare).on_press(Msg::Tab(t)).padding(0).into()
             };
             let tabs = column![
                 row![tab("Create server", Tab::Create, !join, 101.0), tab("Join server", Tab::Join, join, 81.0)].spacing(S4),
-                container(Space::new()).width(Length::Fill).height(1).style(style::container::patch(|p| p.border, 0)),
+                surface(Space::new(), Surface::Patch(|p| p.border, 0.0)).width(Length::Fill).height(1),
             ];
             let d = dialog("Servers").close(&kit.icons, Msg::DismissDialog).push(tabs);
             if join {
-                d.push(sm_muted("Paste an invite link from someone in the server."))
+                d.push(atoms::muted("Paste an invite link from someone in the server."))
                     .push(text_box(&s.invite_box, "dissent://invite/…", Msg::InviteEdit))
                     .action(atoms::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy).then_some(Msg::DoJoin), B::Primary))
                     .into()
@@ -765,22 +777,22 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     Some(p) => image(p.preview.clone()).width(92).height(92).content_fit(iced::ContentFit::Cover).border_radius(46.0).into(),
                     None => kit.icons.themed(Icon::Camera, 32.0, |p| p.muted).into(),
                 };
-                let tile = container(inner).center(96).style(style::container::picture_drop);
-                let badge = container(kit.icons.themed(Icon::Plus, 16.0, |p| p.on_accent)).center(28).style(style::container::plus_badge);
+                let tile = surface(inner, Surface::PictureDrop).center(96);
+                let badge = surface(kit.icons.themed(Icon::Plus, 16.0, |p| p.on_accent), Surface::PlusBadge).center(28);
                 let picker = button_with(stack![tile, container(badge).width(96).height(96).align_right(96).align_bottom(96)], B::Bare)
                     .on_press(Msg::Pick(PickFor::NewServerIcon))
                     .padding(0);
                 let form = column![
                     column![
-                        text("Customize Your Server").size(FS_HEAD).line_height(lh(24.0)).font(fonts::BOLD).style(style::text::strong),
-                        sm_muted("Give your new server a personality with a name and an icon. You can always change it later."),
+                        heading("Customize Your Server"),
+                        atoms::muted("Give your new server a personality with a name and an icon. You can always change it later."),
                     ]
                     .spacing(S1),
                     container(picker).center_x(Length::Fill),
                     column![
                         row![
-                            text("SERVER NAME").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
-                            text("*").size(FS_META).font(fonts::SEMIBOLD).style(style::text::danger),
+                            overline_compact("SERVER NAME"),
+                            label("*", Scale::Meta).weight(Weight::Semibold).tone(Tone::Danger),
                         ]
                         .spacing(S1),
                         atoms::input("Server name", &s.name).on_input(Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name"),
@@ -798,12 +810,12 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let dlg = dialog("Join Server").close(&kit.icons, Msg::DismissDialog);
             match preview {
                 None => dlg.push(muted("Looking up the invite…")).into(),
-                Some(Err(e)) => dlg.push(text(format!("This invite could not be read: {e}")).size(FS_SM).style(style::text::danger)).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into(),
+                Some(Err(e)) => dlg.push(danger(format!("This invite could not be read: {e}"))).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into(),
                 Some(Ok(p)) => {
                     let head = row![
                         Avatar::new(&p.community, &p.name).picture(picture(state, ImageKind::Avatar, p.icon.as_deref())).size(AvatarSize::Lg),
                         column![
-                            text(p.name.clone()).size(FS_TITLE).font(fonts::BOLD).style(style::text::strong),
+                            atoms::title(p.name.clone()),
                             muted(format!("{} online · {} members", p.online_count, p.member_count)),
                         ]
                         .spacing(S1)
@@ -812,7 +824,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     .align_y(Alignment::Center);
                     let mut dlg = dlg.push(head);
                     if !p.description.is_empty() {
-                        dlg = dlg.push(text(p.description.clone()).size(FS_SM).style(style::text::body));
+                        dlg = dlg.push(label(p.description.clone(), Scale::Sm).tone(Tone::Body));
                     }
                     let dead = match p.invite {
                         InviteStatus::Revoked => Some("This invite was revoked."),
@@ -824,7 +836,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                             .action(atoms::btn("Open Server", Some(Msg::OpenJoined(p.community.clone())), B::Primary))
                             .into()
                     } else if let Some(dead) = dead {
-                        dlg.push(text(dead).size(FS_SM).style(style::text::danger)).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into()
+                        dlg.push(danger(dead)).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into()
                     } else {
                         dlg.action(atoms::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
                             .action(atoms::btn(if *busy { "Joining…" } else { "Join Server" }, (!*busy).then_some(Msg::DoJoin), B::Primary))
@@ -838,24 +850,22 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             // type's icon inside the field, the Private Channel switch, and two buttons sharing the footer.
             let kind_row = |voice: bool, icon: Icon, title: &'static str, desc: &'static str| -> El<'a> {
                 let on = form.voice == voice;
-                let dot = container(if on { Element::from(container(Space::new()).width(8).height(8).style(style::container::patch(|p| p.text_strong, 4))) } else { Space::new().into() })
-                    .center(20)
-                    .style(style::container::radio_mark(on));
+                let dot = surface(if on { Element::from(surface(Space::new(), Surface::Patch(|p| p.text_strong, 4.0)).width(8).height(8)) } else { Space::new().into() }, Surface::RadioMark(on))
+                    .center(20);
                 let head = row![
                     kit.icons.themed(icon, 20.0, |p| p.text_strong),
-                    text(title).size(FS_BODY).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong)
+                    option_title(title)
                 ]
                 .spacing(S2)
                 .align_y(Alignment::Center);
-                let body = column![head, text(desc).size(FS_SM).line_height(lh(17.0)).style(style::text::muted)].spacing(S1);
-                button_with(row![container(dot).padding(Padding { top: 2.0, ..Padding::ZERO }), body].spacing(S3), B::Bare)
+                let body = column![head, option_note(desc)].spacing(S1);
+                option_card(row![container(dot).padding(Padding { top: 2.0, ..Padding::ZERO }), body].spacing(S3))
                     .on_press(Msg::NewChVoice(voice))
                     .padding(S3)
                     .width(Length::Fill)
-                    .style(style::button::option_card)
                     .into()
             };
-            let heading = |t: &'static str| text(t).size(FS_SM).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong);
+            let heading = |t: &'static str| label(t, Scale::Sm).line_height(lh(19.0)).weight(Weight::Semibold).tone(Tone::Strong);
             let kinds = column![
                 heading("Channel Type"),
                 column![
@@ -878,7 +888,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 row![
                     row![
                         kit.icons.themed(Icon::Lock, 20.0, |p| p.text_strong),
-                        text("Private Channel").size(FS_BODY).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong)
+                        option_title("Private Channel")
                     ]
                     .spacing(S2)
                     .align_y(Alignment::Center),
@@ -887,7 +897,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 ]
                 .spacing(S3)
                 .align_y(Alignment::Center),
-                text("Only selected members and roles will be able to view this channel.").size(FS_SM).line_height(lh(17.0)).style(style::text::muted),
+                option_note("Only selected members and roles will be able to view this channel."),
             ]
             .spacing(S1);
             if private {
@@ -922,32 +932,34 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 Some(Ok(l)) => (l.as_str(), "", Some(Msg::Copy(l.clone()))),
             };
             // Read-only, not disabled: the link reads at full strength (`<Input readOnly>`).
-            let field = atoms::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(style::input::read_only);
+            let field = atoms::input_read_only(placeholder, value).width(Length::Fill);
             let mut d = dialog("Invite people")
                 .close(&kit.icons, Msg::DismissDialog)
-                .push(sm_muted("Anyone with this link can join the server. Share it out of band."))
+                .push(atoms::muted("Anyone with this link can join the server. Share it out of band."))
                 .push(row![field, atoms::btn_icon(&kit.icons, Icon::Copy, "Copy", copy, B::Primary)].spacing(S2).align_y(Alignment::Center));
             if let Some(Err(e)) = link {
-                d = d.push(text(e.clone()).size(FS_SM).style(style::text::danger));
+                d = d.push(danger(e.clone()));
             }
             d = d.push(atoms::btn("Copy full link (older versions)", Some(Msg::NewInvite { full: true }), B::Outline));
             d.into()
         }
         Dialog::Token(token) => dialog("Bot Token")
             .description("Copy the token now. It is shown only once; anyone with it can act as the bot.")
-            .push(container(text(token.as_str()).size(FS_SM).font(iced::Font::MONOSPACE)).padding(S3).width(Length::Fill).style(style::container::card))
+            .push(surface(label(token.as_str(), Scale::Sm).weight(Weight::Mono), Surface::Card).padding(S3).width(Length::Fill))
             .action(atoms::btn("Copy", Some(Msg::Copy(token.clone())), B::Secondary))
             .action(atoms::btn("Done", Some(Msg::DismissDialog), B::Primary))
             .into(),
     }
 }
 
-fn lh(px: f32) -> iced::widget::text::LineHeight {
-    iced::widget::text::LineHeight::Absolute(px.into())
+/// The title of a Create Channel option: 16 px semibold on 19, strong.
+fn option_title<'a>(t: &'a str) -> iced::widget::Text<'a> {
+    label(t, Scale::Body).line_height(lh(19.0)).weight(Weight::Semibold).tone(Tone::Strong)
 }
 
-fn sm_muted<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
-    text(t).size(FS_SM).line_height(lh(19.0)).style(style::text::muted).into()
+/// The line under a Create Channel option: 13 px on 17, muted.
+fn option_note<'a>(t: &'a str) -> iced::widget::Text<'a> {
+    label(t, Scale::Sm).line_height(lh(17.0)).tone(Tone::Muted)
 }
 
 /// A three-row text box (`components/ui/textarea.tsx`, `rows={3}`): 16/22 text, 10 px by 12 px padding, 88 px high.
@@ -956,9 +968,9 @@ fn text_box<'a>(content: &'a text_editor::Content, placeholder: &'a str, on: fn(
 }
 
 /// A dialog button that takes its share of a footer row (Create Channel's two-column footer).
-fn wide_btn<'a>(label: &'a str, msg: Option<Msg>, kind: B) -> El<'a> {
-    let font = if matches!(kind, B::Outline | B::Ghost) { fonts::MEDIUM } else { fonts::SEMIBOLD };
-    button_with(container(text(label).size(FS_SM).line_height(lh(18.0)).font(font)).center_x(Length::Fill), kind).on_press_maybe(msg).padding([11.0, 20.0]).width(Length::Fill).into()
+fn wide_btn<'a>(name: &'a str, msg: Option<Msg>, kind: B) -> El<'a> {
+    let weight = if matches!(kind, B::Outline | B::Ghost) { Weight::Medium } else { Weight::Semibold };
+    button_with(container(atoms::label(name, Scale::Sm).line_height(lh(18.0)).weight(weight)).center_x(Length::Fill), kind).on_press_maybe(msg).padding([11.0, 20.0]).width(Length::Fill).into()
 }
 
 /// Screenshots of the area's dialogs for comparing with the web UI, in `target/ui-shots/dialogs/`:

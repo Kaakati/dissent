@@ -5,15 +5,16 @@
 use dissent_core::{CommunityView, MemberInfo};
 use dissent_ui_model::moderation;
 use dissent_ui_model::people::{group_heading, Role};
-use iced::widget::{container, text, Column};
+use iced::widget::text::Wrapping;
+use iced::widget::{container, Column};
 use iced::{Alignment, Element, Length};
 
 use super::rows::avatar;
 use super::{Act, Look, Msg, State};
-use crate::ui::atoms::ButtonKind;
+use crate::ui::atoms::{label, surface, ButtonKind, Scale, Surface, Tone, Typeset, Weight};
 use crate::ui::molecules::ListRow;
 use crate::ui::organisms::{right_column, titled_card};
-use crate::ui::{atoms::scroll, fonts, organisms::menu, style, tokens, AvatarSize, Icon};
+use crate::ui::{atoms::scroll, organisms::menu, tokens, AvatarSize, Icon};
 
 /// The actions on a member, as the card offers them: none but Profile on yourself.
 pub fn member_acts(community: &CommunityView, m: &MemberInfo, me: Option<&str>) -> Vec<Act> {
@@ -70,31 +71,31 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
     for (role, list) in grouped(community) {
         // `h-10 items-end pt-s-5`: the heading sits at the bottom of a 40 px row.
         col = col.push(
-            container(text(group_heading(role, list.len()).to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted))
+            container(label(group_heading(role, list.len()).to_uppercase(), Scale::Meta).weight(Weight::Semibold).tone(Tone::Muted))
                 .height(40)
                 .padding(iced::Padding { left: tokens::S2, right: tokens::S2, bottom: 0.0, top: 0.0 })
                 .align_y(Alignment::End),
         );
         for m in list {
             let name_color = match role {
-                Role::Owner => style::text::of(|p| p.role_owner),
-                Role::Admin => style::text::of(|p| p.role_admin),
-                Role::Moderator => style::text::of(|p| p.role_mod),
-                _ => style::text::of(|p| p.text),
+                Role::Owner => Tone::Of(|p| p.role_owner),
+                Role::Admin => Tone::Of(|p| p.role_admin),
+                Role::Moderator => Tone::Of(|p| p.role_mod),
+                _ => Tone::Of(|p| p.text),
             };
             let pic = avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, Some(m.status));
-            let name = text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(name_color).width(Length::Fill);
+            let name = label(m.display_name.as_str(), Scale::Ui).weight(Weight::Medium).wrapping(Wrapping::None).tone(name_color).width(Length::Fill);
             let mut line = ListRow::new(pic, name, ButtonKind::Item { hovered: false, flat: false })
                 .height(tokens::ROW_MEMBER)
                 .on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), Some(community.id.clone())))));
             if m.relay_host {
-                line = line.trail(container(kit.icons.themed(Icon::Radio, 12.0, |p| p.link)).center(20).style(style::container::patch(|p| p.elevated, 10.0)));
+                line = line.trail(surface(kit.icons.themed(Icon::Radio, 12.0, |p| p.link), Surface::Patch(|p| p.elevated, 10.0)).center(20));
             }
             if m.bot {
                 line = line.trail(kit.icons.themed(Icon::Bot, tokens::ICON_SM, |p| p.muted));
             }
             if let Some(h) = &m.handle {
-                line = line.trail(text(format!("@{h}")).size(tokens::FS_META).wrapping(text::Wrapping::None).style(style::text::muted));
+                line = line.trail(label(format!("@{h}"), Scale::Meta).wrapping(Wrapping::None).tone(Tone::Muted));
             }
             let row_btn = line.into_button();
             let key = format!("member:{}", m.root_id);

@@ -3,7 +3,8 @@
 
 use std::sync::LazyLock;
 
-use iced::widget::{svg, Svg};
+use iced::widget::text::{LineHeight, Text};
+use iced::widget::{svg, text, Svg};
 use iced::{Color, Theme};
 
 use crate::ui::palette::Palette;
@@ -16,4 +17,9 @@ static OWL: LazyLock<svg::Handle> = LazyLock::new(|| svg::Handle::from_memory(OW
 /// The owl mark at `size` px, tinted by `color` from the palette.
 pub fn owl<'a>(size: f32, color: impl Fn(&Palette) -> Color + 'a) -> Svg<'a, Theme> {
     svg(OWL.clone()).width(size).height(size).style(move |t, _| svg::Style { color: Some(color(Palette::of(t))) })
+}
+
+/// The name "Dissent" as the brand line sets it (`Brand` in `gate.tsx`): 27 px bold on 34, strong.
+pub fn wordmark<'a>() -> Text<'a> {
+    text("Dissent").size(27).line_height(LineHeight::Absolute(34.into())).font(crate::ui::fonts::BOLD).style(crate::ui::style::text::strong)
 }

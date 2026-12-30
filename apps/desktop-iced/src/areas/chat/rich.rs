@@ -9,12 +9,13 @@
 use dissent_ui_model::code_highlight::{self, TokenKind};
 use dissent_ui_model::markdown::{self, Block, Inline};
 use dissent_ui_model::mentions::{split_mentions, MentionKind, MentionRef};
-use iced::font::{Style as FontStyle, Weight};
+use iced::font::Weight;
 use iced::widget::text::Span;
-use iced::widget::{column, container, rich_text, row, span, text, Column};
+use iced::widget::{column, row, Column};
 use iced::{border, Background, Color, Element, Font, Length};
 
-use crate::ui::{style, Palette};
+use crate::ui::atoms::{label, marked, prose, rich, surface, Marked, Scale, Surface};
+use crate::ui::Palette;
 
 /// What a click on a span of a message does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,20 +64,13 @@ struct Walk<'c, 'a> {
 type Sp = Span<'static, Link, Font>;
 
 impl Walk<'_, '_> {
-    fn font(style: Marks) -> Font {
-        let mut f = if style.code { Font::MONOSPACE } else { Font::DEFAULT };
-        if style.bold {
-            f.weight = Weight::Bold;
-        }
-        if style.italic {
-            f.style = FontStyle::Italic;
-        }
-        f
+    fn face(style: Marks) -> Marked {
+        Marked { bold: style.bold, italic: style.italic, mono: style.code }
     }
 
     fn styled(&self, s: String, style: Marks, link: Option<Link>, color: Option<Color>) -> Sp {
         let p = self.cx.p;
-        let mut sp: Sp = span(s).font(Self::font(style)).underline(style.underline).strikethrough(style.strike);
+        let mut sp: Sp = marked(s, Self::face(style)).underline(style.underline).strikethrough(style.strike);
         if let Some(c) = color {
             sp = sp.color(c);
         }
@@ -153,12 +147,12 @@ impl Walk<'_, '_> {
         if plain {
             if let Some(Inline::Text(t)) = nodes.first() {
                 if split_mentions(t, self.cx.refs, self.cx.everyone).iter().all(|s| s.mention.is_none()) {
-                    return text(t.clone()).size(size).color(color).width(Length::Fill).into();
+                    return prose(t.clone(), size).color(color).width(Length::Fill).into();
                 }
             }
         }
         let on_link = on_link.clone();
-        rich_text(spans).size(size).color(color).width(Length::Fill).on_link_click(move |l| on_link(l)).into()
+        rich(spans).size(size).color(color).width(Length::Fill).on_link_click(move |l| on_link(l)).into()
     }
 
     fn blocks<M: Clone + 'static>(&mut self, blocks: &[Block], depth: usize, on_link: &OnLink<M>) -> Vec<Element<'static, M>> {
@@ -180,7 +174,7 @@ impl Walk<'_, '_> {
                 Block::Quote(inner) => {
                     let body = Column::with_children(self.blocks(inner, depth, on_link)).spacing(2);
                     let bar = p.border;
-                    row![container(text("")).width(4).height(Length::Fill).style(style::container::fixed(style::container::surface(p, bar))), body]
+                    row![surface(label("", Scale::Body), Surface::FillColor(bar)).width(4).height(Length::Fill), body]
                         .spacing(8)
                         .height(Length::Shrink)
                         .into()
@@ -196,7 +190,7 @@ impl Walk<'_, '_> {
                         };
                         let mut body = vec![self.para(&item.inline, 15.0, Marks::default(), color, on_link)];
                         body.extend(self.blocks(&item.children, depth + 1, on_link));
-                        row![text(marker).color(p.muted).width(18), Column::with_children(body).spacing(2)].spacing(4).into()
+                        row![label(marker, Scale::Body).color(p.muted).width(18), Column::with_children(body).spacing(2)].spacing(4).into()
                     });
                     Column::with_children(rows.collect::<Vec<_>>()).spacing(2).into()
                 }
@@ -230,26 +224,22 @@ pub fn code_block<M: 'static>(lang: &str, code: &str, p: &Palette) -> Element<'s
         Some(tokens) => tokens
             .into_iter()
             .map(|t| {
-                let s = span(t.text).font(Font::MONOSPACE);
+                let s = marked(t.text, Marked { mono: true, ..Marked::default() });
                 match t.kind {
                     Some(k) => s.color(token_color(k, p)),
                     None => s,
                 }
             })
             .collect(),
-        None => vec![span(code.to_string()).font(Font::MONOSPACE)],
+        None => vec![marked(code.to_string(), Marked { mono: true, ..Marked::default() })],
     };
     let bg = p.sidebar;
     let mut col = column![].spacing(4);
     if !lang.trim().is_empty() {
-        col = col.push(text(lang.trim().to_string()).size(11).color(p.muted));
+        col = col.push(label(lang.trim().to_string(), Scale::Meta).color(p.muted));
     }
-    let body: Element<'static, M> = rich_text(spans).size(13).color(p.text).on_link_click(|_: ()| -> M { unreachable!("code has no links") }).into();
-    container(col.push(body))
-        .padding(8)
-        .width(Length::Fill)
-        .style(style::container::block(bg, 4.0))
-        .into()
+    let body: Element<'static, M> = rich(spans).size(Scale::Sm.px()).color(p.text).on_link_click(|_: ()| -> M { unreachable!("code has no links") }).into();
+    surface(col.push(body), Surface::Block(bg, 4.0)).padding(8).width(Length::Fill).into()
 }
 
 /// The blocks of a message body.
@@ -287,6 +277,7 @@ pub fn spoiler_count(source: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::font::Style as FontStyle;
 
     fn spans_of(source: &str, revealed: &[u32]) -> Vec<Sp> {
         let p = &crate::ui::palette::DARK;

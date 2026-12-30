@@ -3,18 +3,19 @@
 
 use dissent_core::{ContactEntry, ConversationSummary, Presence};
 use dissent_ui_model::people::{self, friends_tabs, matches_search, FriendsTab, PENDING_TIP};
-use iced::widget::{column, container, mouse_area, row, text, Column, Space};
+use iced::widget::text::{LineHeight, Wrapping};
+use iced::widget::{column, container, mouse_area, row, Column, Space};
 use iced::{Alignment, Element, Length};
 
 use super::rows::{avatar, presence_label, short_tag};
 use super::{Act, Msg, State};
 use crate::ui::atoms::{tip, TipPosition};
 use crate::ui::atoms::button::IconButton;
-use crate::ui::atoms::{button_with, dot, input, lh, text_area, ButtonKind, Round};
+use crate::ui::atoms::{button_with, dot, input, label, lh, surface, text_area, ButtonKind, Round, Scale, Surface, Tone, Typeset, Weight};
 use crate::ui::molecules::{tab, ListRow};
 use crate::ui::organisms::{header_bar_padded, right_column};
 use crate::ui::templates::Pane;
-use crate::ui::{atoms::{self, scroll}, fonts, organisms::{self, menu}, style, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
+use crate::ui::{atoms::{self, scroll}, organisms::{self, menu}, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
 
 /// The id of the Add Friend field.
 pub const ADD_INPUT: &str = "add-friend";
@@ -61,13 +62,13 @@ pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, 
         let count = (t == FriendsTab::Pending && incoming > 0).then(|| people::count_label(incoming as u32));
         tabs = tabs.push(tab(t.label(), count, t == state.tab && !state.add_open, Msg::Tab(t)));
     }
-    let add = button_with(container(text("Add Friend").size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(tokens::BTN_SM_H), ButtonKind::Toggle { on: state.add_open })
+    let add = button_with(container(label("Add Friend", Scale::Sm).weight(Weight::Semibold)).center_y(tokens::BTN_SM_H), ButtonKind::Toggle { on: state.add_open })
         .height(tokens::BTN_SM_H)
         .padding([0.0, tokens::S4])
         .on_press(Msg::ToggleAdd(true));
     let bar = row![
         kit.icons.themed(Icon::Users, tokens::ICON, |p| p.muted),
-        text("Friends").size(tokens::FS_HEAD).font(fonts::SEMIBOLD).style(style::text::strong),
+        label("Friends", Scale::Head).weight(Weight::Semibold).tone(Tone::Strong),
         container(dot(4.0, |p| p.faint)).padding([0.0, tokens::S2]),
         tabs,
         container(add).padding(iced::Padding { left: tokens::S2, ..iced::Padding::ZERO }),
@@ -81,7 +82,7 @@ pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, 
     } else {
         list(state, kit, images, conversations)
     };
-    Pane::headed(header, container(main).width(Length::Fill).height(Length::Fill).style(style::container::fill_of(|p| p.chat)))
+    Pane::headed(header, surface(main, Surface::Fill(|p| p.chat)).width(Length::Fill).height(Length::Fill))
 }
 
 /// Friends' right column: Active Now under the page's header.
@@ -91,17 +92,18 @@ pub fn active_now_column<'a>(state: &'a State, images: &'a ImageCache, conversat
 
 /// A list's heading (`Section`): small caps, 16 px above it and 8 below.
 fn section<'a>(title: String) -> Element<'a, Msg> {
-    container(text(title.to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted)).padding(iced::Padding { top: tokens::S4, bottom: tokens::S2, ..iced::Padding::ZERO }).into()
+    container(atoms::overline_compact(&title)).padding(iced::Padding { top: tokens::S4, bottom: tokens::S2, ..iced::Padding::ZERO }).into()
 }
 
 fn list<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
     let tab = state.tab;
     let people = listed(state, tab);
-    let search = input("Search", &state.query).on_input(Msg::Query).line_height(text::LineHeight::default());
+    let search = input("Search", &state.query).on_input(Msg::Query).line_height(LineHeight::default());
     let mut col = Column::new().padding([tokens::S4, tokens::S6]).width(Length::Fill);
     col = col.push(search).push(Space::new().height(tokens::S4));
     if state.contacts.value().is_none() {
-        return col.push(container(text("Loading…").style(style::text::muted)).padding(tokens::S4)).into();
+        return col.push(// No size: the app default, 16 px.
+        container(label("Loading…", Scale::Body).tone(Tone::Muted)).padding(tokens::S4)).into();
     }
     if people.is_empty() {
         return col.push(empty_tab(kit, tab)).into();
@@ -109,16 +111,18 @@ fn list<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversation
     let has_incoming = state.contacts.value().is_some_and(|c| !c.incoming.is_empty());
     if tab == FriendsTab::Pending && has_incoming {
         col = col.push(
-            container(row![kit.icons.themed(Icon::Info, tokens::ICON, |p| p.accent_text), text(PENDING_TIP).size(tokens::FS_UI).style(style::text::muted).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center))
-                .padding(tokens::S3)
-                .width(Length::Fill)
-                .style(style::container::patch(|p| p.sidebar, tokens::R2)),
+            surface(
+                row![kit.icons.themed(Icon::Info, tokens::ICON, |p| p.accent_text), label(PENDING_TIP, Scale::Ui).tone(Tone::Muted).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center),
+                Surface::Patch(|p| p.sidebar, tokens::R2),
+            )
+            .padding(tokens::S3)
+            .width(Length::Fill),
         );
     }
     col = col.push(section(tab.section(people.len())));
     for (i, (p, incoming)) in people.into_iter().enumerate() {
         if i > 0 {
-            col = col.push(container(Space::new()).width(Length::Fill).height(1).style(style::container::fill_of(|p| p.divider)));
+            col = col.push(surface(Space::new(), Surface::Fill(|p| p.divider)).width(Length::Fill).height(1));
         }
         col = col.push(person_row(state, kit, images, conversations, p, tab, incoming));
     }
@@ -131,8 +135,8 @@ fn empty_tab<'a>(kit: &'a Kit, tab: FriendsTab) -> Element<'a, Msg> {
     container(
         column![
             kit.icons.themed(Icon::Users, 40.0, |p| p.faint),
-            text(t).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::body),
-            text(l).size(tokens::FS_SM).style(style::text::muted).center(),
+            label(t, Scale::Body).weight(Weight::Semibold).tone(Tone::Body),
+            atoms::muted_compact(l).center(),
         ]
         .spacing(6)
         .max_width(360)
@@ -150,8 +154,8 @@ fn round_button<'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Msg) -> Eleme
 }
 
 /// A small text button on a request row (`Button size="sm"`): 36 px.
-fn small_button<'a>(label: &'a str, msg: Msg, kind: ButtonKind) -> Element<'a, Msg> {
-    button_with(container(text(label).size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(tokens::BTN_SM_H), kind).height(tokens::BTN_SM_H).padding([0.0, tokens::S3]).on_press(msg).into()
+fn small_button<'a>(name: &'a str, msg: Msg, kind: ButtonKind) -> Element<'a, Msg> {
+    button_with(container(atoms::label(name, Scale::Sm).weight(Weight::Semibold)).center_y(tokens::BTN_SM_H), kind).height(tokens::BTN_SM_H).padding([0.0, tokens::S3]).on_press(msg).into()
 }
 
 fn person_row<'a>(
@@ -170,11 +174,11 @@ fn person_row<'a>(
         _ => call_of(&p.root_id, conversations).map_or_else(|| presence_label(pres).to_string(), |w| format!("In a call · {w}")),
     };
     let hovered = state.hovered.as_deref() == Some(p.root_id.as_str());
-    let mut name_line = row![text(p.display_name.as_str()).size(tokens::FS_BODY).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong)].spacing(tokens::S1).align_y(Alignment::End);
+    let mut name_line = row![label(p.display_name.as_str(), Scale::Body).weight(Weight::Semibold).wrapping(Wrapping::None).tone(Tone::Strong)].spacing(tokens::S1).align_y(Alignment::End);
     if hovered {
-        name_line = name_line.push(text(format!("·{}", short_tag(&p.root_id))).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted));
+        name_line = name_line.push(label(format!("·{}", short_tag(&p.root_id)), Scale::Meta).weight(Weight::Mono).tone(Tone::Muted));
     }
-    let who = ListRow::two_line(name_line, text(sub).size(tokens::FS_META).style(style::text::muted), 0.0);
+    let who = ListRow::two_line(name_line, label(sub, Scale::Meta).tone(Tone::Muted), 0.0);
     let id = p.root_id.clone();
     let actions: Element<'a, Msg> = match (tab, incoming) {
         (FriendsTab::Blocked, _) => small_button("Unblock", Msg::Act(Act::Unblock(id)), ButtonKind::Secondary),
@@ -216,19 +220,19 @@ fn person_row<'a>(
 /// The Add Friend form: a contact link or an address, and your own link to share.
 fn add_friend<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     let _ = kit;
-    let field = input("dissent://contact/…", &state.add_text).id(ADD_INPUT).on_input(Msg::AddText).on_submit(Msg::AddSubmit).line_height(text::LineHeight::default());
-    let send = button_with(text("Send Friend Request").size(tokens::FS_UI).font(fonts::SEMIBOLD), ButtonKind::Primary)
+    let field = input("dissent://contact/…", &state.add_text).id(ADD_INPUT).on_input(Msg::AddText).on_submit(Msg::AddSubmit).line_height(LineHeight::default());
+    let send = button_with(label("Send Friend Request", Scale::Ui).weight(Weight::Semibold), ButtonKind::Primary)
         .padding([10.0, tokens::S4])
         .on_press_maybe((!state.add_text.trim().is_empty() && !state.adding).then_some(Msg::AddSubmit));
     let mut col = column![
-        text("Add Friend").size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
-        text("Paste their contact link or address. They see your request and can accept it.").size(tokens::FS_SM).style(style::text::muted),
+        label("Add Friend", Scale::Head).weight(Weight::Bold).tone(Tone::Strong),
+        atoms::muted_compact("Paste their contact link or address. They see your request and can accept it."),
         row![field, send].spacing(tokens::S2).align_y(Alignment::Center),
     ]
     .spacing(tokens::S3)
     .padding([tokens::S5, tokens::S6]);
     if let Some(s) = &state.add_status {
-        col = col.push(text(s.as_str()).size(tokens::FS_SM).style(if state.adding { style::text::muted } else { style::text::danger }));
+        col = col.push(label(s.as_str(), Scale::Sm).tone(if state.adding { Tone::Muted } else { Tone::Danger }));
     }
     col = col.push(crate::ui::atoms::separator()).push(share_yours(state));
     col.into()
@@ -237,9 +241,9 @@ fn add_friend<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
 fn share_yours(state: &State) -> Element<'_, Msg> {
     let link = state.contact_link.value().map_or("…", |l| l.as_str());
     column![
-        text("Share yours").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-        text(link).size(tokens::FS_SM).font(fonts::MONO).style(style::text::body),
-        button_with(text("Copy contact link").size(tokens::FS_UI).font(fonts::MEDIUM), ButtonKind::Secondary)
+        label("Share yours", Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong),
+        label(link, Scale::Sm).weight(Weight::Mono).tone(Tone::Body),
+        button_with(label("Copy contact link", Scale::Ui).weight(Weight::Medium), ButtonKind::Secondary)
             .padding([8.0, 14.0])
             .on_press_maybe(state.contact_link.value().map(|l| Msg::Copied(Ok(l.to_string())))),
     ]
@@ -253,44 +257,44 @@ pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     let input = text_area(&state.add_box).placeholder("dsu1… or dissent://contact/…").on_action(Msg::AddEdit);
     let mut d = organisms::dialog("Add contact")
         .close(&kit.icons, Msg::CloseDialog)
-        .push(text("Paste their address to start a direct conversation. A contact link works too.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
+        .push(atoms::muted("Paste their address to start a direct conversation. A contact link works too."))
         .push(input);
     if let Some(s) = &state.add_status {
-        d = d.push(text(s.as_str()).size(tokens::FS_SM).style(if state.adding { style::text::muted } else { style::text::danger }));
+        d = d.push(label(s.as_str(), Scale::Sm).tone(if state.adding { Tone::Muted } else { Tone::Danger }));
     }
     let ready = !state.adding;
-    d.action(atoms::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
+    d.action(atoms::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), ButtonKind::Primary)).into()
 }
 
 /// Active Now (`FriendsAside`), the right column's card: friends in a call first, then the rest who are online, or a
 /// quiet note when nobody is.
 fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
     let mut col = Column::new().spacing(tokens::S4).padding(tokens::S4).width(Length::Fill);
-    col = col.push(text("Active Now").size(17).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).style(style::text::strong));
+    col = col.push(atoms::column_title("Active Now"));
     let contacts = state.contacts.value().map_or(&[][..], |c| &c.contacts[..]);
     let in_call = contacts.iter().filter_map(|p| call_of(&p.root_id, conversations).map(|w| (p, format!("In a call · {w}"))));
     let online = contacts.iter().filter(|p| presence(p) != Presence::Offline && call_of(&p.root_id, conversations).is_none()).map(|p| (p, presence_label(presence(p)).to_string()));
     let cards: Vec<(&ContactEntry, String)> = in_call.chain(online).collect();
     if cards.is_empty() {
         col = col.push(
-            container(
+            surface(
                 column![
-                    text("It’s quiet for now…").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-                    text("When a friend joins a call or comes online, they’ll show up here.").size(tokens::FS_META).style(style::text::muted).center(),
+                    label("It’s quiet for now…", Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong),
+                    label("When a friend joins a call or comes online, they’ll show up here.", Scale::Meta).tone(Tone::Muted).center(),
                 ]
                 .spacing(tokens::S1)
                 .align_x(Alignment::Center),
+                Surface::Patch(|p| p.sidebar, tokens::R2),
             )
             .padding(tokens::S4)
-            .width(Length::Fill)
-            .style(style::container::patch(|p| p.sidebar, tokens::R2)),
+            .width(Length::Fill),
         );
     } else {
         let mut list = Column::new().spacing(tokens::S1);
         for (p, sub) in cards {
             let who = ListRow::two_line(
-                text(p.display_name.as_str()).size(tokens::FS_UI).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong),
-                text(sub).size(tokens::FS_META).wrapping(text::Wrapping::None).line_height(lh(16.0)).style(style::text::muted),
+                label(p.display_name.as_str(), Scale::Ui).weight(Weight::Semibold).wrapping(Wrapping::None).tone(Tone::Strong),
+                label(sub, Scale::Meta).wrapping(Wrapping::None).line_height(lh(16.0)).tone(Tone::Muted),
                 0.0,
             );
             let pic = avatar(images, &p.root_id, &p.display_name, p.avatar.as_deref(), AvatarSize::Md, Some(presence(p)));
@@ -305,16 +309,12 @@ fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [
 /// adds you; it shows once the link has loaded), and your address (`AddressCard`). No footer.
 pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a, Msg> {
     let link = state.contact_link.value().map(|l| l.as_str());
-    let field = atoms::input("Creating link…", link.unwrap_or(""))
-        .font(fonts::MONO)
-        .size(tokens::FS_META)
-        .width(Length::Fill)
-        // Read-only, not disabled: the link reads at full strength.
-        .style(style::input::read_only);
-    let copy = atoms::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), style::button::Button::Primary);
+    // Read-only, not disabled: the link reads at full strength.
+    let field = atoms::input_read_only("Creating link…", link.unwrap_or("")).width(Length::Fill);
+    let copy = atoms::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), ButtonKind::Primary);
     let mut d = organisms::dialog("My contact link")
         .close(&look.kit.icons, Msg::CloseDialog)
-        .push(text("Share this so someone can message you directly, even without a shared server.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
+        .push(atoms::muted("Share this so someone can message you directly, even without a shared server."))
         .push(row![field, copy].spacing(tokens::S2).align_y(Alignment::Center));
     if let Some(qr) = state.contact_qr.view() {
         d = d.push(qr);
@@ -326,8 +326,8 @@ pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a
         let copy_me = button_with(look.kit.icons.themed(Icon::Copy, tokens::ICON_SM, |p| p.muted), ButtonKind::Icon).padding(tokens::S1).on_press(Msg::Act(Act::CopyAddress(me.to_string())));
         d = d.push(
             row![
-                text("Your address").size(tokens::FS_BODY).style(style::text::muted),
-                tip(text(short).font(fonts::MONO).size(tokens::FS_UI).style(style::text::strong), full, TipPosition::Top),
+                label("Your address", Scale::Body).tone(Tone::Muted),
+                tip(label(short, Scale::Ui).weight(Weight::Mono).tone(Tone::Strong), full, TipPosition::Top),
                 tip(copy_me, "Copy address", TipPosition::Top),
             ]
             .spacing(tokens::S2)

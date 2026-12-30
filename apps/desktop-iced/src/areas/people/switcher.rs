@@ -7,16 +7,16 @@ use std::sync::Arc;
 
 use dissent_ui_model::switcher::{results, FOOTER, NOTHING, PLACEHOLDER};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
-use iced::widget::{column, container, operation, text, Column};
+use iced::widget::{column, container, operation, Column};
 use iced::{Element, Length, Subscription, Task};
 
 use super::Look;
 use crate::areas::Cx;
 use crate::store::query::Query;
 use crate::store::{self, Route};
-use crate::ui::atoms::{dot, input, ButtonKind};
+use crate::ui::atoms::{dot, input_lg, label, surface, ButtonKind, Scale, Surface, Tone, Typeset, Weight};
 use crate::ui::molecules::ListRow;
-use crate::ui::{atoms::scroll, fonts, style, tokens, Avatar, AvatarSize, Icon};
+use crate::ui::{atoms::scroll, tokens, Avatar, AvatarSize, Icon};
 
 /// One server's text channels: (community id, community name, channel id, channel name).
 pub type Channels = Arc<Vec<(String, String, String, String)>>;
@@ -153,39 +153,33 @@ impl Switcher {
         let found = self.results(&look);
         let hi = self.highlighted.min(found.len().saturating_sub(1));
         let enter = found.get(hi).map(|e| SwitcherMsg::Go(e.route.clone()));
-        let field = input(PLACEHOLDER, &self.query)
-            .id(input_id())
-            .on_input(SwitcherMsg::Query)
-            .on_submit_maybe(enter)
-            .padding([12.0, 14.0])
-            .size(tokens::FS_BODY)
-            .line_height(text::LineHeight::default());
+        let field = input_lg(PLACEHOLDER, &self.query).id(input_id()).on_input(SwitcherMsg::Query).on_submit_maybe(enter).padding([12.0, 14.0]);
         let mut list = Column::new().spacing(2);
         if found.is_empty() {
-            list = list.push(container(text(NOTHING).size(tokens::FS_UI).style(style::text::muted)).padding(tokens::S3));
+            list = list.push(container(label(NOTHING, Scale::Ui).tone(Tone::Muted)).padding(tokens::S3));
         }
         for (i, e) in found.into_iter().enumerate() {
             let lead: Element<'a, SwitcherMsg> = match e.icon {
                 Some(icon) => container(kit.icons.themed(icon, tokens::ICON_SM, |p| p.muted)).center(Length::Fixed(24.0)).into(),
                 None => Avatar::new(e.seed, e.label).size(AvatarSize::Sm).into(),
             };
-            let label = text(e.label).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill);
-            let mut line = ListRow::new(lead, label, ButtonKind::Row { selected: i == hi });
+            let name = label(e.label, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong).width(Length::Fill);
+            let mut line = ListRow::new(lead, name, ButtonKind::Row { selected: i == hi });
             if e.unread {
                 line = line.trail(dot(8.0, |p| p.text_strong));
             }
-            line = line.trail(text(e.meta).size(tokens::FS_SM).style(style::text::muted));
+            line = line.trail(label(e.meta, Scale::Sm).tone(Tone::Muted));
             list = list.push(line.padding([6.0, tokens::S2]).on_press(SwitcherMsg::Go(e.route.clone())));
         }
         let body = column![
             field,
             scroll(list).height(Length::Fixed(360.0)),
-            text(FOOTER).size(tokens::FS_CAPTION).style(style::text::muted),
+            label(FOOTER, Scale::Caption).tone(Tone::Muted),
         ]
         .spacing(tokens::S3)
         .padding(tokens::S4)
         .width(560);
-        container(body).style(style::container::dialog).into()
+        surface(body, Surface::Dialog).into()
     }
 }
 
