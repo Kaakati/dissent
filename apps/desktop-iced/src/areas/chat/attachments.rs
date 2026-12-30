@@ -6,13 +6,15 @@
 
 use dissent_core::AttachmentView;
 use dissent_ui_model::format::{self, FileDanger, FileIcon};
-use iced::widget::{button, column, container, image, progress_bar, row, text, Column, Row};
-use iced::{border, Alignment, Background, Color, ContentFit, Element, Length};
+use iced::widget::{column, container, image, row, text, Column, Row};
+use iced::{Alignment, Color, ContentFit, Element, Length};
 
 use super::composer::over_limit;
 use super::pictures::Source;
 use super::target::Staged;
 use super::Msg;
+use crate::ui::atoms::{self, button_with, ButtonKind, IconButton, Round};
+use crate::ui::palette::{DANGER_EDGE, DANGER_TAG, ON_MEDIA, OVERLAY_CAPTION, TAG_FILL};
 use crate::ui::{fonts, style, Icon, Icons, Palette};
 
 /// The states "Download all" fetches: not here yet, and not too large or waiting for a source.
@@ -120,34 +122,12 @@ pub fn state_text(a: &AttachmentView, unshown: bool) -> Option<String> {
 
 /// `.att-card .icon-btn`: a 36 px square on the elevated fill.
 fn square(icon: Icon, msg: Msg, look: Look<'_>) -> Element<'static, Msg> {
-    let p = look.p;
-    button(container(look.icons.view(icon, 18.0, p.text)).center(36))
-        .padding(0)
-        .width(36)
-        .height(36)
-        .style(move |_, s| button::Style {
-            background: Some(Background::Color(if matches!(s, button::Status::Hovered | button::Status::Pressed) { p.elevated_hover } else { p.elevated })),
-            border: border::rounded(8),
-            ..Default::default()
-        })
-        .on_press(msg)
-        .into()
+    IconButton::new(look.icons, icon, ButtonKind::Secondary).glyph(look.icons, icon, 18.0, |p| p.text).size(36.0).on_press(msg).into()
 }
 
 /// The round green download button (`DownloadButton`).
 fn get(msg: Msg, look: Look<'_>) -> Element<'static, Msg> {
-    let p = look.p;
-    button(container(look.icons.view(Icon::Download, 18.0, p.success)).center(32))
-        .padding(0)
-        .width(32)
-        .height(32)
-        .style(move |_, s| button::Style {
-            background: Some(Background::Color(if matches!(s, button::Status::Hovered | button::Status::Pressed) { Color::from_rgba8(35, 165, 90, 0.28) } else { p.success_tint })),
-            border: border::rounded(16),
-            ..Default::default()
-        })
-        .on_press(msg)
-        .into()
+    IconButton::new(look.icons, Icon::Download, ButtonKind::Round(Round::Download)).glyph(look.icons, Icon::Download, 18.0, |p| p.success).on_press(msg).into()
 }
 
 /// The buttons on a card: download, pause and cancel while it moves, retry, open and show in folder once saved.
@@ -164,9 +144,8 @@ fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static
         "failed" | "disk_full" => {
             let p = look.p;
             r = r.push(
-                button(row![look.icons.view(Icon::RotateCcw, 16.0, p.text_strong), text("Retry").size(13).font(fonts::SEMIBOLD)].spacing(6).align_y(Alignment::Center))
+                button_with(row![look.icons.view(Icon::RotateCcw, 16.0, p.text_strong), text("Retry").size(13).font(fonts::SEMIBOLD)].spacing(6).align_y(Alignment::Center), ButtonKind::Outline)
                     .padding([9, 12])
-                    .style(style::button::outline)
                     .on_press(download),
             );
         }
@@ -189,11 +168,11 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     let ext = format::ext_of(&a.name);
     let mut name = row![text(a.name.clone()).size(14).font(fonts::SEMIBOLD).color(p.link).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
     if !ext.is_empty() {
-        let (fg, bg) = if a.danger.is_some() { (p.danger_text, Color::from_rgba8(208, 16, 90, 0.2)) } else { (p.muted, p.border_strong) };
+        let (fg, bg) = if a.danger.is_some() { (p.danger_text, DANGER_TAG) } else { (p.muted, p.border_strong) };
         name = name.push(
             container(text(ext.to_uppercase()).size(9).font(fonts::SEMIBOLD).color(fg))
                 .padding([1, 4])
-                .style(move |_| container::Style { background: Some(Background::Color(bg)), border: border::rounded(2), ..Default::default() }),
+                .style(style::container::patch_color(bg, 2.0)),
         );
     }
     let mut meta = row![text(format::format_size(Some(a.size))).size(12).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
@@ -212,16 +191,12 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     }
     if matches!(a.state.as_str(), "downloading" | "paused") {
         let paused = a.state == "paused";
-        body = body.push(progress_bar(0.0..=1.0, a.progress.clamp(0.0, 1.0) as f32).girth(6).style(move |_| progress_bar::Style {
-            background: Background::Color(p.border_strong),
-            bar: Background::Color(if paused { p.muted } else { p.accent }),
-            border: border::rounded(3),
-        }));
+        body = body.push(atoms::progress_transfer(a.progress.clamp(0.0, 1.0) as f32, paused));
     }
     if a.state == "downloading" && a.sources.len() > 1 {
         body = body.push(text(format!("From {} sources", a.sources.len())).size(11).color(p.muted));
     }
-    let line = if failed { Color::from_rgba8(250, 118, 121, 0.4) } else { p.border };
+    let line = if failed { DANGER_EDGE } else { p.border };
     container(
         row![look.icons.view(glyph(format::icon_for(Some(&a.mime), Some(&a.name))), 20.0, p.muted), body, actions(a, message, look)]
             .spacing(12)
@@ -230,12 +205,7 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     .padding(12)
     .width(Length::Fill)
     .max_width(520)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(p.sidebar)),
-        text_color: Some(p.text),
-        border: border::rounded(8).color(line).width(1),
-        ..Default::default()
-    })
+    .style(style::container::outlined(p.sidebar, 8.0, line))
     .into()
 }
 
@@ -250,14 +220,14 @@ fn single(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, br
         Some(handle) if here => {
             let img = image(handle.clone()).content_fit(ContentFit::ScaleDown).width(Length::Shrink).height(Length::Shrink);
             let open = a.local_path.clone().map(Msg::OpenFile);
-            button(container(img).max_width(400).max_height(300)).padding(0).style(button::text).on_press_maybe(open).into()
+            button_with(container(img).max_width(400).max_height(300), ButtonKind::Bare).padding(0).on_press_maybe(open).into()
         }
         Some(handle) => {
             let download = (a.state != "downloading" && a.state != "too_large")
                 .then(|| Msg::Download { message: message.to_string(), attachment: a.id.clone() });
             let img = image(handle.clone()).content_fit(ContentFit::ScaleDown);
             column![
-                button(container(img).max_width(400).max_height(300)).padding(0).style(button::text).on_press_maybe(download),
+                button_with(container(img).max_width(400).max_height(300), ButtonKind::Bare).padding(0).on_press_maybe(download),
                 card(a, message, false, look)
             ]
             .spacing(4)
@@ -275,20 +245,20 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     let moving = a.state == "downloading";
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     let pct = format!("{}%", (a.progress.clamp(0.0, 1.0) * 100.0).round() as u32);
-    let label = |s: String| -> Element<'static, Msg> { text(s).size(14).font(fonts::SEMIBOLD).color(Color::WHITE).into() };
+    let label = |s: String| -> Element<'static, Msg> { text(s).size(14).font(fonts::SEMIBOLD).color(ON_MEDIA).into() };
     // White on a dark round badge in both looks: it sits on the picture, not on the page (`.att-tile-badge`).
     let badge: Option<(Element<'static, Msg>, Color)> = if here {
         None
     } else if moving {
-        Some((label(pct), Color { a: 0.6, ..Color::BLACK }))
+        Some((label(pct), OVERLAY_CAPTION))
     } else if failed {
         Some((label("Retry".into()), p.danger))
     } else if a.state == "too_large" {
-        Some((label("Too large".into()), Color { a: 0.6, ..Color::BLACK }))
+        Some((label("Too large".into()), OVERLAY_CAPTION))
     } else if a.state == "waiting" {
-        Some((label("Waiting".into()), Color { a: 0.6, ..Color::BLACK }))
+        Some((label("Waiting".into()), OVERLAY_CAPTION))
     } else if fetchable(a) {
-        Some((look.icons.view(Icon::Download, 20.0, Color::WHITE).into(), p.success))
+        Some((look.icons.view(Icon::Download, 20.0, ON_MEDIA).into(), p.success))
     } else {
         None
     };
@@ -303,7 +273,7 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
                 container(b)
                     .center_y(40)
                     .padding([0, 10])
-                    .style(move |_| container::Style { background: Some(Background::Color(fill)), border: border::rounded(20), ..Default::default() }),
+                    .style(style::container::block(fill, 20.0)),
             )
             .center(TILE),
         );
@@ -315,11 +285,10 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     } else {
         None
     };
-    button(layers)
+    button_with(layers, ButtonKind::Media)
         .padding(0)
         .width(TILE)
         .height(TILE)
-        .style(move |_, _| button::Style { background: Some(Background::Color(p.rail)), border: border::rounded(4), ..Default::default() })
         .on_press_maybe(press)
         .into()
 }
@@ -363,9 +332,8 @@ pub fn list<'p>(
     }
     if let Some((ids, size)) = download_all(attachments) {
         col = col.push(
-            button(row![look.icons.view(Icon::Download, 16.0, look.p.text_strong), text(download_all_label(ids.len(), size)).size(13).font(fonts::SEMIBOLD)].spacing(8).align_y(Alignment::Center))
+            button_with(row![look.icons.view(Icon::Download, 16.0, look.p.text_strong), text(download_all_label(ids.len(), size)).size(13).font(fonts::SEMIBOLD)].spacing(8).align_y(Alignment::Center), ButtonKind::Outline)
                 .padding([9, 12])
-                .style(style::button::outline)
                 .on_press(Msg::DownloadAll(message.to_string())),
         );
     }
@@ -384,7 +352,7 @@ pub fn chip(file: &Staged, limit: u64, index: usize, look: Look<'_>) -> Element<
             look.icons.view(glyph(format::icon_for(Some(&file.mime), Some(&file.name))), 16.0, color),
             text(file.name.clone()).size(13).font(fonts::MEDIUM).color(p.text).wrapping(text::Wrapping::None),
             text(size).size(11).color(color).wrapping(text::Wrapping::None),
-            button(container(look.icons.view(Icon::X, 16.0, p.muted)).center(32)).padding(0).width(32).height(32).style(style::button::icon).on_press(Msg::Unstage(index)),
+            atoms::icon_button(look.icons, Icon::X, Some(Msg::Unstage(index)), ButtonKind::Icon),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -392,11 +360,7 @@ pub fn chip(file: &Staged, limit: u64, index: usize, look: Look<'_>) -> Element<
     .height(32)
     .max_width(320)
     .padding(iced::Padding { left: 8.0, ..iced::Padding::ZERO })
-    .style(move |_| container::Style {
-        background: Some(Background::Color(if over { p.danger_tint } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) })),
-        border: border::rounded(4).color(if over { p.danger_text } else { Color::TRANSPARENT }).width(1),
-        ..Default::default()
-    })
+    .style(style::container::outlined(if over { p.danger_tint } else { TAG_FILL }, 4.0, if over { p.danger_text } else { Color::TRANSPARENT }))
     .into()
 }
 

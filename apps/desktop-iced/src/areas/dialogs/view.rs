@@ -3,29 +3,27 @@
 use dissent_core::InviteStatus;
 use dissent_ui_model::disclaimer::{self, Block};
 use dissent_ui_model::links::{address_parts, short_rest};
-use iced::widget::text::LineHeight;
-use iced::widget::{button, checkbox, column, container, image, rich_text, row, span, stack, text, Space};
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::widget::{column, container, image, rich_text, row, span, stack, text, Space};
+use iced::{Alignment, Background, Element, Length, Padding};
 
 use super::{Dialog, Kind, Msg, Nav, State, DISCLAIMER, SUMMARY, ZOOMS};
-use crate::ui::avatar::{hue_color, hue_of, initials, Avatar, AvatarSize};
+use crate::ui::atoms::button::button_with;
+use crate::ui::atoms::{self, lh, Avatar, AvatarSize, ServerAvatar};
+use crate::ui::avatar::{hue_color, hue_of};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{btn, btn_icon};
+use crate::ui::molecules::{callout_with, CalloutKind};
 use crate::ui::style::button::Button as B;
-use crate::ui::{self, fonts, modal, style, tokens, Palette};
-
-fn lh(px: f32) -> LineHeight {
-    LineHeight::Absolute(px.into())
-}
+use crate::ui::{self, fonts, modal, palette, style, tokens};
 
 /// `text-sm text-muted-foreground`.
 fn muted<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
-    text(t).size(tokens::FS_SM).line_height(lh(18.0)).style(style::text::muted).into()
+    atoms::muted(t).line_height(lh(18.0)).into()
 }
 
 /// `text-sm text-danger`.
 fn danger<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
-    text(t).size(tokens::FS_SM).line_height(lh(18.0)).style(style::text::danger).into()
+    atoms::muted(t).line_height(lh(18.0)).style(style::text::danger).into()
 }
 
 pub fn dialog<'a>(state: &'a State, d: &'a Dialog) -> Element<'a, Msg> {
@@ -60,9 +58,7 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
     let mut d = modal::dialog(title).close(icons, Msg::Close).inline();
     if let Some(claimed) = claimed {
         // `rounded-md border border-danger-text bg-danger-tint px-s-3 py-s-2 text-sm text-text-strong`, with the icon.
-        let warning = row![
-            container(icons.themed(Icon::CircleAlert, 16.0, |p| p.danger_text)).padding(Padding { top: 1.0, ..Padding::ZERO }),
-            rich_text([
+        let warning = rich_text([
                 span("This link says "),
                 span(claimed.to_string()).font(fonts::BOLD),
                 span(" but goes to "),
@@ -73,13 +69,8 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
             .size(tokens::FS_SM)
             .line_height(lh(18.0))
             .style(style::text::strong)
-            .width(Length::Fill),
-        ]
-        .spacing(tokens::S2);
-        d = d.push(container(warning).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(|t: &iced::Theme| {
-            let p = Palette::of(t);
-            container::Style { background: Some(Background::Color(p.danger_tint)), border: Border { color: p.danger_text, width: 1.0, radius: tokens::R3.into() }, ..Default::default() }
-        }));
+            .width(Length::Fill);
+        d = d.push(callout_with(icons, CalloutKind::Danger, warning));
     }
     // `rounded-md bg-panel px-s-3 py-s-2 font-mono text-sm text-muted-foreground`, the host strong.
     let address: Element<'a, Msg> = match parts {
@@ -96,10 +87,7 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
         .into(),
         None => text(href).font(fonts::MONO).size(tokens::FS_SM).style(style::text::muted).into(),
     };
-    d = d.push(container(address).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(|t: &iced::Theme| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.panel)), border: Border { radius: tokens::R3.into(), ..Default::default() }, ..Default::default() }
-    }));
+    d = d.push(container(address).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(style::container::patch(|p| p.panel, tokens::R3)));
     if hidden_ip {
         d = d.push(muted("Opens in your browser, outside Dissent’s IP protection: the site sees your IP address unless your browser hides it."));
     }
@@ -152,20 +140,15 @@ fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_c
 /// counts, the founding month, the boost, the description and the traits.
 fn server_card<'a>(icons: &Icons, p: &'a dissent_core::InvitePreviewView) -> Element<'a, Msg> {
     use dissent_ui_model::server::{boost_label, BANNER_PRESETS};
-    let rgb = |c: u32| iced::Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let rgb = palette::hex_color;
     let banner_fill: Background = match p.banner_preset.and_then(|i| BANNER_PRESETS.get(i as usize)) {
         // A 135° gradient: from the top left to the bottom right.
         Some((_, a, b)) => Background::Gradient(iced::gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0).add_stop(0.0, rgb(*a)).add_stop(1.0, rgb(*b)).into()),
         None => Background::Color(hue_color(hue_of(&p.community))),
     };
-    let banner = container(Space::new()).width(Length::Fill).height(64).style(move |_| container::Style { background: Some(banner_fill), ..Default::default() });
+    let banner = container(Space::new()).width(Length::Fill).height(64).style(style::container::background(banner_fill));
 
-    let dot = |online: bool| {
-        container(Space::new()).width(8).height(8).style(move |t: &iced::Theme| {
-            let pal = Palette::of(t);
-            container::Style { background: Some(Background::Color(if online { pal.success } else { pal.offline })), border: Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() }
-        })
-    };
+    let dot = |online: bool| atoms::dot(8.0, if online { |p| p.success } else { |p| p.offline });
     let count = |online: bool, label: String| row![dot(online), text(label).size(tokens::FS_SM).line_height(lh(18.0)).style(style::text::muted)].spacing(6).align_y(Alignment::Center);
     let members = format!("{} {}", p.member_count, if p.member_count == 1 { "Member" } else { "Members" });
     let mut info = column![
@@ -191,35 +174,21 @@ fn server_card<'a>(icons: &Icons, p: &'a dissent_core::InvitePreviewView) -> Ele
     if !p.traits.is_empty() {
         let chips = p.traits.iter().map(|t| {
             let label = if t.emoji.is_empty() { t.label.clone() } else { format!("{}  {}", t.emoji, t.label) };
-            container(text(label).size(tokens::FS_CAPTION).line_height(lh(16.0)).font(fonts::MEDIUM).style(style::text::strong))
-                .padding([tokens::S1, 10.0])
-                .style(|t: &iced::Theme| container::Style { background: Some(Background::Color(Palette::of(t).elevated)), border: Border { radius: tokens::PILL.into(), ..Default::default() }, ..Default::default() })
-                .into()
+            atoms::chip(label)
         });
         info = info.push(container(row(chips).spacing(6).wrap()).padding(Padding { top: tokens::S1, ..Padding::ZERO }));
     }
     let body = container(info).padding(Padding { top: 48.0, right: tokens::S4, bottom: tokens::S4, left: tokens::S4 }).width(Length::Fill);
 
     // The icon: 72 px, 20 px corners, a 4 px ring in the card colour, centred 36 px over the banner's bottom edge.
-    let hue = hue_color(hue_of(&p.community));
-    let tile = container(text(initials(&p.name)).size(24).font(fonts::BOLD).color(iced::Color::WHITE))
-        .center(72)
-        .style(move |_| container::Style { background: Some(Background::Color(hue)), border: Border { radius: 20.0.into(), ..Default::default() }, ..Default::default() });
-    let ring = container(tile).padding(4).style(|t: &iced::Theme| container::Style {
-        background: Some(Background::Color(Palette::of(t).panel)),
-        border: Border { radius: 24.0.into(), ..Default::default() },
-        ..Default::default()
-    });
+    let ring = ServerAvatar::new(&p.community, &p.name).size(72.0, 20.0, 24.0).ring(4.0, |p| p.panel);
     let tile = container(ring).padding(Padding { top: 24.0, left: tokens::S3, ..Padding::ZERO });
 
     container(stack![column![banner, body], tile])
         .width(Length::Fill)
         .max_width(360)
         .clip(true)
-        .style(|t: &iced::Theme| {
-            let pal = Palette::of(t);
-            container::Style { background: Some(Background::Color(pal.panel)), border: Border { color: pal.border, width: 1.0, radius: 12.0.into() }, ..Default::default() }
-        })
+        .style(style::container::card_round)
         .into()
 }
 
@@ -270,10 +239,7 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
     let full = container(ui::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill))
         .height(306)
         .width(Length::Fill)
-        .style(|t: &iced::Theme| {
-            let p = Palette::of(t);
-            container::Style { background: Some(Background::Color(p.sidebar)), text_color: Some(p.text), border: Border { color: p.border, width: 1.0, radius: tokens::R3.into() }, ..Default::default() }
-        });
+        .style(style::container::sunken);
     let mut d = modal::dialog(disclaimer::TITLE).description(updated).width(680.0);
     if gate {
         d = d.push(text("Before you start, please read how Dissent works and what you agree to.").size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong));
@@ -281,11 +247,7 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
         d = d.push(
             column(SUMMARY.map(|line| {
                 row![
-                    container(container(Space::new()).width(5).height(5).style(|t: &iced::Theme| container::Style {
-                        background: Some(Background::Color(Palette::of(t).text)),
-                        border: Border { radius: 3.0.into(), ..Default::default() },
-                        ..Default::default()
-                    }))
+                    container(atoms::dot(5.0, |p| p.text))
                     .width(tokens::S5)
                     .height(20)
                     .padding(Padding { left: 6.0, ..Padding::ZERO })
@@ -300,14 +262,12 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
     d = d.push(full);
     if gate {
         d = d.push(
-            checkbox(checked)
+            atoms::field_checkbox(checked)
                 .label("I have read and accept the Disclaimer and Limitation of Liability")
                 .on_toggle(Msg::DisclaimerChecked)
-                .size(20)
                 .spacing(tokens::S3)
                 .text_size(tokens::FS_BODY)
-                .text_line_height(lh(22.0))
-                .style(style::checkbox::field),
+                .text_line_height(lh(22.0)),
         );
         if let Some(e) = error {
             d = d.push(danger(e));
@@ -331,7 +291,7 @@ fn lightbox<'a>(state: &'a State, pictures: &'a [super::Picture], index: usize, 
         .into(),
         None => container(muted("Loading…")).center(Length::Fill).into(),
     };
-    let ghost = |label: &'a str, msg: Option<Msg>| -> Element<'a, Msg> { button(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(msg).padding([10.0, tokens::S5]).style(style::button::ghost).into() };
+    let ghost = |label: &'a str, msg: Option<Msg>| -> Element<'a, Msg> { button_with(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD), B::Ghost).on_press_maybe(msg).padding([10.0, tokens::S5]).into() };
     let many = pictures.len() > 1;
     let bar = row![
         text(&p.name).size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong).width(Length::Fill),

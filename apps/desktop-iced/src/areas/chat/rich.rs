@@ -14,7 +14,7 @@ use iced::widget::text::Span;
 use iced::widget::{column, container, rich_text, row, span, text, Column};
 use iced::{border, Background, Color, Element, Font, Length};
 
-use crate::ui::Palette;
+use crate::ui::{style, Palette};
 
 /// What a click on a span of a message does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub struct Ctx<'a> {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Style {
+struct Marks {
     bold: bool,
     italic: bool,
     underline: bool,
@@ -63,7 +63,7 @@ struct Walk<'c, 'a> {
 type Sp = Span<'static, Link, Font>;
 
 impl Walk<'_, '_> {
-    fn font(style: Style) -> Font {
+    fn font(style: Marks) -> Font {
         let mut f = if style.code { Font::MONOSPACE } else { Font::DEFAULT };
         if style.bold {
             f.weight = Weight::Bold;
@@ -74,7 +74,7 @@ impl Walk<'_, '_> {
         f
     }
 
-    fn styled(&self, s: String, style: Style, link: Option<Link>, color: Option<Color>) -> Sp {
+    fn styled(&self, s: String, style: Marks, link: Option<Link>, color: Option<Color>) -> Sp {
         let p = self.cx.p;
         let mut sp: Sp = span(s).font(Self::font(style)).underline(style.underline).strikethrough(style.strike);
         if let Some(c) = color {
@@ -90,7 +90,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn text_run(&self, t: &str, style: Style, link: Option<Link>, out: &mut Vec<Sp>) {
+    fn text_run(&self, t: &str, style: Marks, link: Option<Link>, out: &mut Vec<Sp>) {
         if style.code || link.is_some() {
             out.push(self.styled(t.to_string(), style, link.clone(), link.as_ref().map(|_| self.cx.p.link)));
             return;
@@ -104,7 +104,7 @@ impl Walk<'_, '_> {
                         MentionKind::Everyone => None,
                     };
                     let pill = self
-                        .styled(seg.text, Style { bold: true, ..style }, link, Some(self.cx.p.accent_text))
+                        .styled(seg.text, Marks { bold: true, ..style }, link, Some(self.cx.p.accent_text))
                         .background(Background::Color(self.cx.p.accent_tint_soft))
                         .border(border::rounded(3))
                         .padding([0, 2]);
@@ -114,7 +114,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn inline(&mut self, nodes: &[Inline], style: Style, link: Option<Link>, out: &mut Vec<Sp>) {
+    fn inline(&mut self, nodes: &[Inline], style: Marks, link: Option<Link>, out: &mut Vec<Sp>) {
         for n in nodes {
             match n {
                 Inline::Text(t) => self.text_run(t, style, link.clone(), out),
@@ -123,7 +123,7 @@ impl Walk<'_, '_> {
                     // Link-coloured and not underlined, as the web UI shows a bare address (`.msg-text a`).
                     out.push(self.styled(u.clone(), style, l, Some(self.cx.p.link)));
                 }
-                Inline::Code(c) => self.text_run(c, Style { code: true, ..style }, link.clone(), out),
+                Inline::Code(c) => self.text_run(c, Marks { code: true, ..style }, link.clone(), out),
                 Inline::Link { href, label } => {
                     let l = markdown::safe_href(href).map(|h| Link::Masked { href: h.to_string(), label: markdown::inline_plain(label) });
                     let mut inner = Vec::new();
@@ -131,22 +131,22 @@ impl Walk<'_, '_> {
                     let link_color = self.cx.p.link;
                     out.extend(inner.into_iter().map(|s| if l.is_some() { s.color(link_color) } else { s }));
                 }
-                Inline::Em(c) => self.inline(c, Style { italic: true, ..style }, link.clone(), out),
-                Inline::Strong(c) => self.inline(c, Style { bold: true, ..style }, link.clone(), out),
-                Inline::Underline(c) => self.inline(c, Style { underline: true, ..style }, link.clone(), out),
-                Inline::Strike(c) => self.inline(c, Style { strike: true, ..style }, link.clone(), out),
+                Inline::Em(c) => self.inline(c, Marks { italic: true, ..style }, link.clone(), out),
+                Inline::Strong(c) => self.inline(c, Marks { bold: true, ..style }, link.clone(), out),
+                Inline::Underline(c) => self.inline(c, Marks { underline: true, ..style }, link.clone(), out),
+                Inline::Strike(c) => self.inline(c, Marks { strike: true, ..style }, link.clone(), out),
                 Inline::Spoiler(c) => {
                     let n = self.spoilers;
                     self.spoilers += 1;
                     let shown = self.cx.revealed.contains(&n);
-                    self.inline(c, Style { spoiler: Some((n, shown)), ..style }, link.clone(), out);
+                    self.inline(c, Marks { spoiler: Some((n, shown)), ..style }, link.clone(), out);
                 }
             }
         }
     }
 
     /// A paragraph of inline runs. Plain text without pills or links is a plain `text`, the cheapest widget.
-    fn para<M: Clone + 'static>(&mut self, nodes: &[Inline], size: f32, base: Style, color: Color, on_link: &OnLink<M>) -> Element<'static, M> {
+    fn para<M: Clone + 'static>(&mut self, nodes: &[Inline], size: f32, base: Marks, color: Color, on_link: &OnLink<M>) -> Element<'static, M> {
         let mut spans = Vec::new();
         self.inline(nodes, base, None, &mut spans);
         let plain = spans.len() == 1 && nodes.len() == 1 && matches!(&nodes[0], Inline::Text(_)) && spans[0].link.is_none() && !base.bold;
@@ -167,20 +167,20 @@ impl Walk<'_, '_> {
         blocks
             .iter()
             .map(|b| match b {
-                Block::Para(inline) => self.para(inline, 15.0, Style::default(), color, on_link),
+                Block::Para(inline) => self.para(inline, 15.0, Marks::default(), color, on_link),
                 Block::Heading { level, inline } => {
                     let size = match level {
                         1 => 24.0,
                         2 => 20.0,
                         _ => 17.0,
                     };
-                    self.para(inline, size, Style { bold: true, ..Style::default() }, p.text_strong, on_link)
+                    self.para(inline, size, Marks { bold: true, ..Marks::default() }, p.text_strong, on_link)
                 }
-                Block::Subtext(inline) => self.para(inline, 12.0, Style::default(), p.muted, on_link),
+                Block::Subtext(inline) => self.para(inline, 12.0, Marks::default(), p.muted, on_link),
                 Block::Quote(inner) => {
                     let body = Column::with_children(self.blocks(inner, depth, on_link)).spacing(2);
                     let bar = p.border;
-                    row![container(text("")).width(4).height(Length::Fill).style(move |_| crate::ui::style::container::surface(p, bar)), body]
+                    row![container(text("")).width(4).height(Length::Fill).style(style::container::fixed(style::container::surface(p, bar))), body]
                         .spacing(8)
                         .height(Length::Shrink)
                         .into()
@@ -194,7 +194,7 @@ impl Walk<'_, '_> {
                         } else {
                             "◦".to_string()
                         };
-                        let mut body = vec![self.para(&item.inline, 15.0, Style::default(), color, on_link)];
+                        let mut body = vec![self.para(&item.inline, 15.0, Marks::default(), color, on_link)];
                         body.extend(self.blocks(&item.children, depth + 1, on_link));
                         row![text(marker).color(p.muted).width(18), Column::with_children(body).spacing(2)].spacing(4).into()
                     });
@@ -248,7 +248,7 @@ pub fn code_block<M: 'static>(lang: &str, code: &str, p: &Palette) -> Element<'s
     container(col.push(body))
         .padding(8)
         .width(Length::Fill)
-        .style(move |_| container::Style { background: Some(Background::Color(bg)), border: border::rounded(4), ..Default::default() })
+        .style(style::container::block(bg, 4.0))
         .into()
 }
 
@@ -295,7 +295,7 @@ mod tests {
         let mut out = Vec::new();
         for b in markdown::parse_blocks(source) {
             if let Block::Para(i) = b {
-                w.inline(&i, Style::default(), None, &mut out);
+                w.inline(&i, Marks::default(), None, &mut out);
             }
         }
         out
