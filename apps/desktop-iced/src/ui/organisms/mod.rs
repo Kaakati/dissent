@@ -11,6 +11,7 @@ pub mod menu;
 pub mod popover;
 pub mod rail;
 pub mod right_column;
+pub mod server_card;
 pub mod sidebar;
 pub mod toast;
 

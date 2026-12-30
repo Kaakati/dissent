@@ -3,18 +3,17 @@
 use dissent_core::InviteStatus;
 use dissent_ui_model::disclaimer::{self, Block};
 use dissent_ui_model::links::{address_parts, short_rest};
-use iced::widget::{column, container, image, rich_text, row, span, stack, text, Space};
-use iced::{Alignment, Background, Element, Length, Padding};
+use iced::widget::{column, container, image, rich_text, row, span, text};
+use iced::{Alignment, Element, Length, Padding};
 
 use super::{Dialog, Kind, Msg, Nav, State, DISCLAIMER, SUMMARY, ZOOMS};
 use crate::ui::atoms::button::button_with;
-use crate::ui::atoms::{self, lh, Avatar, AvatarSize, ServerAvatar};
-use crate::ui::avatar::{hue_color, hue_of};
+use crate::ui::atoms::{self, lh, Avatar, AvatarSize};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{btn, btn_icon};
 use crate::ui::molecules::{bullet_list_with, callout_with, read_only_box, Bullets, CalloutKind, ReadOnly};
 use crate::ui::style::button::Button as B;
-use crate::ui::{self, fonts, modal, palette, style, tokens};
+use crate::ui::{self, fonts, modal, style, tokens};
 
 /// `text-sm text-muted-foreground`.
 fn muted<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
@@ -113,7 +112,7 @@ fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_c
                 .line_height(lh(18.0))
                 .style(style::text::muted),
         )
-        .push(server_card(icons, p));
+        .push(ui::organisms::server_card(icons, None, p, None));
     let status = match p.invite {
         InviteStatus::Live => None,
         InviteStatus::Revoked => Some("revoked"),
@@ -134,62 +133,6 @@ fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_c
     } else {
         d.action(btn("Join server", (status.is_none() && !busy).then_some(Msg::Join), B::Primary)).into()
     }
-}
-
-/// `server-card.tsx` in its invite variant: a 64 px banner strip, the 72 px rounded icon over its edge, the name, the
-/// counts, the founding month, the boost, the description and the traits.
-fn server_card<'a>(icons: &Icons, p: &'a dissent_core::InvitePreviewView) -> Element<'a, Msg> {
-    use dissent_ui_model::server::{boost_label, BANNER_PRESETS};
-    let rgb = palette::hex_color;
-    let banner_fill: Background = match p.banner_preset.and_then(|i| BANNER_PRESETS.get(i as usize)) {
-        // A 135° gradient: from the top left to the bottom right.
-        Some((_, a, b)) => Background::Gradient(iced::gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0).add_stop(0.0, rgb(*a)).add_stop(1.0, rgb(*b)).into()),
-        None => Background::Color(hue_color(hue_of(&p.community))),
-    };
-    let banner = container(Space::new()).width(Length::Fill).height(64).style(style::container::background(banner_fill));
-
-    let dot = |online: bool| atoms::dot(8.0, if online { |p| p.success } else { |p| p.offline });
-    let count = |online: bool, label: String| row![dot(online), text(label).size(tokens::FS_SM).line_height(lh(18.0)).style(style::text::muted)].spacing(6).align_y(Alignment::Center);
-    let members = format!("{} {}", p.member_count, if p.member_count == 1 { "Member" } else { "Members" });
-    let mut info = column![
-        text(&p.name).size(tokens::FS_BODY).line_height(lh(22.0)).font(fonts::BOLD).style(style::text::strong),
-        row![count(true, format!("{} Online", p.online_count)), count(false, members)].spacing(tokens::S3),
-    ]
-    .spacing(tokens::S1);
-    if p.created_ms > 0 {
-        if let Some(t) = chrono::DateTime::from_timestamp_millis(p.created_ms as i64) {
-            info = info.push(text(format!("Est. {}", t.with_timezone(&chrono::Local).format("%b %Y"))).size(tokens::FS_CAPTION).line_height(lh(16.0)).style(style::text::muted));
-        }
-    }
-    if p.boost_level > 0 {
-        info = info.push(
-            row![icons.themed(Icon::Radio, 12.0, |pal| pal.text), text(boost_label(p.boost_level, p.boost_hosts as usize)).size(tokens::FS_CAPTION).line_height(lh(16.0)).font(fonts::MEDIUM)]
-                .spacing(tokens::S1)
-                .align_y(Alignment::Center),
-        );
-    }
-    if !p.description.is_empty() {
-        info = info.push(container(text(&p.description).size(tokens::FS_SM).line_height(lh(18.0)).style(style::text::body)).padding(Padding { top: tokens::S1, ..Padding::ZERO }));
-    }
-    if !p.traits.is_empty() {
-        let chips = p.traits.iter().map(|t| {
-            let label = if t.emoji.is_empty() { t.label.clone() } else { format!("{}  {}", t.emoji, t.label) };
-            atoms::chip(label)
-        });
-        info = info.push(container(row(chips).spacing(6).wrap()).padding(Padding { top: tokens::S1, ..Padding::ZERO }));
-    }
-    let body = container(info).padding(Padding { top: 48.0, right: tokens::S4, bottom: tokens::S4, left: tokens::S4 }).width(Length::Fill);
-
-    // The icon: 72 px, 20 px corners, a 4 px ring in the card colour, centred 36 px over the banner's bottom edge.
-    let ring = ServerAvatar::new(&p.community, &p.name).size(72.0, 20.0, 24.0).ring(4.0, |p| p.panel);
-    let tile = container(ring).padding(Padding { top: 24.0, left: tokens::S3, ..Padding::ZERO });
-
-    container(stack![column![banner, body], tile])
-        .width(Length::Fill)
-        .max_width(360)
-        .clip(true)
-        .style(style::container::card_round)
-        .into()
 }
 
 /// `deep-link-dialog.tsx ContactBody`.
@@ -245,7 +188,7 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
             bullet_list_with(
                 SUMMARY.iter().map(|line| text(*line).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::body).into()).collect(),
                 20.0,
-                Bullets { color: |p| p.text, inset: 6.0, gap: tokens::S1 },
+                Bullets { color: |p| p.text, size: 5.0, inset: 6.0, gap: tokens::S1 },
             ),
         );
     }

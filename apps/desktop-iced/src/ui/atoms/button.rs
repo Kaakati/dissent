@@ -40,19 +40,6 @@ pub fn btn_icon<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, label: impl text::
     button(content).on_press_maybe(msg).padding([11.0, S5]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
 }
 
-/// The compact size (the settings pages' `size="sm"`, `h-9 px-3.5`): 36 px high, 14 px sides, the same 13 px label
-/// as [`btn`].
-pub fn btn_compact<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
-    btn(label, msg, kind).padding(COMPACT_PAD)
-}
-
-/// [`btn_icon`] at the compact size.
-pub fn btn_compact_icon<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
-    btn_icon(icons, icon, label, msg, kind).padding(COMPACT_PAD)
-}
-
-/// The compact size's padding: 9 px above and below the 18 px label line (36 px), 14 px sides.
-const COMPACT_PAD: [f32; 2] = [9.0, 14.0];
 
 /// A 32 px square button holding a muted 16 px icon (`size="icon"`): [`ButtonKind::Icon`] (4 px corners) or
 /// [`ButtonKind::Ghost`] (8 px).
@@ -177,4 +164,16 @@ pub fn chip_button<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bo
             ..Default::default()
         }
     })
+}
+
+/// The compact size of [`btn`] and [`btn_icon`] (the settings pages' `size="sm"`, `h-9 px-3.5`): 36 px high, 14 px
+/// sides, the same 13 px label. `btn(..).compact()`.
+pub trait Compact {
+    fn compact(self) -> Self;
+}
+
+impl<'a, M: Clone + 'a> Compact for button::Button<'a, M> {
+    fn compact(self) -> Self {
+        self.padding([9.0, 14.0])
+    }
 }

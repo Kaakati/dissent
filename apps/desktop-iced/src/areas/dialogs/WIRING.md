@@ -73,6 +73,7 @@ dialog, the lightbox takes Left/Right, `+`/`-`/`0`), only while a dialog is open
 
 ## Not ported
 
-- The invite card shows name, counts and description; the banner, icon and traits of `ServerCard` are not drawn
-  (the area has no `Kit` images; the app could pass handles later).
+- The deep-link dialog's server card (`ui::organisms::server_card`, shared with the chat's invite card) draws the preset
+  banner, the traits and the initials, but not an uploaded banner or icon picture: the area has no image cache yet
+  (pass the shell's `ImageCache` to `server_card` to show them).
 - The React app has no "always trust this site" and no lightbox; neither is invented beyond a plain lightbox.

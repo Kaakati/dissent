@@ -4,7 +4,7 @@
 use iced::widget::{column, container, row, text, Column, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::ui::atoms::{self, btn_compact, btn_compact_icon, dropdown_box, icon_button, input, lh, mono, muted, overline, tip, ButtonKind, TipPosition};
+use crate::ui::atoms::{self, dropdown_box, icon_button, input, lh, mono, muted, overline, tip, ButtonKind, Compact, TipPosition};
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::menu::{self, Item, Menu, MenuMsg};
 use crate::ui::tokens::{FS_BODY, FS_META, FS_SM, S1, S2, S3, S6};
@@ -106,8 +106,8 @@ pub fn btn<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl tex
 /// A small outline button (`variant="outline" size="sm"`): 36 px high, 14 px sides, a medium 13 px label.
 pub fn btn_sm<'a, M: Clone + 'a>(icons: &Icons, icon: Option<Icon>, label: impl text::IntoFragment<'a>, press: Option<M>) -> Element<'a, M> {
     match icon {
-        Some(i) => btn_compact_icon(icons, i, label, press, ButtonKind::Outline).into(),
-        None => btn_compact(label, press, ButtonKind::Outline).into(),
+        Some(i) => atoms::btn_icon(icons, i, label, press, ButtonKind::Outline).compact().into(),
+        None => atoms::btn(label, press, ButtonKind::Outline).compact().into(),
     }
 }
 
@@ -150,12 +150,6 @@ pub fn list_row<'a, M: 'a>(title: impl text::IntoFragment<'a>, sub: impl text::I
         .align_y(Alignment::Center);
     r = r.extend(end);
     container(r).padding([S1, S2]).height(Length::Shrink).center_y(56).into()
-}
-
-/// A bulleted list in hint text (`list-disc pl-5 gap-1`).
-pub fn bullets<'a, M: 'a>(items: Vec<&'a str>) -> Element<'a, M> {
-    let rows = items.into_iter().map(|t| row![container(hint("•")).width(14), hint(t)].into());
-    container(Column::with_children(rows).spacing(S1)).padding(iced::Padding { left: 6.0, ..Default::default() }).into()
 }
 
 /// A dropdown select under its muted label (`<label>` + `<select>`): the box shows the chosen label; pressing it opens

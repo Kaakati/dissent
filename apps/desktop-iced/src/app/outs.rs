@@ -30,7 +30,10 @@ impl App {
             chat::Out::OpenLink(href) => self.update(Message::Dialogs(dialogs::Msg::OpenLink { label: href.clone(), href })),
             chat::Out::OpenFile(path) => self.update(Message::Files(files::Msg::OpenChecked(Open::Path(path)))),
             chat::Out::RevealFile(path) => self.update(Message::Files(files::Msg::OpenChecked(Open::Reveal(path)))),
-            chat::Out::JoinInvite(link) => self.update(Message::Dialogs(dialogs::Msg::DeepLink(link))),
+            chat::Out::OpenServer(community) => {
+                let list = self.store.refresh_communities().map(Message::Store);
+                Task::batch([list, self.navigate(Route::Server { community, channel: None })])
+            }
             chat::Out::ToggleMembers => {
                 self.members_open = !self.members_open;
                 self.sync_dm_panel()

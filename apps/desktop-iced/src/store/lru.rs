@@ -37,6 +37,10 @@ impl<K: PartialEq, V> Lru<K, V> {
         &mut self.entries.last_mut().expect("just pushed").1
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
         self.entries.iter_mut().map(|(k, v)| (&*k, v))
     }

@@ -131,9 +131,13 @@ fn shot(s: &State, name: &str) {
 fn shot_with(s: &State, name: &str, update: bool) {
     let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
     let chrome = super::Chrome { members_open: members, update: update.then_some("0.1.50"), calls: true, ..Default::default() };
+    shot_in(s, name, chrome, &avatar_cache());
+}
+
+/// The pane in `chrome` with the pictures in `images`, written to `target/ui-shots/chat/<name>.png`.
+fn shot_in(s: &State, name: &str, chrome: super::Chrome<'_>, images: &crate::ui::ImageCache) {
     let kit = Kit::default();
-    let images = avatar_cache();
-    let chrome = super::Chrome { images: Some(&images), ..chrome };
+    let chrome = super::Chrome { images: Some(images), ..chrome };
     let settings = iced_test::core::Settings {
         fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
         default_font: crate::ui::fonts::SANS,
@@ -255,6 +259,60 @@ fn pictures() {
     b.attachments = vec![file("z", "schematics.zip", 8_000_000, "application/zip", "available"), file("y", "bom.csv", 4_000, "text/csv", "available")];
     let s = state(channel(), "general", vec![a, b], false);
     shot(&s, "iced-pictures");
+}
+
+/// A `w` x `h` diagonal gradient from `rgb`, decoded into `cache` as `path` (a stand-in for a loaded picture).
+fn put_gradient(cache: &mut crate::ui::ImageCache, kind: crate::ui::ImageKind, path: &str, (w, h): (u32, u32), (r, g, b): (u8, u8, u8)) {
+    use crate::ui::images::{Decoded, Loaded};
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (x + y) as f32 / (w + h) as f32;
+            rgba.extend([(r as f32 * (1.0 - t * 0.6)) as u8, (g as f32 * (1.0 - t * 0.4)) as u8, (b as f32 * (0.6 + t * 0.4)) as u8, 255]);
+        }
+    }
+    let decoded = Decoded { handle: iced::widget::image::Handle::from_rgba(w, h, rgba), width: w, height: h };
+    cache.on_loaded(Loaded { kind, path: path.into(), result: Ok(decoded) });
+}
+
+/// The invite card (`invite-card.tsx`) in its states: closed (Show preview), loading, failed, resolved with an icon and
+/// a banner (Join), and a server this device is in (Joined).
+#[test]
+#[ignore = "writes screenshots"]
+fn invites() {
+    use dissent_core::InviteStatus;
+    let link = |k: &str| format!("dissent://invite/{k}");
+    let items = vec![
+        msg("a", MAYA, "Maya", today(9, 27), &format!("Join ECLIPSE: {}", link("eclipse"))),
+        msg("b", JONAS, "Jonas", today(9, 28), &link("loading")),
+        msg("c", OMAR, "Omar", today(9, 29), &link("gone")),
+        msg("d", MAYA, "Maya", today(9, 30), &format!("Join Rustaceans: {}", link("rust"))),
+        msg("e", JONAS, "Jonas", today(9, 31), &format!("Our server: {}", link("official"))),
+    ];
+    let mut s = state(channel(), "general", items, false);
+    s.invites.show(link("loading"));
+    s.invites.loaded(link("gone"), Err("no member answered the invite preview; the invite may be expired or revoked".into()));
+    let mut rust = super::invite::sample(false, InviteStatus::Live);
+    rust.name = "Rustaceans".into();
+    rust.community = "rustaceans0000000000000000000000000000000000000000000".into();
+    rust.description = "Systems programmers sharing crates, questions and the occasional crab.".into();
+    rust.traits = vec![dissent_core::Trait { emoji: String::new(), label: "Rust".into() }, dissent_core::Trait { emoji: String::new(), label: "Tooling".into() }];
+    rust.member_count = 12;
+    rust.online_count = 3;
+    rust.created_ms = 1_767_300_000_000;
+    s.invites.loaded(link("rust"), Ok(Arc::new(rust)));
+    let mut official = super::invite::sample(true, InviteStatus::Live);
+    (official.icon, official.banner, official.banner_preset) = (None, None, Some(6));
+    s.invites.loaded(link("official"), Ok(Arc::new(official)));
+    let mut images = avatar_cache();
+    put_gradient(&mut images, crate::ui::ImageKind::Avatar, "icon.png", (96, 96), (240, 160, 60));
+    put_gradient(&mut images, crate::ui::ImageKind::Picture, "banner.png", (720, 128), (120, 80, 220));
+    let chrome = || super::Chrome { members_open: Some(true), calls: true, ..Default::default() };
+    shot_in(&s, "iced-invites-resolved", chrome(), &images);
+    // The first three alone, so the closed, loading and failed cards are in view.
+    let mut early = state(channel(), "general", s.timeline().map(|t| t.items[..3].to_vec()).unwrap_or_default(), false);
+    early.invites = std::mem::take(&mut s.invites);
+    shot_in(&early, "iced-invites", chrome(), &images);
 }
 
 /// The header's update button shows the found version and asks the app to open the update dialog.

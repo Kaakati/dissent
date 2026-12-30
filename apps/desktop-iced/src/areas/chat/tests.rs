@@ -364,3 +364,33 @@ async fn the_header_update_button_opens_the_update_dialog() {
     let _ = engine.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The invite card against real engines: nothing is asked before Show preview; the host's own invite previews as Joined;
+/// a stranger's card resolves with Join, and Join from the card makes it a member and turns the button to Joined.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn the_invite_card_previews_on_click_and_joins_from_the_card() {
+    use super::invite::{InviteCard, JoinButton};
+    let (a, _a_rx, _da) = testing::engine("invite-a").await;
+    let (b, _b_rx, _db) = testing::engine("invite-b").await;
+    let summary = a.create_community("Invite card".into()).await.expect("create");
+    let id: CommunityId = summary.id.parse().expect("id");
+    let link = a.create_full_invite(id).await.expect("invite");
+    let button = |s: &State| match s.invites.get(&link) {
+        Some(InviteCard::Ready { preview, joining }) => Some(JoinButton::of(preview, *joining)),
+        _ => None,
+    };
+
+    let (mut sa, mut sb) = (State::default(), State::default());
+    assert!(sb.invites.get(&link).is_none(), "no preview until Show preview is pressed");
+    act(&mut sa, &a, Msg::ShowInvite(link.clone())).await;
+    assert_eq!(button(&sa), Some(JoinButton::Open), "the host is a member: Joined, never Join");
+
+    act(&mut sb, &b, Msg::ShowInvite(link.clone())).await;
+    assert_eq!(button(&sb), Some(JoinButton::Join), "a stranger is offered Join: {:?}", sb.invites.get(&link));
+    act(&mut sb, &b, Msg::JoinInvite(link.clone())).await;
+    assert_eq!(button(&sb), Some(JoinButton::Open), "joined from the card");
+    assert!(b.communities().iter().any(|c| c.id == summary.id), "b is in the server");
+    let _ = a.shutdown().await;
+    let _ = b.shutdown().await;
+}

@@ -22,17 +22,6 @@ pub fn field_checkbox<'a, M: 'a>(on: bool) -> Checkbox<'a, M> {
     iced_checkbox(on).size(20).style(style::checkbox::field)
 }
 
-/// A 20 px checkbox in the web UI's native look (the settings pages): a grey box, accent when on.
-pub fn native_checkbox<'a, M: 'a>(on: bool) -> Checkbox<'a, M> {
-    iced_checkbox(on).size(20).style(style::checkbox::native)
-}
-
-/// A 20 px radio in the web UI's native look (the settings pages), with no label of its own (the caller sets the
-/// words beside it, pressable too).
-pub fn native_radio<'a, M: Clone + 'a, V: Copy + Eq>(value: V, selected: Option<V>, on: impl FnOnce(V) -> M) -> Radio<'a, M> {
-    iced_radio("", value, selected, on).size(20).spacing(0).style(style::radio::native)
-}
-
 /// A 16 px radio.
 pub fn radio<'a, M: Clone + 'a, V: Copy + Eq>(label: impl Into<String>, value: V, selected: Option<V>, on: impl FnOnce(V) -> M) -> Radio<'a, M> {
     iced_radio(label, value, selected, on).size(16).style(style::radio::default)
@@ -41,4 +30,22 @@ pub fn radio<'a, M: Clone + 'a, V: Copy + Eq>(label: impl Into<String>, value: V
 /// A slider with the 4 px accent rail, over any number type iced's slider takes (`f32`, `u32`, ...).
 pub fn slider<'a, T: Copy + From<u8> + PartialOrd + 'a, M: Clone + 'a>(range: RangeInclusive<T>, value: T, on: impl Fn(T) -> M + 'a) -> Slider<'a, T, M> {
     iced_slider(range, value, on).style(style::slider::default)
+}
+
+/// The web UI's native look (the settings pages) for the kit's checkbox and radio: 20 px, a grey filled box or disc,
+/// accent when on. `checkbox(on).native()`; `radio("", ..).native()` draws no gap for a label the caller sets beside it.
+pub trait Native {
+    fn native(self) -> Self;
+}
+
+impl<'a, M: 'a> Native for Checkbox<'a, M> {
+    fn native(self) -> Self {
+        self.size(20).style(style::checkbox::native)
+    }
+}
+
+impl<'a, M: Clone + 'a> Native for Radio<'a, M> {
+    fn native(self) -> Self {
+        self.size(20).spacing(0).style(style::radio::native)
+    }
 }

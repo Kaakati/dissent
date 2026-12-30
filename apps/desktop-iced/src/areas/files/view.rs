@@ -13,7 +13,7 @@ use crate::ui::atoms::{
     btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, file_type_tile, input, progress_transfer, radio as kit_radio, route_tag, tip, ButtonKind, IconButton,
     Round, TileSize, TipPosition,
 };
-use crate::ui::molecules::{count_tab, error_strip};
+use crate::ui::molecules::{banner, count_tab, BannerKind};
 use crate::ui::organisms::header_bar;
 use crate::ui::palette::STORE_SEGMENTS;
 use crate::ui::{self, fonts, modal, style, tokens, Palette};
@@ -52,7 +52,7 @@ pub fn view<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::image
     };
     let mut body = column![].height(Length::Fill);
     if let Some(e) = state.error() {
-        body = body.push(error_strip(e, Msg::DismissError));
+        body = body.push(banner(BannerKind::Error, e, vec![btn_sm("Dismiss", Some(Msg::DismissError), ButtonKind::Ghost).into()]));
     }
     body = body.push(page);
     let mut layers: Vec<modal::Layer<'_, Msg>> = super::adding::layer(state).into_iter().collect();

@@ -61,7 +61,7 @@ Pass the user's "Convert emoticons to emoji" setting with `Msg::SetConvertEmotic
 | `OpenLink(href)` | the external-link confirm (dialogs/external-link.tsx), then the system browser; already `safe_href`-checked and, for masked links, wrong-site-confirmed |
 | `OpenFile(path)` | open with the system default app (path already validated by `dissent_app::attachments::openable`) |
 | `RevealFile(path)` | show in folder (validated by `revealable`) |
-| `JoinInvite(link)` | the deep-link join confirm (parity 4.18) |
+| `OpenServer(community)` | refresh the communities list, navigate to `Route::Server { community, channel: None }` (the invite card's Joined, and after its Join) |
 | `Jump { target, message }` | navigate to `target`, then send `Msg::JumpTo(MessageLink { place: target.place(), message_id: message })` |
 | `Profile(root_id)` | the profile card |
 | `CountsChanged` | invalidate the store's communities and conversations queries (unread and mention badges) |

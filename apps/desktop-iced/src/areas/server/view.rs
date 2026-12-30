@@ -18,7 +18,7 @@ use crate::ui::modal::{self, dialog};
 use crate::ui::atoms::{
     button_with, checkbox as kit_checkbox, icon_button, radio as kit_radio, select, slider as level_slider, swatch, text_area, tip, toggle, ButtonKind as B, SwatchEdge, TipPosition,
 };
-use crate::ui::molecules::{banner, NavRow};
+use crate::ui::molecules::{banner, BannerKind, ListRow, NavRow};
 use crate::ui::palette::{hex_color, ROLE_DEFAULT};
 use crate::ui::templates::section_settings;
 use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8};
@@ -76,9 +76,8 @@ fn colour<'a>(hex: u32, selected: bool, msg: Msg) -> El<'a> {
 
 /// The bar a page shows while it has unsaved changes. A tried close makes it red.
 fn unsaved_bar<'a>(shake: u32, busy: bool, reset: Msg, save: Msg) -> El<'a> {
-    let note = text("Careful — you have unsaved changes!").size(FS_UI).font(fonts::MEDIUM);
-    let note = if shake > 0 { note.style(style::text::danger) } else { note.style(style::text::strong) };
-    banner(note, vec![btn("Reset", Some(reset), B::Link), btn(if busy { "Saving…" } else { "Save Changes" }, (!busy).then_some(save), B::Primary)])
+    let kind = if shake > 0 { BannerKind::Alert } else { BannerKind::Notice };
+    banner(kind, "Careful — you have unsaved changes!", vec![btn("Reset", Some(reset), B::Link), btn(if busy { "Saving…" } else { "Save Changes" }, (!busy).then_some(save), B::Primary)])
 }
 
 fn picture<'a>(state: &'a State, kind: ImageKind, path: Option<&'a str>) -> Option<&'a image::Handle> {
@@ -345,32 +344,20 @@ fn role_pill<'a>(role: &str) -> Option<El<'a>> {
     }
 }
 
-fn member_row<'a>(state: &'a State, v: &'a CommunityView, m: &'a MemberInfo, actions: Vec<El<'a>>) -> El<'a> {
+fn member_row<'a>(state: &'a State, m: &'a MemberInfo, actions: Vec<El<'a>>) -> El<'a> {
     let (role, banned) = state.member_state(m);
-    let mut r = row![
-        Avatar::new(&m.root_id, &m.display_name).picture(picture(state, ImageKind::Avatar, m.avatar.as_deref())).size(AvatarSize::Sm),
-        column![
-            text(m.display_name.clone()).size(FS_UI).font(fonts::MEDIUM).style(style::text::strong),
-            text(m.handle.clone().unwrap_or_else(|| m.suffix.clone())).size(FS_CAPTION).style(style::text::faint),
-        ]
-        .width(Length::Fill),
-    ]
-    .spacing(S3)
-    .align_y(Alignment::Center);
-    if let Some(p) = role_pill(&role) {
-        r = r.push(p);
+    let avatar = Avatar::new(&m.root_id, &m.display_name).picture(picture(state, ImageKind::Avatar, m.avatar.as_deref())).size(AvatarSize::Sm);
+    let name = ListRow::two_line(
+        text(m.display_name.clone()).size(FS_UI).font(fonts::MEDIUM).style(style::text::strong),
+        text(m.handle.clone().unwrap_or_else(|| m.suffix.clone())).size(FS_CAPTION).style(style::text::faint),
+        0.0,
+    );
+    let mut r = ListRow::new(avatar, name, B::Bare).padding([S2, 0.0]);
+    let pills = [role_pill(&role), m.bot.then(|| pill("Bot", Pill::Neutral)), banned.then(|| pill("Banned", Pill::Danger))];
+    for item in pills.into_iter().flatten().chain(actions) {
+        r = r.trail(item);
     }
-    if m.bot {
-        r = r.push(pill("Bot", Pill::Neutral));
-    }
-    if banned {
-        r = r.push(pill("Banned", Pill::Danger));
-    }
-    let _ = v;
-    for a in actions {
-        r = r.push(a);
-    }
-    container(r).padding([S2, 0.0]).into()
+    r.into()
 }
 
 fn members<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> {
@@ -395,7 +382,7 @@ fn members<'a>(state: &'a State, kit: &'a Kit, v: &'a CommunityView) -> El<'a> {
             let granted = m.storage_granted;
             acts.push(btn(if granted { "Revoke storage" } else { "Grant storage" }, Some(Msg::Grant { user: m.root_id.clone(), granted: !granted }), B::Link));
         }
-        list = list.push(member_row(state, v, m, acts));
+        list = list.push(member_row(state, m, acts));
     }
     column![muted(format!("{shown} members")), card(list)].spacing(S3).into()
 }
@@ -409,7 +396,7 @@ fn bans<'a>(state: &'a State, v: &'a CommunityView) -> El<'a> {
         let (role, _) = state.member_state(m);
         let unban = moderation::can_unban(&v.my_role, &role)
             .then(|| btn("Unban", Some(Msg::Moderate { community: c.clone(), user: m.root_id.clone(), action: moderation::Action::Unban }), B::Secondary));
-        list = list.push(member_row(state, v, m, unban.into_iter().collect()));
+        list = list.push(member_row(state, m, unban.into_iter().collect()));
     }
     if n == 0 {
         return muted("No one is banned.");

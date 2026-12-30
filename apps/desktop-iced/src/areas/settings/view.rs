@@ -16,7 +16,7 @@ use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{self, Layer};
 use crate::ui::atoms::avatar::DECORATION_SCALE;
 use crate::ui::atoms::{button_with, decoration_art, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
-use crate::ui::molecules::NavRow;
+use crate::ui::molecules::{bullet_list_with, Bullets, NavRow};
 use crate::ui::palette::{hex_color, rgb8};
 use crate::ui::templates::settings_window;
 use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
@@ -699,12 +699,19 @@ fn inbox_page<'a>(i: &'a pages::Inbox, icons: &'a Icons) -> E<'a> {
     blocks.push((
         Some("What an inbox learns"),
         vec![
-            parts::bullets(vec![
-                "Who you are, and the ids of your devices.",
-                "Who sent each message, how big it is and when, and when you come back to collect.",
-                "The name and members of a group someone adds you to while you are away.",
-                "Not what the messages say, or your contacts list.",
-            ]),
+            bullet_list_with(
+                Vec::from(
+                    [
+                        "Who you are, and the ids of your devices.",
+                        "Who sent each message, how big it is and when, and when you come back to collect.",
+                        "The name and members of a group someone adds you to while you are away.",
+                        "Not what the messages say, or your contacts list.",
+                    ]
+                    .map(hint),
+                ),
+                19.0,
+                Bullets::hint(),
+            ),
             hint("Choose people you trust with that. An inbox keeps each message for up to 30 days."),
         ],
     ));
