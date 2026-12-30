@@ -174,8 +174,8 @@ impl App {
     fn wanted_avatars(&self) -> Vec<String> {
         let mut out = self.people.wanted_avatars();
         out.extend(self.files.wanted_avatars());
-        out
         out.extend(self.chat.wanted_pictures().0);
+        out
     }
 
     /// The banner pictures on screen: the people area's profile banners and the chat's invite cards' server banners.
