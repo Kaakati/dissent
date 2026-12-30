@@ -73,7 +73,7 @@ pub fn right_column<'a>(card: Element<'a, Msg>, width: f32) -> Element<'a, Msg> 
 /// `anchor` with the profile card beside it while the card is open on `user` (`profile-card.tsx`: next to the click,
 /// kept in the window; Escape and a click outside close it).
 pub fn with_card<'a>(state: &'a State, look: Look<'a>, anchor: Element<'a, Msg>, user: &'a str, community: Option<&'a str>) -> Element<'a, Msg> {
-    let open = state.card.as_ref().is_some_and(|(u, c)| u == user && c.as_deref() == community);
+    let open = state.card.as_ref().is_some_and(|c| c.is_member(user, community));
     if !open {
         return anchor;
     }
@@ -132,7 +132,7 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
                 .padding([0.0, tokens::S2])
                 .width(Length::Fill)
                 .height(tokens::ROW_MEMBER)
-                .on_press(Msg::ShowCard(Some((m.root_id.clone(), Some(community.id.clone())))))
+                .on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), Some(community.id.clone())))))
                 .style(|t, s| {
                     let p = Palette::of(t);
                     let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);

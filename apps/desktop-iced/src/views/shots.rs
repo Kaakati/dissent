@@ -167,7 +167,7 @@ async fn shell_popups() {
     send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
     assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
     let me = engine.me().root_id;
-    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some((me, Some(s.id.clone())))))).await;
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some(crate::areas::people::Card::member(me, Some(s.id.clone())))))).await;
     let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member"));
     engine.shutdown().await.expect("shutdown");
@@ -203,7 +203,7 @@ async fn shell_themed_profiles() {
     send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
     assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
     let me = engine.me().root_id;
-    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some((me, Some(s.id.clone())))))).await;
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some(crate::areas::people::Card::member(me, Some(s.id.clone())))))).await;
     let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member-theme"));
     engine.shutdown().await.expect("shutdown");
@@ -245,5 +245,34 @@ async fn shell_device_menus() {
     send(&mut app, Message::Shell(ShellMsg::Devices(Ok(Arc::new(audio_devices()))))).await;
     send(&mut app, Message::Shell(ShellMsg::Menu(MenuMsg::Press { level: 0, index: 0 }))).await;
     snapshot_png(&app, 1600.0, 900.0, &out("iced-output-devices"));
+    engine.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn shell_voice_card() {
+    use dissent_core::{VoiceChannelView, VoiceParticipantView};
+    let (engine, mut rx, _dir) = engine("shot-voice-card").await;
+    engine.complete_first_run().expect("first run done");
+    engine.set_display_name("Sami".into()).await.expect("name");
+    let s = engine.create_community("Book Club".into()).await.expect("community");
+    let cid = s.id.parse().expect("id");
+    let lounge = engine.create_voice_channel(cid, "Lounge".into()).await.expect("voice channel");
+    let mut app = app_on(&engine).await;
+    send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
+    assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
+    pump(&mut app, &mut rx).await;
+    // The call as other devices would report it: me in the lounge.
+    let me = engine.me().root_id;
+    let mut view = app.store.community().expect("view").clone();
+    view.voice_channels = vec![VoiceChannelView {
+        id: lounge.id.clone(),
+        name: "Lounge".into(),
+        participants: vec![VoiceParticipantView { root_id: me.clone(), display_name: "Sami".into(), muted: true, deafened: false, speaking: false }],
+    }];
+    fill(app.store.community_views.get_mut(&s.id).expect("query"), Arc::new(view));
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some(crate::areas::people::Card::voice(me, s.id.clone()))))).await;
+    let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-voice-card"));
     engine.shutdown().await.expect("shutdown");
 }

@@ -181,7 +181,7 @@ pub fn group_members_view<'a>(state: &'a State, look: Look<'a>, conv: &'a Conver
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
-        let row_btn = button(container(line).clip(true)).padding([6.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowCard(Some((m.root_id.clone(), None)))).style(|t, s| {
+        let row_btn = button(container(line).clip(true)).padding([6.0, tokens::S2]).width(Length::Fill).on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), None)))).style(|t, s| {
             let p = Palette::of(t);
             let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
             button::Style { background: hovered.then_some(iced::Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }

@@ -8,6 +8,7 @@ use iced::widget::{button, column, container, mouse_area, row, text, Column, Spa
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 
 use super::shell::{conv_key, now_ms, open_view, Act, Around, Ask, MenuFor, Msg, State};
+use crate::areas::people;
 use crate::store::Route;
 use crate::ui::avatar::{hue_color, hue_of, initials};
 use crate::ui::popover::{tip, TipPosition};
@@ -530,7 +531,7 @@ fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'
             return col;
         }
         let unread = !muted && snap.is_some_and(|s| s.unread.contains(&key));
-        col.push(channel_row(state, kit, view, ch, selected == Some(ch.id.as_str()), unread, muted))
+        col.push(channel_row(state, around, kit, view, ch, selected == Some(ch.id.as_str()), unread, muted))
     };
     let mut first = true;
     for e in &entries {
@@ -583,8 +584,38 @@ fn category_row<'a>(state: &'a State, kit: &'a Kit, view: &'a CommunityView, id:
     menu::context(r, state.menu_for(&for_), &kit.icons, move |at| Msg::OpenMenu(MenuFor::Category(c.clone(), k.clone()), at), Msg::Menu)
 }
 
+fn people_msg(m: people::Msg) -> Msg {
+    Msg::Out(super::shell::Out::People(m))
+}
+
+/// A voice participant's row with the profile card beside it while it is open on them (`profile-card.tsx`, opened
+/// from the row as the member list does). The card is the people area's, drawn here; its messages go there.
+fn voice_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, row: Element<'a, Msg>, user: &'a str, community: &'a str) -> Element<'a, Msg> {
+    let open = around.people.card.as_ref().is_some_and(|c| c.voice && c.user == user && c.community.as_deref() == Some(community));
+    if !open {
+        return row;
+    }
+    let look = people::Look {
+        kit,
+        images: &state.images,
+        conversations: around.store.conversations.value().map_or(&[][..], |l| &l[..]),
+        communities: around.store.communities.value().map_or(&[][..], |l| &l[..]),
+        community: around.store.community(),
+        me: around.store.me.value().map(|m| m.root_id.as_str()),
+    };
+    let card = people::profile_card(around.people, look, user, Some(community)).map(people_msg);
+    crate::ui::anchored::Anchored::new(row)
+        .panel(Some(card))
+        .placement(Placement::Side { side: crate::ui::Side::Right, align: crate::ui::Align::Start, gap: S4 })
+        .on_dismiss(people_msg(people::Msg::ShowCard(None)))
+        .on_key(|key, _| matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)).then_some(people_msg(people::Msg::ShowCard(None))))
+        .into()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn channel_row<'a>(
     state: &'a State,
+    around: Around<'a>,
     kit: &'a Kit,
     view: &'a CommunityView,
     ch: &'a dissent_core::ChannelInfo,
@@ -647,14 +678,13 @@ fn channel_row<'a>(
         if p.deafened {
             r = r.push(kit.icons.themed(Icon::Headphones, 14.0, |p| p.danger_text));
         }
-        col = col.push(
-            button(container(r).height(30).align_y(Alignment::Center).clip(true))
-                .width(Length::Fill)
-                .height(30)
-                .padding(iced::Padding { top: 0.0, right: S2, bottom: 0.0, left: 36.0 })
-                .style(style::button::row(false))
-                .on_press(Msg::Out(super::shell::Out::People(crate::areas::people::Msg::ShowProfile { user: p.root_id.clone(), community: Some(view.id.clone()) }))),
-        );
+        let row_btn = button(container(r).height(30).align_y(Alignment::Center).clip(true))
+            .width(Length::Fill)
+            .height(30)
+            .padding(iced::Padding { top: 0.0, right: S2, bottom: 0.0, left: 36.0 })
+            .style(style::button::row(false))
+            .on_press(people_msg(people::Msg::ShowCard(Some(people::Card::voice(p.root_id.clone(), view.id.clone())))));
+        col = col.push(voice_card(state, around, kit, row_btn.into(), &p.root_id, &view.id));
     }
     col.into()
 }
