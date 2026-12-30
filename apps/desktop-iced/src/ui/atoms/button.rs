@@ -3,13 +3,13 @@
 
 use iced::widget::text::LineHeight;
 use iced::widget::{button, container, row, svg, text};
-use iced::{Alignment, Length};
+use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::ui::fonts;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::palette::Palette;
 use crate::ui::style;
-use crate::ui::tokens::{FS_SM, HIT, ICON_SM, S2, S5};
+use crate::ui::tokens::{FS_SM, FS_UI, HIT, ICON_SM, R3, S2, S3, S5};
 
 /// The button kinds (`variant` in `button.tsx`).
 pub use crate::ui::style::button::Button as ButtonKind;
@@ -52,4 +52,91 @@ fn label_text<'a>(label: impl text::IntoFragment<'a>, kind: ButtonKind) -> text:
         _ => fonts::SEMIBOLD,
     };
     text(label).size(FS_SM).font(font).line_height(LineHeight::Absolute(18.into()))
+}
+
+/// A small button (`size="sm"`): 6 by 12 px padding around a 13 px medium label, for row and toolbar actions (Jump,
+/// Remove, Dismiss). `None` draws it disabled.
+pub fn btn_sm<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
+    button(text(label).size(FS_SM).font(fonts::MEDIUM)).on_press_maybe(msg).padding([6.0, S3]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// A large button (`size="lg"`): 10 by 20 px padding around a 14 px semibold label, a page's one call to action
+/// (Download).
+pub fn btn_lg<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, msg: Option<M>, kind: ButtonKind) -> button::Button<'a, M> {
+    button(text(label).size(FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(msg).padding([10.0, S5]).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// One of a set of choices drawn as outline buttons (`variant="outline"`, `aria-pressed`): `height` px, 12 px sides, a
+/// 14 px semibold label, 6 px corners; the chosen one has the selected fill and an accent edge.
+pub fn btn_choice<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, pressed: bool, msg: Option<M>, height: f32) -> button::Button<'a, M> {
+    button(container(text(label).size(FS_UI).font(fonts::SEMIBOLD)).center_y(Length::Fill)).height(height).padding([0.0, S3]).on_press_maybe(msg).style(move |t, status| {
+        let p = Palette::of(t);
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: if pressed { Some(Background::Color(p.selected)) } else { hovered.then_some(Background::Color(p.hover)) },
+            text_color: p.text_strong,
+            border: Border { color: if pressed { p.accent } else { p.border }, width: 1.0, radius: R3.into() },
+            ..Default::default()
+        }
+    })
+}
+
+/// A square (or, with [`ButtonKind::Round`], round) button holding one glyph: by default 32 px with a muted 16 px
+/// glyph, as [`icon_button`]. `.size` sets the box, `.glyph` the glyph's size and colour role.
+pub struct IconButton<'a, M> {
+    glyph: svg::Svg<'a>,
+    px: f32,
+    kind: ButtonKind,
+    msg: Option<M>,
+}
+
+impl<'a, M: Clone + 'a> IconButton<'a, M> {
+    pub fn new(icons: &Icons, icon: Icon, kind: ButtonKind) -> Self {
+        Self { glyph: icons.themed(icon, ICON_SM, |p| p.muted), px: HIT, kind, msg: None }
+    }
+
+    /// The glyph at `size` px in the palette role `color` (the user panel's 20 px controls).
+    pub fn glyph(mut self, icons: &Icons, icon: Icon, size: f32, color: fn(&Palette) -> iced::Color) -> Self {
+        self.glyph = icons.themed(icon, size, color);
+        self
+    }
+
+    /// The glyph at `size` px in the kind's label colour, hovered while the pointer is on it (the composer's Send goes
+
+    /// The box's side.
+    pub fn size(mut self, px: f32) -> Self {
+        self.px = px;
+        self
+    }
+
+    pub fn on_press(mut self, msg: M) -> Self {
+        self.msg = Some(msg);
+        self
+    }
+
+    pub fn into_button(self) -> button::Button<'a, M> {
+        let kind = self.kind;
+        button(container(self.glyph).center(Length::Fill)).on_press_maybe(self.msg).width(self.px).height(self.px).padding(0).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+    }
+}
+
+impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
+    fn from(b: IconButton<'a, M>) -> Self {
+        b.into_button().into()
+    }
+}
+
+/// A toggle chip (a file type to allow): 4 by 12 px padding around a 13 px label, fully rounded with a 1 px edge; on,
+/// it has the selected fill, an accent edge and strong text.
+pub fn chip_button<'a, M: Clone + 'a>(label: impl text::IntoFragment<'a>, on: bool, msg: M) -> button::Button<'a, M> {
+    button(text(label).size(FS_SM)).on_press(msg).padding([4.0, S3]).style(move |theme, status| {
+        let p = Palette::of(theme);
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: (on || hovered).then_some(Background::Color(if on { p.selected } else { p.hover })),
+            text_color: if on { p.text_strong } else { p.muted },
+            border: Border { color: if on { p.accent } else { p.border }, width: 1.0, radius: crate::ui::tokens::PILL.into() },
+            ..Default::default()
+        }
+    })
 }

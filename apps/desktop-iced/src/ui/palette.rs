@@ -257,6 +257,11 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 /// The ink of initials and marks drawn on a hue fill ([`hue_color`]) or a danger dot: white in both modes.
 pub const ON_HUE: Color = Color::WHITE;
 
+/// A transfer's route tag (`bg-white/[.06]`), the same in both modes.
+pub const TAG_FILL: Color = rgba(0xffffff, 0.06);
+/// The file store meter's segments (the web UI's): accent for shared files, blue for downloads, grey for partials.
+pub const STORE_SEGMENTS: [Color; 3] = [hex(0xff4f00), hex(0x4f8cff), hex(0x6b6f78)];
+
 /// `oklch(48% 0.14 hue)`, the fallback fill of avatars and server tiles, in sRGB.
 pub fn hue_color(hue: u32) -> Color {
     oklch(0.48, 0.14, hue as f32)

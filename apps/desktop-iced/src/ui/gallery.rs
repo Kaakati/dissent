@@ -226,6 +226,30 @@ impl Gallery {
         let glyphs = row(Icon::ALL.iter().take(36).map(|i| icons.themed(*i, 20.0, |p| p.text).into())).spacing(tokens::S2);
         let area = container(atoms::text_area(&self.notes).on_action(Msg::Edit)).width(420);
 
+        // Batch E: the shell's and the files pages' atoms (owl, edge mark, small, large and choice buttons, glyph buttons,
+        // toggle chip, tall pill, route tag, file tiles, the field select).
+        let shell = row![
+            atoms::owl(tokens::ICON_LG, |p| p.brand),
+            atoms::unread_mark(8.0),
+            atoms::unread_mark(40.0),
+            atoms::btn_sm("Jump", Some(Msg::Noop), ButtonKind::Secondary),
+            atoms::btn_sm("Remove", Some(Msg::Noop), ButtonKind::Ghost),
+            atoms::btn_lg("Download · 2 MB", Some(Msg::Noop), ButtonKind::Primary),
+            atoms::btn_choice("1 GB", true, Some(Msg::Noop), 32.0),
+            atoms::btn_choice("Off", false, Some(Msg::Noop), 32.0),
+            atoms::IconButton::new(icons, Icon::Settings, ButtonKind::Icon).glyph(icons, Icon::Settings, tokens::ICON, |p| p.text).on_press(Msg::Noop),
+            atoms::IconButton::new(icons, Icon::Pause, ButtonKind::Round(atoms::Round::Sidebar)).glyph(icons, Icon::Pause, tokens::ICON_SM, |p| p.text).size(36.0).on_press(Msg::Noop),
+            atoms::chip_button("pdf", true, Msg::Noop),
+            atoms::chip_button("zip", false, Msg::Noop),
+            atoms::pill_tall("2 active", Pill::AccentTint),
+            atoms::route_tag("3 sources", |p| p.success_text),
+            atoms::file_type_tile("MP4", atoms::TileSize::Tall),
+            atoms::file_type_tile("PDF", atoms::TileSize::Wide),
+            container(atoms::select(vec!["Everyone".to_string(), "Admins".into()], Some("Everyone".to_string()), |_| Msg::Noop)).width(180),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+
         // ---- Molecules ----
         let fields = row![
             container(molecules::form_field("Channel name", atoms::input("general", ""), Help::Hint("Lowercase, no spaces."))).width(260),
@@ -260,6 +284,24 @@ impl Gallery {
             ]
             .width(tokens::MENU_W - 2.0 * tokens::S3),
         );
+        // Batch E: the shell's molecules (group picture, split button, error strip, collapsible header, find trigger,
+        // count tabs).
+        let faces = |a: &'static str, b: &'static str| [Some(molecules::Face { seed: a, name: a, picture: None }), Some(molecules::Face { seed: b, name: b, picture: None })];
+        let shell_molecules = row![
+            molecules::avatar_group(faces("Ana", "Ben"), false, |p| p.chat),
+            molecules::avatar_group(faces("Cy", "Dee"), true, |p| p.chat),
+            molecules::split_button(atoms::tip(molecules::split_main(icons, Icon::Mic, false, Some(Msg::Noop)), "Mute", TipPosition::Top), molecules::split_options(icons, Msg::Noop)),
+            molecules::split_button(molecules::split_main(icons, Icon::MicOff, true, Some(Msg::Noop)), molecules::split_options(icons, Msg::Noop)),
+            molecules::split_button(molecules::split_main(icons, Icon::Headphones, false, None), molecules::split_options(icons, Msg::Noop)),
+            container(molecules::search_button("Find or start a conversation", Msg::Noop)).width(234),
+            container(molecules::collapsible_header(icons, "Text channels", false, Msg::Noop, Some(atoms::icon_button(icons, Icon::Plus, Some(Msg::Noop), ButtonKind::Ghost).into()))).width(234),
+            molecules::count_tab("Active", 2, true, Msg::Noop),
+            molecules::count_tab("Done", 14, false, Msg::Noop),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+        let strip = container(molecules::error_strip("Could not read the folder.", Msg::Noop)).width(480).style(style::container::card);
+
         let cards = column![
             molecules::toast_card(icons, ToastKind::Info, "Saved to Downloads", vec![("Open", Msg::Noop)]),
             molecules::toast_card(icons, ToastKind::Error, "Upload failed", vec![]),
@@ -285,6 +327,19 @@ impl Gallery {
         let bar = container(organisms::header_bar(atoms::heading("Header bar").into(), Some(atoms::icon_button(icons, Icon::Search, Some(Msg::Noop), ButtonKind::Icon).into())))
             .style(style::container::card);
         let card = organisms::card(atoms::muted("A card: panel fill, border, 16 px padding."));
+        // Batch E: the rail's slots (open, unread with a count, the divider, a server, Add a Server).
+        let rail_items = row![
+            organisms::rail::item(organisms::rail::home(atoms::owl(tokens::ICON_LG, |p| p.on_accent), true, Msg::Noop), true, false, Some("3".into())),
+            organisms::rail::item(organisms::rail::face(Avatar::new("bob", "Bob").size(AvatarSize::Lg), Msg::Noop), false, true, Some("12".into())),
+            organisms::rail::divider(),
+            organisms::rail::item(organisms::rail::server_face("book-club", "Book Club", None, false), false, true, None),
+            organisms::rail::item(organisms::rail::server_face("makers", "Riverside Makers", None, true), false, false, None),
+            organisms::rail::item(organisms::rail::more("+2".into(), Msg::Noop), false, false, None),
+            organisms::rail::item(organisms::rail::add(icons, Msg::Noop), false, false, None),
+        ]
+        .spacing(tokens::S2)
+        .align_y(Alignment::Center);
+        let rail_items = container(rail_items).style(style::container::fill_of(|p| p.rail));
 
         let page = column![
             atoms::title("Dissent UI kit"),
@@ -299,14 +354,18 @@ impl Gallery {
             avatars,
             glyphs,
             area,
+            shell,
             caption("Molecules"),
             fields,
             notes,
             copy,
             row![heads, menu_rows, cards].spacing(tokens::S6).align_y(Alignment::Start),
+            shell_molecules,
+            strip,
             caption("Organisms"),
             bar,
             card,
+            rail_items,
         ]
         .spacing(tokens::S5)
         .padding(tokens::S6);

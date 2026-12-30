@@ -409,6 +409,40 @@ pub mod container {
         Style { background: bg(color), text_color: Some(p.text), ..Default::default() }
     }
 
+    /// [`surface`] in the palette role `pick` (the rail, the sidebar, the chat pane).
+    pub fn fill_of(pick: fn(&Palette) -> Color) -> impl Fn(&Theme) -> Style {
+        move |t| surface(Palette::of(t), pick(Palette::of(t)))
+    }
+
+    /// A rounded patch of the palette role `pick`, with no edge or text colour (a meter's track, a note's panel).
+    pub fn patch(pick: fn(&Palette) -> Color, radius: impl Into<border::Radius>) -> impl Fn(&Theme) -> Style {
+        let radius = radius.into();
+        move |t| Style { background: bg(pick(Palette::of(t))), border: Border { radius, ..Default::default() }, ..Default::default() }
+    }
+
+    /// A rounded patch of a colour worked out at draw time (a meter's segment, a profile's themed panel).
+    pub fn patch_color(color: Color, radius: impl Into<border::Radius>) -> impl Fn(&Theme) -> Style {
+        let radius = radius.into();
+        move |_| Style { background: bg(color), border: Border { radius, ..Default::default() }, ..Default::default() }
+    }
+
+    /// A style worked out beforehand from colours the theme does not hold (a profile card in its owner's colours).
+    pub fn fixed(style: Style) -> impl Fn(&Theme) -> Style {
+        move |_| style
+    }
+
+    /// A raised panel (the user panel): panel fill, 1 px border, 8 px radius, the smallest shadow.
+    pub fn raised(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.panel), border: Border { color: p.border, width: 1.0, radius: R2.into() }, shadow: p.shadow[0], ..Default::default() }
+    }
+
+    /// A bordered row on the panel fill, as [`card`] without its text colour (a file picked to add).
+    pub fn panel_row(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.panel), border: Border { color: p.border, width: 1.0, radius: R2.into() }, ..Default::default() }
+    }
+
     /// A card: panel fill, 1 px border, 8 px radius.
     pub fn card(theme: &Theme) -> Style {
         let p = Palette::of(theme);

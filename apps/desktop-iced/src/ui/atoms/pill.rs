@@ -19,3 +19,8 @@ pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Elemen
         .style(style::container::pill_of(kind))
         .into()
 }
+
+/// A pill 18 px high (`ActiveBadge`, "2 active"): 6 px sides, a 10 px semibold label.
+pub fn pill_tall<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
+    container(text(label).size(FS_TINY).font(fonts::SEMIBOLD)).height(18).padding([0.0, 6.0]).align_y(iced::Alignment::Center).style(style::container::pill_of(kind)).into()
+}
