@@ -8,15 +8,15 @@ mod tests;
 mod shots;
 
 use iced::widget::{container, text};
-use iced::{Element, Length, Theme};
+use iced::{Element, Length};
 
 use crate::app::Message;
-use crate::ui::{style, Palette};
+use crate::ui::style;
 
 /// One line of text in the middle of the window: the boot and failure screens.
 pub fn centered<'a>(line: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     container(text(line).style(style::text::muted))
         .center(Length::Fill)
-        .style(|t: &Theme| style::container::surface(Palette::of(t), Palette::of(t).chat))
+        .style(style::container::fill_of(|p| p.chat))
         .into()
 }

@@ -13,15 +13,16 @@ use dissent_core::tracker::folders::FolderScan;
 use dissent_core::tracker::{CategoryId, DownloadRules, SeedLimit};
 use dissent_core::{CommunityId, Engine};
 use dissent_ui_model::format::format_bytes;
-use iced::widget::{button, checkbox, column, container, pick_list, radio, row, text, text_input};
-use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
+use iced::widget::{column, container, row, text};
+use iced::{Alignment, Element, Length, Task};
 
 use super::os::Pick;
 use super::tracker::Change;
 use super::{Out, Page, State};
 use crate::ui::modal::{self, Layer};
 use crate::ui::style::button::Button as Kind;
-use crate::ui::{fonts, style, tokens, Palette};
+use crate::ui::atoms::{chip_button, field_checkbox, file_type_tile, input, radio as kit_radio, select, TileSize};
+use crate::ui::{fonts, style, tokens};
 
 /// Who may add files to a new category (`WHO` in `files-section.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -593,28 +594,14 @@ fn hint<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
     text(s).size(tokens::FS_SM).style(style::text::muted).into()
 }
 
-fn select_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
-    let p = Palette::of(theme);
-    pick_list::Style {
-        text_color: p.text,
-        placeholder_color: p.muted,
-        handle_color: p.muted,
-        background: Background::Color(p.input),
-        border: Border { color: if matches!(status, pick_list::Status::Opened { .. }) { p.accent } else { p.input_border }, width: 1.0, radius: tokens::R2.into() },
-    }
-}
-
 /// A file's row: tick, extension tile, name, size and the check's verdict.
 fn file_row<'a>(path: &'a str, ext: &'a str, name: String, size: u64, state: String, on: bool) -> Element<'a, super::Msg> {
     let can = addable(&state);
-    let mut tick = checkbox(on && can).size(18).style(style::checkbox::field);
+    let mut tick = field_checkbox(on && can).size(18);
     if can {
         tick = tick.on_toggle(move |_| super::Msg::Add(Msg::Toggle(path.to_owned())));
     }
-    let tile = container(text(if ext.is_empty() { "FILE" } else { ext }).size(10).font(fonts::BOLD).color(iced::Color::WHITE))
-        .center_x(36)
-        .center_y(28)
-        .style(|_| container::Style { background: Some(Background::Color(crate::ui::avatar::oklch(0.45, 0.14, 220.0))), border: iced::border::rounded(4.0), ..Default::default() });
+    let tile = file_type_tile(if ext.is_empty() { "FILE" } else { ext }, TileSize::Wide);
     let verdict = text(state_text(&state)).size(tokens::FS_SM).font(fonts::SEMIBOLD).width(160).align_x(Alignment::End).style(match state.as_str() {
         "ready" => style::text::success,
         "already_listed" => style::text::accent,
@@ -627,32 +614,16 @@ fn file_row<'a>(path: &'a str, ext: &'a str, name: String, size: u64, state: Str
             .align_y(Alignment::Center),
     )
     .padding([tokens::S2, tokens::S3])
-    .style(|t: &Theme| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.panel)), border: Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
-    })
+    .style(style::container::panel_row)
     .into()
 }
 
 fn chip<'a>(t: &'a str, on: bool) -> Element<'a, super::Msg> {
-    button(text(t).size(tokens::FS_SM))
-        .on_press(super::Msg::Add(Msg::ToggleType(t.to_owned())))
-        .padding([4.0, tokens::S3])
-        .style(move |theme: &Theme, status| {
-            let p = Palette::of(theme);
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: (on || hovered).then_some(Background::Color(if on { p.selected } else { p.hover })),
-                text_color: if on { p.text_strong } else { p.muted },
-                border: Border { color: if on { p.accent } else { p.border }, width: 1.0, radius: tokens::PILL.into() },
-                ..Default::default()
-            }
-        })
-        .into()
+    chip_button(t, on, super::Msg::Add(Msg::ToggleType(t.to_owned()))).into()
 }
 
 fn small_input<'a>(value: &'a str, on: fn(String) -> Msg, enabled: bool) -> Element<'a, super::Msg> {
-    let mut i = text_input("", value).width(80).padding([6.0, tokens::S2]).size(tokens::FS_UI).style(style::input::default);
+    let mut i = input("", value).line_height(text::LineHeight::default()).width(80).padding([6.0, tokens::S2]);
     if enabled {
         i = i.on_input(move |s| super::Msg::Add(on(s)));
     }
@@ -673,7 +644,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .spacing(tokens::S2)
                 .wrap();
             let ratio = row![
-                checkbox(d.ratio_on).size(20).style(style::checkbox::field).on_toggle(|on| super::Msg::Add(Msg::RatioOn(on))),
+                field_checkbox(d.ratio_on).on_toggle(|on| super::Msg::Add(Msg::RatioOn(on))),
                 text("Ask for a ratio of at least").size(tokens::FS_UI),
                 small_input(&d.ratio, Msg::Ratio, d.ratio_on),
                 text("after").size(tokens::FS_UI),
@@ -683,7 +654,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             .spacing(tokens::S2)
             .align_y(Alignment::Center);
             let seed = row![
-                checkbox(d.seed_on).size(20).style(style::checkbox::field).on_toggle(|on| super::Msg::Add(Msg::SeedOn(on))),
+                field_checkbox(d.seed_on).on_toggle(|on| super::Msg::Add(Msg::SeedOn(on))),
                 text("Ask people to seed for").size(tokens::FS_UI),
                 small_input(&d.hours, Msg::Hours, d.seed_on),
                 text("h after they download").size(tokens::FS_UI),
@@ -700,7 +671,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .push(visible_to(d))
                 .push(field(
                     "Who can add",
-                    pick_list(WHO, Some(d.who), |w| super::Msg::Add(Msg::Who(w))).text_size(tokens::FS_UI).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(select_style),
+                    select(WHO, Some(d.who), |w| super::Msg::Add(Msg::Who(w))),
                 ))
                 .push(column![label("Rules for downloading"), ratio, seed, hint("Rules are requests every app enforces for its own member. They hold among honest clients, not against a modified one.")].spacing(tokens::S2));
             if let Some(e) = error {
@@ -722,7 +693,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             let all = view.map(targets).unwrap_or_default();
             let chosen = all.iter().find(|t| t.id == f.category).cloned();
             let keep = row![
-                checkbox(f.keep_seeding).size(20).style(style::checkbox::field).on_toggle(|on| super::Msg::Add(Msg::KeepSeeding(on))),
+                field_checkbox(f.keep_seeding).on_toggle(|on| super::Msg::Add(Msg::KeepSeeding(on))),
                 column![text("Keep seeding after one full copy has gone out").size(tokens::FS_UI).style(style::text::strong), hint("Off: stops once members have received one full copy from you.")],
             ]
             .spacing(tokens::S3)
@@ -733,7 +704,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .close(&state.icons, close.clone())
                 .push(rows)
                 .push(field("Tags", modal::input("#stable #windows", &f.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
-                .push(field("Category", pick_list(all, chosen, |t| super::Msg::Add(Msg::Category(t))).text_size(tokens::FS_UI).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(select_style)))
+                .push(field("Category", select(all, chosen, |t| super::Msg::Add(Msg::Category(t)))))
                 .push(field("Description", modal::input("", &f.description).on_input(|s| super::Msg::Add(Msg::Description(s)))))
                 .push(keep)
                 .push(hint("The listing is signed by you and shared with members only. Files go exactly as they are, photo details included, so their fingerprint matches."));
@@ -765,7 +736,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                     }
                     let all = view.map(targets).unwrap_or_default();
                     let chosen = all.iter().find(|t| t.id == f.category).cloned();
-                    let pick = pick_list(all, chosen, |t| super::Msg::Add(Msg::Category(t))).text_size(tokens::FS_UI).padding([tokens::S2, tokens::S3]).width(Length::Fill).style(select_style);
+                    let pick = select(all, chosen, |t| super::Msg::Add(Msg::Category(t)));
                     let fields = row![
                         container(field("Category", pick)).width(Length::FillPortion(1)),
                         container(field("Tag", modal::input("", &f.tag).on_input(|s| super::Msg::Add(Msg::Tags(s))))).width(Length::FillPortion(1)),
@@ -773,12 +744,12 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                     .spacing(tokens::S3);
                     let how = column![
                         row![
-                            radio("List as one folder", false, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).size(16).text_size(tokens::FS_UI).style(style::radio::default),
+                            kit_radio("List as one folder", false, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).text_size(tokens::FS_UI),
                             hint("Members see what is inside and download it whole."),
                         ]
                         .spacing(tokens::S2)
                         .align_y(Alignment::Center),
-                        radio("List each file separately", true, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).size(16).text_size(tokens::FS_UI).style(style::radio::default),
+                        kit_radio("List each file separately", true, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).text_size(tokens::FS_UI),
                     ]
                     .spacing(4);
                     dlg = dlg
@@ -800,17 +771,15 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
 
 /// "Visible to" (`data-visible-to`): every member, or only the members ticked here, the owner and admins.
 fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
-    let pick = |label: &'static str, on: bool| radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).size(16).text_size(tokens::FS_UI).style(style::radio::default);
+    let pick = |label: &'static str, on: bool| kit_radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).text_size(tokens::FS_UI);
     let mut col = column![label("Visible to"), pick("Every member", false), pick("Only some members", true)].spacing(tokens::S2);
     if d.restricted {
         let mut list = column![].spacing(4);
         for (root, name) in &d.members {
             list = list.push(
-                checkbox(d.picked.contains(root))
+                field_checkbox(d.picked.contains(root))
                     .label(name.as_str())
-                    .size(20)
                     .text_size(tokens::FS_UI)
-                    .style(style::checkbox::field)
                     .on_toggle(move |_| super::Msg::Add(Msg::ToggleMember(root.clone()))),
             );
         }

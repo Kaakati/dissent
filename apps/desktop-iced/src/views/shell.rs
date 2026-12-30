@@ -630,8 +630,8 @@ impl State {
         let strip = call_bar.is_none();
         let in_call = self.snapshot().is_some_and(|s| s.call.is_some());
         let panel_h = parts::panel_height(strip && in_call, call_bar.is_some());
-        let sidebar = parts::sidebar_frame(parts::sidebar_body(self, around, kit).map(wrap), panel_h);
-        let panel = parts::floating_panel(parts::user_panel(self, around, kit, strip, call_bar, wrap));
+        let sidebar = crate::ui::organisms::sidebar_frame(parts::sidebar_body(self, around, kit).map(wrap), panel_h);
+        let panel = crate::ui::organisms::floating_panel(parts::user_panel(self, around, kit, strip, call_bar, wrap));
         let base = crate::ui::templates::app_shell(rail, sidebar, pane, right, panel);
         match &self.confirm {
             Some(c) => modal::host(base, vec![map_layer(c.layer(Msg::Confirmed, Msg::CancelConfirm), wrap)]),
