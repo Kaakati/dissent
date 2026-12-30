@@ -25,9 +25,9 @@ use crate::store::query::Query;
 use crate::store::{self, Route, Store};
 use crate::ui::decorations::Motion;
 use crate::ui::images::Loaded;
-use crate::ui::modal::{self, Confirm, Layer};
+use crate::ui::organisms::{Confirm, Layer};
 use crate::ui::templates::Pane;
-use crate::ui::{ImageCache, ImageKind, Kit, Menu, MenuMsg, Outcome};
+use crate::ui::{templates, ImageCache, ImageKind, Kit, Menu, MenuMsg, Outcome};
 
 /// What another area does for the shell. The app turns each into that area's message (see `areas/people/WIRING.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -678,7 +678,7 @@ impl State {
         let panel = crate::ui::organisms::floating_panel(parts::user_panel(self, around, kit, strip, call_bar, wrap));
         let base = crate::ui::templates::app_shell(rail, sidebar, pane, right, panel);
         match &self.confirm {
-            Some(c) => modal::host(base, vec![map_layer(c.layer(Msg::Confirmed, Msg::CancelConfirm), wrap)]),
+            Some(c) => templates::host(base, vec![map_layer(c.layer(Msg::Confirmed, Msg::CancelConfirm), wrap)]),
             None => base,
         }
     }

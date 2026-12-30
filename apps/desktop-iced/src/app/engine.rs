@@ -9,7 +9,7 @@ use crate::areas::alerts;
 use crate::areas::{calls, chat, dialogs, onboarding::first_run, settings};
 use crate::boot::Booted;
 use crate::store::{limits, Loaded, StoreMsg};
-use crate::ui::toast::ToastKind;
+use crate::ui::organisms::toast::ToastKind;
 use crate::video::VideoHub;
 
 /// Which areas want a flush at the next coalesced tick.

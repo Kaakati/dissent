@@ -13,7 +13,7 @@ use super::parts::{self, btn, check, field, heading, hint, line, list, list_row,
 use super::{account, devices, network, pages, privacy, voice, Msg, Page, Select, ShellEdit, State};
 use crate::areas::Cx;
 use crate::ui::icons::{Icon, Icons};
-use crate::ui::modal::{self, Layer};
+use crate::ui::organisms::Layer;
 use crate::ui::atoms::avatar::DECORATION_SCALE;
 use crate::ui::atoms::{button_with, decoration_art, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
 use crate::ui::molecules::{bullet_list_with, Bullets, NavRow};
@@ -21,7 +21,7 @@ use crate::ui::palette::{hex_color, rgb8};
 use crate::ui::templates::settings_window;
 use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
 use crate::ui::decorations::Art;
-use crate::ui::{fonts, style, Avatar, AvatarSize, Kit};
+use crate::ui::{fonts, organisms, style, templates, Avatar, AvatarSize, Kit};
 
 /// The disclaimer shipped with the app, shown read-only from About.
 pub const DISCLAIMER: &str = include_str!("../../../../../DISCLAIMER.md");
@@ -40,7 +40,7 @@ pub fn view<'a>(s: &'a State, cx: &Cx<'a>, kit: &'a Kit) -> E<'a> {
     if let Some(c) = s.confirm() {
         layers.push(c.layer(Msg::Confirmed, Msg::Dismiss));
     }
-    modal::host(base, layers)
+    templates::host(base, layers)
 }
 
 /// The search field and the section rows (`bg-rail border-white/[0.06]` search, 36 px rows).
@@ -558,7 +558,7 @@ fn devices_page<'a>(d: &'a devices::State, cx: &Cx<'a>, icons: &'a Icons) -> E<'
         link_code(d, icons, has),
         // `mt-s-4` on the linking block: 16 px more than the column's 12.
         Space::new().height(S1),
-        column![crate::ui::separator(), Space::new().height(S6), linking],
+        column![crate::ui::atoms::separator(), Space::new().height(S6), linking],
     ]
     .spacing(S3)
     .into()
@@ -1172,7 +1172,7 @@ fn network_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
                     } else {
                         parts::btn_sm(icons, None, if off { "Turn on" } else { "Turn off" }, (!(pinned && !off)).then(|| nm(N::TurnOff(row.url.clone()))))
                     });
-                    column![container(line).padding([S2, 0.0]), crate::ui::separator()].into()
+                    column![container(line).padding([S2, 0.0]), crate::ui::atoms::separator()].into()
                 });
                 list_col = list_col.push(Column::with_children(rows));
             }
@@ -1341,8 +1341,8 @@ fn disclaimer_layer<'a>(icons: &Icons) -> Layer<'a, Msg> {
             Block::Paragraph(p) => text(p).size(FS_SM).into(),
         });
     }
-    let body = container(crate::ui::scroll(col.padding([0.0, S2]))).height(420);
+    let body = container(crate::ui::atoms::scroll(col.padding([0.0, S2]))).height(420);
     let close = button_with(text("Close").font(fonts::SEMIBOLD).size(14), ButtonKind::Primary).padding([10.0, 20.0]).on_press(Msg::Disclaimer(false));
-    let d = modal::dialog(disclaimer::TITLE).push(body).action(close).close(icons, Msg::Disclaimer(false)).wide();
+    let d = organisms::dialog(disclaimer::TITLE).push(body).action(close).close(icons, Msg::Disclaimer(false)).wide();
     Layer::new(d, Some(Msg::Disclaimer(false)))
 }

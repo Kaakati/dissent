@@ -6,9 +6,9 @@ use iced::{Alignment, Element, Length};
 
 use crate::ui::atoms::{self, dropdown_box, icon_button, input, lh, mono, muted, overline, tip, ButtonKind, Compact, TipPosition};
 use crate::ui::icons::{Icon, Icons};
-use crate::ui::menu::{self, Item, Menu, MenuMsg};
+use crate::ui::organisms::menu::{self, Item, Menu, MenuMsg};
 use crate::ui::tokens::{FS_BODY, FS_META, FS_SM, S1, S2, S3, S6};
-use crate::ui::{fonts, separator, style, Placement};
+use crate::ui::{atoms::separator, fonts, style, Placement};
 
 pub use crate::ui::molecules::{check_row, radio_row, radio_row_with as radio_with};
 

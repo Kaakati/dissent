@@ -10,10 +10,10 @@ use super::{Dialog, Kind, Msg, Nav, State, DISCLAIMER, SUMMARY, ZOOMS};
 use crate::ui::atoms::button::button_with;
 use crate::ui::atoms::{self, lh, Avatar, AvatarSize};
 use crate::ui::icons::{Icon, Icons};
-use crate::ui::modal::{btn, btn_icon};
+use crate::ui::atoms::{btn, btn_icon};
 use crate::ui::molecules::{bullet_list_with, callout_with, read_only_box, Bullets, CalloutKind, ReadOnly};
 use crate::ui::style::button::Button as B;
-use crate::ui::{self, fonts, modal, style, tokens};
+use crate::ui::{self, fonts, organisms, style, tokens};
 
 /// `text-sm text-muted-foreground`.
 fn muted<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
@@ -33,12 +33,12 @@ pub fn dialog<'a>(state: &'a State, d: &'a Dialog) -> Element<'a, Msg> {
         Kind::Contact { id, name, safety, is_contact, busy, error, .. } => contact(icons, id, name.as_deref(), safety.as_deref(), *is_contact, *busy, error.as_deref()),
         Kind::Disclaimer { gate, checked, busy, error, .. } => notice(&state.updated_line, *gate, *checked, *busy, error.as_deref()),
         Kind::Lightbox { pictures, index, zoom } => lightbox(state, pictures, *index, *zoom),
-        Kind::Error { title, text: body } => modal::dialog(title)
+        Kind::Error { title, text: body } => organisms::dialog(title)
             .close(icons, Msg::Close)
             .push(text(body).size(tokens::FS_UI).line_height(lh(20.0)))
             .action(btn("Close", Some(Msg::Close), B::Primary))
             .into(),
-        Kind::About { version } => modal::dialog("About Dissent")
+        Kind::About { version } => organisms::dialog("About Dissent")
             .close(icons, Msg::Close)
             .push(text(format!("Version {version}")).size(tokens::FS_UI).line_height(lh(20.0)).style(style::text::strong))
             .push(muted("An open-source, decentralized place to talk. No servers, no accounts: your key is you."))
@@ -54,7 +54,7 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
     let title = if claimed.is_some() { "This link goes somewhere else" } else { "You’re about to open an external link" };
     let parts = address_parts(href);
     let host = parts.as_ref().map_or(href.to_string(), |p| p.host.clone());
-    let mut d = modal::dialog(title).close(icons, Msg::Close).inline();
+    let mut d = organisms::dialog(title).close(icons, Msg::Close).inline();
     if let Some(claimed) = claimed {
         // `rounded-md border border-danger-text bg-danger-tint px-s-3 py-s-2 text-sm text-text-strong`, with the icon.
         let warning = rich_text([
@@ -98,7 +98,7 @@ fn external<'a>(icons: &Icons, href: &'a str, claimed: Option<&'a str>, hidden_i
 
 /// `deep-link-dialog.tsx InviteBody`: the line, the server card (at most 360 px), the status, and a footer band.
 fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_core::InvitePreviewView>, String>>, busy: bool, error: Option<&'a str>) -> Element<'a, Msg> {
-    let d = modal::dialog("Join server").close(icons, Msg::Close);
+    let d = organisms::dialog("Join server").close(icons, Msg::Close);
     let p = match preview {
         None => return d.push(muted("Looking up the server…")).into(),
         Some(Err(e)) => return d.push(danger(e.as_str())).action(btn("Cancel", Some(Msg::Close), B::Secondary)).into(),
@@ -138,7 +138,7 @@ fn invite<'a>(icons: &Icons, preview: Option<&'a Result<std::sync::Arc<dissent_c
 /// `deep-link-dialog.tsx ContactBody`.
 fn contact<'a>(icons: &Icons, id: &'a str, name: Option<&'a str>, safety: Option<&'a str>, is_contact: bool, busy: bool, error: Option<&'a str>) -> Element<'a, Msg> {
     let shown = name.unwrap_or("Unknown person");
-    let mut d = modal::dialog("Add contact")
+    let mut d = organisms::dialog("Add contact")
         .close(icons, Msg::Close)
         .push(
             row![
@@ -179,8 +179,8 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
             Block::Paragraph(p) => container(text(p).size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::body)).padding(Padding { bottom: tokens::S2, ..Padding::ZERO }).into(),
         });
     }
-    let full = read_only_box(ui::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(306);
-    let mut d = modal::dialog(disclaimer::TITLE).description(updated).width(680.0);
+    let full = read_only_box(ui::atoms::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(306);
+    let mut d = organisms::dialog(disclaimer::TITLE).description(updated).width(680.0);
     if gate {
         d = d.push(text("Before you start, please read how Dissent works and what you agree to.").size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong));
         // `list-disc pl-s-5 gap-s-1 text-ui`: the marker hangs in the 20 px indent.
@@ -215,7 +215,7 @@ fn lightbox<'a>(state: &'a State, pictures: &'a [super::Picture], index: usize, 
     let p = &pictures[index];
     let scale = ZOOMS[zoom];
     let picture: Element<'a, Msg> = match state.picture(&p.path) {
-        Some(handle) => ui::scroll(container(image(handle.clone()).width(Length::Fixed(720.0 * scale))).center_x(Length::Shrink)).direction(iced::widget::scrollable::Direction::Both {
+        Some(handle) => ui::atoms::scroll(container(image(handle.clone()).width(Length::Fixed(720.0 * scale))).center_x(Length::Shrink)).direction(iced::widget::scrollable::Direction::Both {
             vertical: Default::default(),
             horizontal: Default::default(),
         })

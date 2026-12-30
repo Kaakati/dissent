@@ -292,7 +292,7 @@ fn luminance(ui: &mut iced_test::Simulator<'_, Msg>, theme: &iced::Theme, name: 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh"]
 async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
-    use crate::ui::{modal, Kit, Mode};
+    use crate::ui::{templates, Kit, Mode};
     let (a, _rx, _da) = testing::engine("chat-light").await;
     let summary = a.create_community("Light".into()).await.expect("create");
     let id: CommunityId = summary.id.parse().expect("id");
@@ -331,7 +331,7 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     assert_eq!(s.dialog(), Some(&Dialog::Delete(mid.clone())), "Delete asks first");
     assert!(s.menu_for(&mid).is_none(), "picking closes the menu");
     {
-        let mut ui = iced_test::simulator(modal::host(s.view(&c, &light, Default::default()), s.layers()));
+        let mut ui = iced_test::simulator(templates::host(s.view(&c, &light, Default::default()), s.layers()));
         assert!(ui.find("Delete this message for everyone? This can't be undone.").is_ok(), "the confirm shows over the chat");
         ui.click("Cancel").expect("cancel");
         for m in ui.into_messages().collect::<Vec<_>>() {

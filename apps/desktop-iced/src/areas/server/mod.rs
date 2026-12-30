@@ -715,7 +715,7 @@ impl State {
         view::page(self, cx, kit)
     }
 
-    /// The area's dialogs, bottom first, for `ui::modal::host`.
+    /// The area's dialogs, bottom first, for `ui::templates::host`.
     pub fn layers<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit) -> Vec<Layer<'a, Msg>> {
         view::layers(self, cx, kit)
     }

@@ -64,7 +64,7 @@ let layers = self.server.layers(&cx, &self.kit).into_iter().map(|l| Layer {
     content: l.content.map(Message::Server),
     on_close: l.on_close.map(Message::Server),
 });
-modal::host(base, other_layers.chain(layers).collect())
+templates::host(base, other_layers.chain(layers).collect())
 ```
 
 `subscription()` is `Subscription::none()` today; add it anyway (`self.server.subscription().map(Message::Server)`).
@@ -73,7 +73,7 @@ modal::host(base, other_layers.chain(layers).collect())
 
 | `Out` | App action |
 |---|---|
-| `Toast(kind, text)` | `ui::toast` push with that kind (write failures carry the engine's reason) |
+| `Toast(kind, text)` | `ui::organisms::toast` push with that kind (write failures carry the engine's reason) |
 | `OpenServer(community)` | invalidate the communities query, navigate to `Route::Server { community, channel: None }` (after create, join, and "Open server" for an already-joined invite) |
 | `OpenChannel { community, channel }` | navigate to that channel (after Create Channel for a text channel) |
 | `Left(community)` | invalidate the communities query; if that server is open, navigate `Route::Home` |

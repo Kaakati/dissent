@@ -8,6 +8,8 @@
 //!    (`atoms::checkbox(`, or a bare `checkbox(` imported from `crate::ui::atoms`) is not counted.
 //! 3. Colours: no literal colour (`Color::from_rgb*`, `Color { .. }`, `Color::WHITE`/`BLACK`) outside
 //!    `ui/palette.rs` and `ui/tokens.rs`.
+//! 4. Removed paths: no source names the old re-export modules (`ui::modal`, `ui::avatar::`, `ui::popover::`,
+//!    `ui::toast::`, `ui::menu::`); import from the level instead (`ui::organisms::menu`, `ui::atoms::avatar` ...).
 //!
 //! Rules 2 and 3 are strict: any hit fails the test. There is no allowlist; a missing look is a new variant of an atom
 //! or molecule, or a new palette token. Lines below a file's first `#[cfg(test)]`, comment lines, and
@@ -214,6 +216,25 @@ fn counts() -> BTreeMap<(Rule, String), usize> {
     map
 }
 
+/// The deleted compatibility modules of `ui/` (phase 3 of `docs/design/21-atomic-ui.md`).
+const REMOVED_PATHS: &[&str] = &["ui::modal", "ui::avatar::", "ui::popover::", "ui::toast::", "ui::menu::"];
+
+/// The removed paths `line` names: each as a whole path (`crate::ui::modal::host`, not `gui::menu::` or
+/// `ui::modals`); the levels' own modules (`ui::organisms::menu`, `ui::atoms::avatar`) are not these.
+fn removed_paths(line: &str) -> Vec<&'static str> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    REMOVED_PATHS
+        .iter()
+        .copied()
+        .filter(|p| {
+            line.match_indices(p).any(|(i, _)| {
+                let whole_end = p.ends_with("::") || !line[i + p.len()..].chars().next().is_some_and(ident);
+                !line[..i].chars().next_back().is_some_and(ident) && whole_end
+            })
+        })
+        .collect()
+}
+
 #[test]
 fn each_level_uses_only_the_levels_below_it() {
     let app = ["crate::areas", "crate::views", "crate::app::", "crate::{app"];
@@ -226,6 +247,13 @@ fn each_level_uses_only_the_levels_below_it() {
     ];
     let mut bad = Vec::new();
     for (path, text) in sources() {
+        if !path.starts_with("ui/atomic_rules") {
+            for (n, line) in text.lines().enumerate() {
+                for p in removed_paths(line) {
+                    bad.push(format!("{path}:{}: uses the removed path `{p}`: {}", n + 1, line.trim()));
+                }
+            }
+        }
         for (dir, banned) in &rules {
             if !path.starts_with(dir) {
                 continue;
@@ -269,4 +297,9 @@ fn the_counter_skips_identifiers_comments_and_tests() {
     assert_eq!(count("use crate::ui::atoms::{btn, checkbox, slider as s};\ncheckbox(a);\nslider(b);\n", &["checkbox(", "slider("]), 1);
     assert_eq!(count("use crate::ui::{atoms::{self, checkbox}, tokens};\ncheckbox(a);\n", &["checkbox("]), 0);
     assert_eq!(count("use iced::widget::checkbox;\ncheckbox(a);\niced::widget::checkbox(b);\n", &["checkbox("]), 2);
+    // The removed re-export modules are caught; the levels' own modules of the same name are not.
+    assert_eq!(removed_paths("use crate::ui::modal::{self, Layer};"), ["ui::modal"]);
+    assert_eq!(removed_paths("crate::ui::menu::Nav::from_key(k); ui::toast::ToastKind"), ["ui::toast::", "ui::menu::"]);
+    assert!(removed_paths("use crate::ui::organisms::{menu, popover, toast}; crate::ui::atoms::avatar::hue_of").is_empty());
+    assert!(removed_paths("ui::organisms::menu::dropdown(x); gui::menu::open(); ui::modals").is_empty());
 }

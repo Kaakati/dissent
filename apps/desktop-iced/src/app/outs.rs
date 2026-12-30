@@ -8,7 +8,7 @@ use crate::areas::onboarding::{first_run, gate};
 use crate::areas::{alerts, calls, chat, dialogs, files, people, recovery, server, settings};
 use crate::desktop::{Ask, OsMsg};
 use crate::store::Route;
-use crate::ui::toast::ToastKind;
+use crate::ui::organisms::toast::ToastKind;
 use crate::ui::Mode;
 
 /// Dialog toasts that confirm something; the rest are failures.

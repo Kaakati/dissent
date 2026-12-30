@@ -19,7 +19,7 @@ use crate::boot::Booted;
 use crate::ui::atoms::{button_with, field_checkbox, input, lh, text_area, tip, Avatar, AvatarSize, ButtonKind, TipPosition};
 use crate::ui::icons::Icon;
 use crate::ui::style::button::Button as B;
-use crate::ui::{fonts, modal, style, tokens, Palette};
+use crate::ui::{atoms, fonts, organisms, style, templates, tokens, Palette};
 
 /// How long a copied phrase stays on the clipboard.
 pub const CLEAR_AFTER: Duration = Duration::from_secs(60);
@@ -530,15 +530,15 @@ impl State {
                 .text_size(tokens::FS_UI)
                 .text_line_height(lh(20.0))
                 .width(Length::Fill),
-            tall(modal::btn_icon(icons, Icon::Copy, "Copy", (!words.is_empty()).then_some(Msg::Copy), B::Outline)),
+            tall(atoms::btn_icon(icons, Icon::Copy, "Copy", (!words.is_empty()).then_some(Msg::Copy), B::Outline)),
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
         let ready = self.saved && !self.busy;
         if self.guardians {
-            actions = actions.push(tall(modal::btn("Continue and recover with guardians", ready.then_some(Msg::Continue { guardians: true }), B::Outline)));
+            actions = actions.push(tall(atoms::btn("Continue and recover with guardians", ready.then_some(Msg::Continue { guardians: true }), B::Outline)));
         }
-        actions = actions.push(modal::btn("Continue", ready.then_some(Msg::Continue { guardians: false }), B::Primary).padding([13.0, tokens::S6]));
+        actions = actions.push(atoms::btn("Continue", ready.then_some(Msg::Continue { guardians: false }), B::Primary).padding([13.0, tokens::S6]));
 
         let mut right = column![
             text("Your recovery phrase").size(29).line_height(lh(38.0)).font(fonts::BOLD).style(style::text::strong),
@@ -592,7 +592,7 @@ impl State {
             Dialog::None => Vec::new(),
             Dialog::Restore { phrase, busy, error } => {
                 // `RestoreForm`: a three-row textarea, then its own footer band with Cancel (outline) and Restore.
-                let mut d = modal::dialog("Restore from a recovery phrase")
+                let mut d = organisms::dialog("Restore from a recovery phrase")
                     .description("Replaces the identity on this device with the one from the phrase.")
                     .close(icons, Msg::CloseDialog)
                     .push(
@@ -601,29 +601,29 @@ impl State {
                 if let Some(e) = error {
                     d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
                 }
-                let d = d.action(modal::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(modal::btn("Restore", (!busy).then_some(Msg::Restore), B::Primary));
-                vec![modal::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
+                let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Restore", (!busy).then_some(Msg::Restore), B::Primary));
+                vec![organisms::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
             }
             Dialog::Link { code, grant, busy, error } => {
-                let mut d = modal::dialog("Link to an existing identity")
+                let mut d = organisms::dialog("Link to an existing identity")
                     .description("Makes this computer a new device of an identity you already have. Its current, new identity is replaced.")
                     .close(icons, Msg::CloseDialog)
                     .push(text("On a device that has your identity, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant.").size(tokens::FS_UI).line_height(lh(20.0)));
                 d = match code {
                     None => d.push(text("Making a link code…").size(tokens::FS_SM).style(style::text::muted)),
                     Some(Err(e)) => d.push(text(e).size(tokens::FS_SM).style(style::text::danger)),
-                    Some(Ok(c)) => d.push(modal::input::<Msg>("", c).font(fonts::MONO).size(tokens::FS_META)),
+                    Some(Ok(c)) => d.push(atoms::input::<Msg>("", c).font(fonts::MONO).size(tokens::FS_META)),
                 };
-                d = d.push(modal::input("Paste the grant here", grant).on_input(Msg::Grant).on_submit(Msg::FinishLink));
+                d = d.push(atoms::input("Paste the grant here", grant).on_input(Msg::Grant).on_submit(Msg::FinishLink));
                 if let Some(e) = error {
                     d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
                 }
                 let ready = !busy && matches!(code, Some(Ok(_))) && !grant.trim().is_empty();
-                let d = d.action(modal::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(modal::btn("Finish linking", ready.then_some(Msg::FinishLink), B::Primary));
-                vec![modal::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
+                let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Finish linking", ready.then_some(Msg::FinishLink), B::Primary));
+                vec![organisms::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
             }
         };
-        modal::host(page, layers)
+        templates::host(page, layers)
     }
 }
 

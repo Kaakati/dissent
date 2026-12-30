@@ -8,12 +8,12 @@ use iced::{Alignment, Element, Length};
 
 use super::rows::{avatar, presence_label, short_tag};
 use super::{Act, Msg, State};
-use crate::ui::popover::{tip, TipPosition};
+use crate::ui::atoms::{tip, TipPosition};
 use crate::ui::atoms::button::IconButton;
 use crate::ui::atoms::{button_with, dot, input, lh, text_area, ButtonKind, Round};
 use crate::ui::molecules::{tab, ListRow};
 use crate::ui::organisms::right_card;
-use crate::ui::{fonts, menu, modal, scroll, style, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
+use crate::ui::{atoms::{self, scroll}, fonts, organisms::{self, menu}, style, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
 
 /// The id of the Add Friend field.
 pub const ADD_INPUT: &str = "add-friend";
@@ -71,7 +71,7 @@ pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, 
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    let header = column![container(bar).padding([0.0, tokens::S4]).height(tokens::HEADER_H - 1.0).align_y(Alignment::Center).width(Length::Fill), crate::ui::separator()];
+    let header = column![container(bar).padding([0.0, tokens::S4]).height(tokens::HEADER_H - 1.0).align_y(Alignment::Center).width(Length::Fill), crate::ui::atoms::separator()];
 
     let main: Element<'a, Msg> = if state.add_open {
         scroll(container(add_friend(state, kit)).padding([tokens::S4, tokens::S6])).height(Length::Fill).into()
@@ -223,7 +223,7 @@ fn add_friend<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     if let Some(s) = &state.add_status {
         col = col.push(text(s.as_str()).size(tokens::FS_SM).style(if state.adding { style::text::muted } else { style::text::danger }));
     }
-    col = col.push(crate::ui::separator()).push(share_yours(state));
+    col = col.push(crate::ui::atoms::separator()).push(share_yours(state));
     col.into()
 }
 
@@ -244,7 +244,7 @@ fn share_yours(state: &State) -> Element<'_, Msg> {
 /// line, and one button. The field is a three-row text box, as the web UI's textarea.
 pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     let input = text_area(&state.add_box).placeholder("dsu1… or dissent://contact/…").on_action(Msg::AddEdit);
-    let mut d = modal::dialog("Add contact")
+    let mut d = organisms::dialog("Add contact")
         .close(&kit.icons, Msg::CloseDialog)
         .push(text("Paste their address to start a direct conversation. A contact link works too.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
         .push(input);
@@ -252,7 +252,7 @@ pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
         d = d.push(text(s.as_str()).size(tokens::FS_SM).style(if state.adding { style::text::muted } else { style::text::danger }));
     }
     let ready = !state.adding;
-    d.action(modal::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
+    d.action(atoms::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
 }
 
 /// Active Now (`FriendsAside`), a card in the right column: friends in a call first, then the rest who are online, or
@@ -298,14 +298,14 @@ fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [
 /// adds you; it shows once the link has loaded), and your address (`AddressCard`). No footer.
 pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a, Msg> {
     let link = state.contact_link.value().map(|l| l.as_str());
-    let field = modal::input("Creating link…", link.unwrap_or(""))
+    let field = atoms::input("Creating link…", link.unwrap_or(""))
         .font(fonts::MONO)
         .size(tokens::FS_META)
         .width(Length::Fill)
         // Read-only, not disabled: the link reads at full strength.
         .style(style::input::read_only);
-    let copy = modal::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), style::button::Button::Primary);
-    let mut d = modal::dialog("My contact link")
+    let copy = atoms::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), style::button::Button::Primary);
+    let mut d = organisms::dialog("My contact link")
         .close(&look.kit.icons, Msg::CloseDialog)
         .push(text("Share this so someone can message you directly, even without a shared server.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
         .push(row![field, copy].spacing(tokens::S2).align_y(Alignment::Center));
@@ -338,7 +338,7 @@ mod shots {
     use std::sync::Arc;
 
     use super::super::{Look, State};
-    use crate::ui::{modal, ImageCache, Kit, Layer, Mode};
+    use crate::ui::{templates, ImageCache, Kit, Layer, Mode};
 
     fn shot(content: iced::Element<'_, super::Msg>, name: &str) {
         let settings = iced_test::core::Settings {
@@ -350,7 +350,7 @@ mod shots {
             .width(iced::Length::Fill)
             .height(iced::Length::Fill)
             .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
-        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, vec![Layer::new(content, None)]));
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), templates::host(base, vec![Layer::new(content, None)]));
         let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
         std::fs::create_dir_all(&dir).expect("shot dir");

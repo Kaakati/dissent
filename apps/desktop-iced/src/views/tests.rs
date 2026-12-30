@@ -258,7 +258,7 @@ fn the_device_menus_list_the_default_then_each_device_and_keep_the_other_side() 
     assert_eq!(picker.sub.as_deref(), Some("Mic B"), "the chosen device shows under the row");
     let picks: Vec<_> = picker.submenu.iter().filter_map(|e| if let Entry::Item(i) = e { Some((i.label.clone(), i.mark, i.action.clone())) } else { None }).collect();
     assert_eq!(picks.len(), 3, "the system default, then each device");
-    assert_eq!(picks[2], ("Mic B".into(), crate::ui::menu::Mark::Radio(true), Some(Act::Device { input: true, name: Some("Mic B".into()) })));
+    assert_eq!(picks[2], ("Mic B".into(), crate::ui::organisms::menu::Mark::Radio(true), Some(Act::Device { input: true, name: Some("Mic B".into()) })));
     assert_eq!(picks[0].2, Some(Act::Device { input: true, name: None }));
     let output = menus::devices(false, None, &settings);
     assert_eq!(labels(&output), ["Output Device", "Voice Settings"], "no input profile on the output menu, and no list before one is read");

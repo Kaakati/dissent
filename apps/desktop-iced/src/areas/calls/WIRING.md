@@ -55,7 +55,7 @@ generation, a new `VideoHub` replaces the old one; the next message re-sends the
 - **Call bar**: `app.calls.mini_bar(&kit)` returns `Some` while this device is in a call or joining one: place, time,
   push-to-talk key, mute, deafen, disconnect. Put it at the bottom of the sidebar, above the user bar.
 - **Dialogs**: `app.calls.layers(&kit)` returns the share dialog and the ringing dialog (on top) as
-  `ui::modal::Layer`s; map them to `Message::Calls` and pass them to `ui::modal::host` with the app's other layers.
+  `ui::organisms::Layer`s; map them to `Message::Calls` and pass them to `ui::templates::host` with the app's other layers.
   Esc (the layer's close) declines a ringing call; Enter answers it (the area's own keyboard subscription).
 - **Pop-out window**: for a window id where `app.calls.owns_window(id)`, the view is
   `app.calls.stream_window(&kit, app.video.as_ref()).map(Message::Calls)` and the title

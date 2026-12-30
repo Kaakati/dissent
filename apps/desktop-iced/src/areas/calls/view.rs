@@ -594,7 +594,7 @@ impl State {
 
     // ----- Overlays -----
 
-    /// The dialogs over the app: the share dialog, and the ringing call on top. Pass them to `ui::modal::host`.
+    /// The dialogs over the app: the share dialog, and the ringing call on top. Pass them to `ui::templates::host`.
     pub fn layers<'a>(&'a self, kit: &'a Kit) -> Vec<Layer<'a, Msg>> {
         let mut out = Vec::new();
         if let Some(d) = &self.share {

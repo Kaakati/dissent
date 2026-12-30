@@ -36,7 +36,7 @@ use crate::bridge::{self, Bridge};
 use crate::desktop::{Desktop, OsMsg};
 use crate::os::instance::Primary;
 use crate::store::{Route, Store, StoreMsg};
-use crate::ui::toast::{ToastKind, ToastMsg, Toasts};
+use crate::ui::organisms::toast::{ToastKind, ToastMsg, Toasts};
 use crate::video::{FrameReady, VideoHub};
 use crate::views::shell;
 

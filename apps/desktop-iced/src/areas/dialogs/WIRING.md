@@ -41,7 +41,7 @@ let page = /* the whole window content */;
 self.dialogs.over(page, Message::Dialogs)
 ```
 
-`over` stacks every open dialog with `ui::modal::host`; the disclaimer gate has no outside-click close. While
+`over` stacks every open dialog with `ui::templates::host`; the disclaimer gate has no outside-click close. While
 `self.dialogs.gating()` the app should not start anything the person has not agreed to yet (see 4).
 
 Add `self.dialogs.subscription().map(Message::Dialogs)` to `App::subscription`: the keyboard (Esc closes the top

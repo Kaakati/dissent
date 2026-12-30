@@ -16,7 +16,7 @@ use crate::store::query::Query;
 use crate::store::{self, Route};
 use crate::ui::atoms::{dot, input, ButtonKind};
 use crate::ui::molecules::ListRow;
-use crate::ui::{fonts, scroll, style, tokens, Avatar, AvatarSize, Icon};
+use crate::ui::{atoms::scroll, fonts, style, tokens, Avatar, AvatarSize, Icon};
 
 /// One server's text channels: (community id, community name, channel id, channel name).
 pub type Channels = Arc<Vec<(String, String, String, String)>>;

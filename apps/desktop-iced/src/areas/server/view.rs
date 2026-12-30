@@ -1,5 +1,5 @@
 //! The server area on screen: Server Settings and Channel Settings as full-window pages, and the area's dialogs as
-//! layers for `ui::modal::host`.
+//! layers for `ui::templates::host`.
 
 use std::path::Path;
 
@@ -14,7 +14,7 @@ use iced::{Alignment, Element, Length, Padding};
 use super::forms::{Access, Banner};
 use super::{ChannelPage, ChannelSection, Dialog, LayoutOp, Msg, Page, PickFor, Section, ServerPage, State, Tab};
 use crate::areas::Cx;
-use crate::ui::modal::{self, dialog};
+use crate::ui::organisms::dialog;
 use crate::ui::atoms::{
     button_with, checkbox as kit_checkbox, icon_button, radio as kit_radio, select, slider as level_slider, swatch, text_area, tip, toggle, ButtonKind as B, SwatchEdge, TipPosition,
 };
@@ -22,7 +22,7 @@ use crate::ui::molecules::{banner, BannerKind, ListRow, NavRow};
 use crate::ui::palette::{hex_color, ROLE_DEFAULT};
 use crate::ui::templates::section_settings;
 use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8};
-use crate::ui::{fonts, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
+use crate::ui::{atoms, fonts, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
 
 type El<'a> = Element<'a, Msg>;
 
@@ -54,7 +54,7 @@ fn icon_btn<'a>(kit: &'a Kit, icon: Icon, label: &'static str, msg: Option<Msg>)
 
 /// The pages' fields: 8 by 12 px padding around 14 px text on the default line height.
 fn input<'a>(placeholder: &'a str, value: &'a str, on: impl Fn(String) -> Msg + 'a) -> iced::widget::TextInput<'a, Msg> {
-    modal::input(placeholder, value).on_input(on).padding([S2, S3]).line_height(text::LineHeight::default())
+    atoms::input(placeholder, value).on_input(on).padding([S2, S3]).line_height(text::LineHeight::default())
 }
 
 fn field<'a>(name: &'a str, body: impl Into<El<'a>>) -> El<'a> {
@@ -756,7 +756,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             if join {
                 d.push(sm_muted("Paste an invite link from someone in the server."))
                     .push(text_box(&s.invite_box, "dissent://invite/…", Msg::InviteEdit))
-                    .action(modal::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy).then_some(Msg::DoJoin), B::Primary))
+                    .action(atoms::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy).then_some(Msg::DoJoin), B::Primary))
                     .into()
             } else {
                 // A 96 px round tile with a 28 px accent "+" badge on its corner. The web UI's edge is dashed; Iced
@@ -783,14 +783,14 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                             text("*").size(FS_META).font(fonts::SEMIBOLD).style(style::text::danger),
                         ]
                         .spacing(S1),
-                        modal::input("Server name", &s.name).on_input(Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name"),
+                        atoms::input("Server name", &s.name).on_input(Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name"),
                     ]
                     .spacing(S2),
                 ]
                 .spacing(S4);
                 d.push(form)
-                    .action(modal::btn("Back", Some(Msg::Tab(Tab::Join)), B::Secondary))
-                    .action(modal::btn(if s.busy { "Creating…" } else { "Create" }, (!s.busy && !s.name.trim().is_empty()).then_some(Msg::DoCreateServer), B::Primary))
+                    .action(atoms::btn("Back", Some(Msg::Tab(Tab::Join)), B::Secondary))
+                    .action(atoms::btn(if s.busy { "Creating…" } else { "Create" }, (!s.busy && !s.name.trim().is_empty()).then_some(Msg::DoCreateServer), B::Primary))
                     .into()
             }
         }
@@ -798,7 +798,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let dlg = dialog("Join Server").close(&kit.icons, Msg::DismissDialog);
             match preview {
                 None => dlg.push(muted("Looking up the invite…")).into(),
-                Some(Err(e)) => dlg.push(text(format!("This invite could not be read: {e}")).size(FS_SM).style(style::text::danger)).action(modal::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into(),
+                Some(Err(e)) => dlg.push(text(format!("This invite could not be read: {e}")).size(FS_SM).style(style::text::danger)).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into(),
                 Some(Ok(p)) => {
                     let head = row![
                         Avatar::new(&p.community, &p.name).picture(picture(state, ImageKind::Avatar, p.icon.as_deref())).size(AvatarSize::Lg),
@@ -821,13 +821,13 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     };
                     if p.already_member {
                         dlg.push(muted("You are already a member."))
-                            .action(modal::btn("Open Server", Some(Msg::OpenJoined(p.community.clone())), B::Primary))
+                            .action(atoms::btn("Open Server", Some(Msg::OpenJoined(p.community.clone())), B::Primary))
                             .into()
                     } else if let Some(dead) = dead {
-                        dlg.push(text(dead).size(FS_SM).style(style::text::danger)).action(modal::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into()
+                        dlg.push(text(dead).size(FS_SM).style(style::text::danger)).action(atoms::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into()
                     } else {
-                        dlg.action(modal::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
-                            .action(modal::btn(if *busy { "Joining…" } else { "Join Server" }, (!*busy).then_some(Msg::DoJoin), B::Primary))
+                        dlg.action(atoms::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
+                            .action(atoms::btn(if *busy { "Joining…" } else { "Join Server" }, (!*busy).then_some(Msg::DoJoin), B::Primary))
                             .into()
                     }
                 }
@@ -866,7 +866,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             ]
             .spacing(S2);
             let name_field = stack![
-                modal::input("new-channel", &form.name)
+                atoms::input("new-channel", &form.name)
                     .on_input(Msg::NewChName)
                     .on_submit(Msg::DoCreateChannel)
                     .id("new-channel-name")
@@ -908,9 +908,9 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let editing = category.is_some();
             dialog(if editing { "Rename Category" } else { "Create Category" })
                 .close(&kit.icons, Msg::DismissDialog)
-                .push(modal::input("New category", name).on_input(Msg::CategoryName).on_submit(Msg::DoCategory).id("category-name"))
-                .action(modal::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
-                .action(modal::btn(if editing { "Save" } else { "Create Category" }, (!name.trim().is_empty()).then_some(Msg::DoCategory), B::Primary))
+                .push(atoms::input("New category", name).on_input(Msg::CategoryName).on_submit(Msg::DoCategory).id("category-name"))
+                .action(atoms::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
+                .action(atoms::btn(if editing { "Save" } else { "Create Category" }, (!name.trim().is_empty()).then_some(Msg::DoCategory), B::Primary))
                 .into()
         }
         Dialog::Invite { link, .. } => {
@@ -922,22 +922,22 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                 Some(Ok(l)) => (l.as_str(), "", Some(Msg::Copy(l.clone()))),
             };
             // Read-only, not disabled: the link reads at full strength (`<Input readOnly>`).
-            let field = modal::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(style::input::read_only);
+            let field = atoms::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(style::input::read_only);
             let mut d = dialog("Invite people")
                 .close(&kit.icons, Msg::DismissDialog)
                 .push(sm_muted("Anyone with this link can join the server. Share it out of band."))
-                .push(row![field, modal::btn_icon(&kit.icons, Icon::Copy, "Copy", copy, B::Primary)].spacing(S2).align_y(Alignment::Center));
+                .push(row![field, atoms::btn_icon(&kit.icons, Icon::Copy, "Copy", copy, B::Primary)].spacing(S2).align_y(Alignment::Center));
             if let Some(Err(e)) = link {
                 d = d.push(text(e.clone()).size(FS_SM).style(style::text::danger));
             }
-            d = d.push(modal::btn("Copy full link (older versions)", Some(Msg::NewInvite { full: true }), B::Outline));
+            d = d.push(atoms::btn("Copy full link (older versions)", Some(Msg::NewInvite { full: true }), B::Outline));
             d.into()
         }
         Dialog::Token(token) => dialog("Bot Token")
             .description("Copy the token now. It is shown only once; anyone with it can act as the bot.")
             .push(container(text(token.as_str()).size(FS_SM).font(iced::Font::MONOSPACE)).padding(S3).width(Length::Fill).style(style::container::card))
-            .action(modal::btn("Copy", Some(Msg::Copy(token.clone())), B::Secondary))
-            .action(modal::btn("Done", Some(Msg::DismissDialog), B::Primary))
+            .action(atoms::btn("Copy", Some(Msg::Copy(token.clone())), B::Secondary))
+            .action(atoms::btn("Done", Some(Msg::DismissDialog), B::Primary))
             .into(),
     }
 }
@@ -968,7 +968,7 @@ mod shots {
     use super::super::forms::NewChannel;
     use super::super::{Dialog, Servers, State, Tab};
     use super::dialog_view;
-    use crate::ui::{modal, Kit, Layer, Mode};
+    use crate::ui::{templates, Kit, Layer, Mode};
 
     fn shot(state: &State, kit: &Kit, d: &Dialog, name: &str) {
         let settings = iced_test::core::Settings {
@@ -981,7 +981,7 @@ mod shots {
             .height(iced::Length::Fill)
             .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
         let layer = Layer::new(dialog_view(state, kit, d), None);
-        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, vec![layer]));
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), templates::host(base, vec![layer]));
         let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
         std::fs::create_dir_all(&dir).expect("shot dir");

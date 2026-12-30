@@ -10,7 +10,7 @@ use crate::areas::chat::target::Target;
 use crate::areas::server::{LayoutOp, Section};
 use crate::areas::{alerts, calls, chat, files, people, server, settings, titlebar};
 use crate::store::Route;
-use crate::ui::toast::ToastKind;
+use crate::ui::organisms::toast::ToastKind;
 use crate::views::shell::{Ask, Out};
 
 /// The route a message link's place names.

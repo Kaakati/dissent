@@ -531,10 +531,10 @@ impl State {
             .iter()
             .map(|d| {
                 let close = (!matches!(d.kind, Kind::Disclaimer { gate: true, .. })).then(|| f(Msg::Close));
-                crate::ui::modal::Layer::new(view::dialog(self, d).map(f), close)
+                crate::ui::organisms::Layer::new(view::dialog(self, d).map(f), close)
             })
             .collect();
-        crate::ui::modal::host(base, layers)
+        crate::ui::templates::host(base, layers)
     }
 
     /// Esc closes the top dialog; the lightbox takes arrows and zoom keys. Only while a dialog is open.

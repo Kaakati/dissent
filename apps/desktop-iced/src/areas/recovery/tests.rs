@@ -12,7 +12,7 @@ use super::{Approve, Dialog, Msg, Out, Recover, State};
 use crate::areas::Cx;
 use crate::store::Route;
 use crate::testing;
-use crate::ui::{modal, Kit, Mode};
+use crate::ui::{templates, Kit, Mode};
 
 const ROUTE: Route = Route::Home;
 
@@ -40,13 +40,13 @@ async fn act(state: &mut State, engine: &Engine, msg: Msg) -> Vec<Out> {
 
 /// The open dialog's messages after clicking `label` in it.
 fn click(state: &State, kit: &Kit, label: &str) -> Vec<Msg> {
-    let mut ui = iced_test::simulator(modal::host(iced::widget::Space::new(), state.layers(kit)));
+    let mut ui = iced_test::simulator(templates::host(iced::widget::Space::new(), state.layers(kit)));
     ui.click(label).unwrap_or_else(|e| panic!("{label:?}: {e:?}"));
     ui.into_messages().collect()
 }
 
 fn shows(state: &State, kit: &Kit, text: &str) -> bool {
-    let mut ui = iced_test::simulator(modal::host(iced::widget::Space::new(), state.layers(kit)));
+    let mut ui = iced_test::simulator(templates::host(iced::widget::Space::new(), state.layers(kit)));
     ui.find(text).is_ok()
 }
 
@@ -259,7 +259,7 @@ fn shots() {
             .width(iced::Length::Fill)
             .height(iced::Length::Fill)
             .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
-        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, s.layers(&kit)));
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), templates::host(base, s.layers(&kit)));
         let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
         std::fs::create_dir_all(&dir).expect("shot dir");

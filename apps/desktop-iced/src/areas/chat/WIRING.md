@@ -65,7 +65,7 @@ Pass the user's "Convert emoticons to emoji" setting with `Msg::SetConvertEmotic
 | `Jump { target, message }` | navigate to `target`, then send `Msg::JumpTo(MessageLink { place: target.place(), message_id: message })` |
 | `Profile(root_id)` | the profile card |
 | `CountsChanged` | invalidate the store's communities and conversations queries (unread and mention badges) |
-| `Toast(text)` | `ui::toast` |
+| `Toast(text)` | `ui::organisms::toast` |
 
 ## 6. View and subscription
 
@@ -81,7 +81,7 @@ tightens the rows (`view::row_padding`).
 
 ## 7. UI kit
 
-The area uses the kit throughout: colours from `Palette` (message bodies are cached per look), `ui::menu` for the
+The area uses the kit throughout: colours from `Palette` (message bodies are cached per look), `ui::organisms::menu` for the
 message menu (at the pointer on a right-click, under the toolbar's More otherwise), `ui::Confirm` for its questions,
 `ui::Icon` for file kinds and buttons, and `ui::ImageCache` for message pictures. `pictures.rs` stays as the adapter that
 reads a saved attachment only after the engine confirms it saved that file.

@@ -13,7 +13,7 @@ use super::{Act, Look, Msg, State};
 use crate::ui::atoms::ButtonKind;
 use crate::ui::molecules::ListRow;
 use crate::ui::organisms::{right_column, titled_card};
-use crate::ui::{fonts, menu, scroll, style, tokens, AvatarSize, Icon};
+use crate::ui::{atoms::scroll, fonts, organisms::menu, style, tokens, AvatarSize, Icon};
 
 /// The actions on a member, as the card offers them: none but Profile on yourself.
 pub fn member_acts(community: &CommunityView, m: &MemberInfo, me: Option<&str>) -> Vec<Act> {

@@ -25,24 +25,10 @@ Rules of thumb:
   under `ui/`, with a comment; pages never write one.
 - Add a component only when two areas need it (YAGNI). One-off pieces stay in their area as feature organisms.
 
-## Deprecated paths
+## Removed paths
 
-These still compile so areas can move one at a time; each is a `pub use` of the new location:
-
-| Old | New |
-|---|---|
-| `ui::modal::{btn, btn_icon, input}` | `ui::atoms::{btn, btn_icon, input}` |
-| `ui::modal::{dialog, Dialog, Confirm, Layer}` | `ui::organisms::{dialog, Dialog, Confirm, Layer}` |
-| `ui::modal::host` | `ui::templates::host` |
-| `ui::avatar::*`, `ui::avatar::oklch` | `ui::atoms::avatar::*`, `ui::palette::oklch` |
-| `ui::popover::{tip, TipPosition}` | `ui::atoms::{tip, TipPosition}` |
-| `ui::popover::{popover, card}` | `ui::organisms::popover::{popover, card}` |
-| `ui::toast::*` | `ui::organisms::toast::*` (card: `ui::molecules::toast_card`) |
-| `ui::menu::*` | `ui::organisms::menu::*` (row: `ui::molecules::MenuRow`) |
-| `ui::{pill, separator, scroll}` | `ui::atoms::{pill, separator, scroll}` |
-| `ui::right_column` | `ui::organisms::right_column` |
-
-Phase 3 deletes `ui/modal.rs`, `ui/avatar.rs`, `ui/popover.rs`, `ui/toast.rs`, `ui/menu.rs` and these re-exports.
+The old re-export modules (`ui::modal`, `ui::avatar`, `ui::popover`, `ui::toast`, `ui::menu`) and the root
+shortcuts (`ui::{pill, separator, scroll, right_column}`) were removed in phase 3; the rule test in `atomic_rules` bans them.
 
 ## Adding a component
 

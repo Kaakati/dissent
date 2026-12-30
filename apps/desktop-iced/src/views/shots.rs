@@ -149,7 +149,7 @@ async fn shell_server() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh"]
 async fn shell_popups() {
-    use crate::ui::toast::ToastKind;
+    use crate::ui::organisms::toast::ToastKind;
     use crate::views::shell::{MenuFor, Msg as ShellMsg};
     let (engine, mut rx, _dir) = engine("shot-popups").await;
     engine.complete_first_run().expect("first run done");

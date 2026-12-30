@@ -66,7 +66,7 @@ The dialogs area opens external URLs itself (after its confirm), with the same `
 |---|---|
 | `JumpTo(MessageLink)` | navigate to `link.place` (`Route::Server`/`Dm`/`Group`), then `chat::Msg::JumpTo(link)` (as `chat_out` does for `Out::Jump`) |
 | `Picked(paths)` | `chat::Msg::Picked(paths)` |
-| `Toast(text)` | `ui::toast`, kind `Error` (it is an open/reveal failure) |
+| `Toast(text)` | `ui::organisms::toast`, kind `Error` (it is an open/reveal failure) |
 
 ## Linux file dialogs
 

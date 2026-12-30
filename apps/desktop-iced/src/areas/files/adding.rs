@@ -19,11 +19,11 @@ use iced::{Alignment, Element, Length, Task};
 use super::os::Pick;
 use super::tracker::Change;
 use super::{Out, Page, State};
-use crate::ui::modal::{self, Layer};
+use crate::ui::organisms::Layer;
 use crate::ui::molecules::form_field_compact;
 use crate::ui::style::button::Button as Kind;
 use crate::ui::atoms::{chip_button, muted_compact, overline_compact, field_checkbox, file_type_tile, input, radio as kit_radio, select, TileSize};
-use crate::ui::{fonts, style, tokens};
+use crate::ui::{atoms, fonts, organisms, style, tokens};
 
 /// Who may add files to a new category (`WHO` in `files-section.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,8 +624,8 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
     let a = state.adding.as_ref()?;
     let view = state.catalog();
     let close = super::Msg::Add(Msg::Close);
-    let primary = |label: String, on: Option<Msg>| modal::btn(label, on.map(super::Msg::Add), Kind::Primary);
-    let cancel = modal::btn("Cancel", Some(close.clone()), Kind::Ghost);
+    let primary = |label: String, on: Option<Msg>| atoms::btn(label, on.map(super::Msg::Add), Kind::Primary);
+    let cancel = atoms::btn("Cancel", Some(close.clone()), Kind::Ghost);
     let error: Option<Element<'a, super::Msg>> = a.error.as_deref().map(|e| text(e).size(tokens::FS_SM).style(style::text::danger).into());
     let dialog: Element<'a, super::Msg> = match &a.form {
         Form::Category(d) => {
@@ -650,13 +650,13 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             ]
             .spacing(tokens::S2)
             .align_y(Alignment::Center);
-            let mut dlg = modal::dialog("New category")
+            let mut dlg = organisms::dialog("New category")
                 .description("Signed by you when saved.")
                 .wide()
                 .close(&state.icons, close.clone())
-                .push(form_field_compact("Name", modal::input("Category name", &d.name).on_input(|s| super::Msg::Add(Msg::Name(s))).on_submit(super::Msg::Add(Msg::SaveCategory))))
+                .push(form_field_compact("Name", atoms::input("Category name", &d.name).on_input(|s| super::Msg::Add(Msg::Name(s))).on_submit(super::Msg::Add(Msg::SaveCategory))))
                 .push(column![overline_compact("Allowed types"), types, muted_compact("None picked allows every type.")].spacing(tokens::S2))
-                .push(form_field_compact("Default tags", modal::input("#stable #signed", &d.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
+                .push(form_field_compact("Default tags", atoms::input("#stable #signed", &d.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
                 .push(visible_to(d))
                 .push(form_field_compact(
                     "Who can add",
@@ -687,14 +687,14 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
-            let mut dlg = modal::dialog(a.title.as_str())
+            let mut dlg = organisms::dialog(a.title.as_str())
                 .description("The files are encrypted for this server\u{2019}s members and seeded from this computer.")
                 .wide()
                 .close(&state.icons, close.clone())
                 .push(rows)
-                .push(form_field_compact("Tags", modal::input("#stable #windows", &f.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
+                .push(form_field_compact("Tags", atoms::input("#stable #windows", &f.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
                 .push(form_field_compact("Category", select(all, chosen, |t| super::Msg::Add(Msg::Category(t)))))
-                .push(form_field_compact("Description", modal::input("", &f.description).on_input(|s| super::Msg::Add(Msg::Description(s)))))
+                .push(form_field_compact("Description", atoms::input("", &f.description).on_input(|s| super::Msg::Add(Msg::Description(s)))))
                 .push(keep)
                 .push(muted_compact("The listing is signed by you and shared with members only. Files go exactly as they are, photo details included, so their fingerprint matches."));
             if let Some(e) = error {
@@ -703,7 +703,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             dlg.action(cancel).action(primary(f.cta(), (!a.busy && f.ready()).then_some(Msg::Submit))).into()
         }
         Form::Folder(f) => {
-            let mut dlg = modal::dialog(a.title.as_str())
+            let mut dlg = organisms::dialog(a.title.as_str())
                 .description("Its files stay where they are and are seeded from this folder, with no copy.")
                 .wide()
                 .close(&state.icons, close.clone());
@@ -728,7 +728,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                     let pick = select(all, chosen, |t| super::Msg::Add(Msg::Category(t)));
                     let fields = row![
                         container(form_field_compact("Category", pick)).width(Length::FillPortion(1)),
-                        container(form_field_compact("Tag", modal::input("", &f.tag).on_input(|s| super::Msg::Add(Msg::Tags(s))))).width(Length::FillPortion(1)),
+                        container(form_field_compact("Tag", atoms::input("", &f.tag).on_input(|s| super::Msg::Add(Msg::Tags(s))))).width(Length::FillPortion(1)),
                     ]
                     .spacing(tokens::S3);
                     let how = column![
@@ -742,7 +742,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                     ]
                     .spacing(4);
                     dlg = dlg
-                        .push(crate::ui::scroll(rows).height(Length::Shrink))
+                        .push(crate::ui::atoms::scroll(rows).height(Length::Shrink))
                         .push(fields)
                         .push(how)
                         .push(muted_compact("Every member can download these. Files go exactly as they are, photo details included. Keep the folder where it is, or they stop being seeded."));

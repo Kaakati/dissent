@@ -33,8 +33,8 @@ use iced::{Subscription, Task};
 
 use super::Cx;
 use crate::ui::icons::Icon;
-use crate::ui::menu::{Menu, MenuMsg, Outcome};
-use crate::ui::modal::Confirm;
+use crate::ui::organisms::menu::{Menu, MenuMsg, Outcome};
+use crate::ui::organisms::Confirm;
 
 /// A section of Settings, in the web UI's order. Keybinds is the native app's own: the shortcut list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

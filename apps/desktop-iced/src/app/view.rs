@@ -9,7 +9,7 @@ use super::{App, Message, Phase};
 use crate::areas::{people, titlebar, Cx};
 use crate::boot::Booted;
 use crate::store::Route;
-use crate::ui::modal;
+use crate::ui::{organisms, templates};
 use crate::ui::templates::Pane;
 use crate::views::{self, shell};
 
@@ -89,7 +89,7 @@ impl App {
                 self.shell.view_with_bar(around, &self.kit, main, self.right_panel(look), bar, Message::Shell)
             }
         };
-        let mut layers: Vec<modal::Layer<'a, Message>> = Vec::new();
+        let mut layers: Vec<organisms::Layer<'a, Message>> = Vec::new();
         layers.extend(self.server.layers(&cx, &self.kit).into_iter().map(|l| shell::map_layer(l, Message::Server)));
         layers.extend(self.people.layers(look).into_iter().map(|l| shell::map_layer(l, Message::People)));
         layers.extend(self.chat.layers().into_iter().map(|l| shell::map_layer(l, Message::Chat)));
@@ -99,7 +99,7 @@ impl App {
         layers.extend(self.calls.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Calls)));
         // Always in the host, dialogs or none, so the app keeps its place in the widget tree and its widget state
         // (scroll positions, cursors) when a dialog opens or closes.
-        modal::host(base, layers)
+        templates::host(base, layers)
     }
 
     /// The open place's pane before the calls area wraps it: a files page, the Friends page at Home, or the chat.

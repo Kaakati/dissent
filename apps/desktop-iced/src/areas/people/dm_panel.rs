@@ -15,7 +15,7 @@ use crate::ui::atoms::{button_with, separator, ButtonKind, Round, ServerAvatar};
 use crate::ui::icons::Icons;
 use crate::ui::organisms::right_column;
 use crate::ui::palette::{Palette, THEMED_TEXT};
-use crate::ui::{fonts, menu, style, tokens, AvatarSize, Icon, Placement};
+use crate::ui::{fonts, organisms::menu, style, tokens, AvatarSize, Icon, Placement};
 
 /// The banner's height (`h-[104px]`).
 const BANNER_H: f32 = 104.0;

@@ -15,7 +15,7 @@ use super::{brand, callout, Strength};
 use crate::boot::{Booted, NotStarted};
 use crate::ui::style::button::Button as B;
 use crate::ui::atoms::{button_with, ButtonKind};
-use crate::ui::{fonts, modal, style, tokens};
+use crate::ui::{atoms, fonts, style, tokens};
 
 /// The four ways to use a portable exe, in order (`OPTIONS`).
 pub const OPTIONS: [(Choice, &str, &str, bool); 4] = [
@@ -323,10 +323,10 @@ impl Gate {
                 } else {
                     "Enter the passphrase for this portable profile."
                 }));
-                card = card.push(modal::input("", &self.pass).id("gate-passphrase").secure(true).on_input(Msg::Pass).on_submit(Msg::Submit));
+                card = card.push(atoms::input("", &self.pass).id("gate-passphrase").secure(true).on_input(Msg::Pass).on_submit(Msg::Submit));
                 if creating {
                     card = card.push(text(Strength::of(&self.pass).text()).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::muted));
-                    card = card.push(modal::input("", &self.again).secure(true).on_input(Msg::Again).on_submit(Msg::Submit));
+                    card = card.push(atoms::input("", &self.again).secure(true).on_input(Msg::Again).on_submit(Msg::Submit));
                     card = card.push(callout(&self.icons, true, "Keep this safe. Without it this portable profile can’t be opened."));
                 }
                 if copying {
@@ -338,14 +338,14 @@ impl Gate {
                 card = card.push(muted("On the computer with your installed Dissent, open Settings, then Devices. Under \"Approve a new device\", paste this code and press Approve. It gives you a grant."));
                 card = card.push(
                     row![
-                        modal::input("", code).font(fonts::MONO).size(tokens::FS_META),
-                        modal::btn("Copy code", Some(Msg::CopyCode), B::Outline),
+                        atoms::input("", code).font(fonts::MONO).size(tokens::FS_META),
+                        atoms::btn("Copy code", Some(Msg::CopyCode), B::Outline),
                     ]
                     .spacing(tokens::S2)
                     .align_y(iced::Alignment::Center),
                 );
                 card = card.push(muted("Paste the grant it gives you below. This device then gets its own key, and you can remove it from the Devices list at any time."));
-                card = card.push(modal::input("Paste the grant here", &self.grant).on_input(Msg::Grant).on_submit(Msg::Finish));
+                card = card.push(atoms::input("Paste the grant here", &self.grant).on_input(Msg::Grant).on_submit(Msg::Finish));
             }
             Screen::SecondInstance => {
                 card = card.push(brand()).push(title("Dissent is already open"));
@@ -383,7 +383,7 @@ impl Gate {
         let action_shown = action.is_some();
         if let Some((label, msg)) = action {
             // `mt-s-2 flex justify-end`.
-            card = card.push(container(row![Space::new().width(Length::Fill), modal::btn(label, (!self.busy).then_some(msg), B::Primary)]).padding(iced::Padding { top: tokens::S2 + missing, ..iced::Padding::ZERO }));
+            card = card.push(container(row![Space::new().width(Length::Fill), atoms::btn(label, (!self.busy).then_some(msg), B::Primary)]).padding(iced::Padding { top: tokens::S2 + missing, ..iced::Padding::ZERO }));
         }
         // `w-[min(420px,100%)] gap-s-3 rounded-lg border bg-sidebar p-s-8` on `bg-rail p-s-4`, centred.
         // The chooser has no button: its empty error line is the last thing in the card.

@@ -225,5 +225,5 @@ async fn invite_links_shows_my_contact_link_and_a_nickname_saves_on_this_device(
 
 /// The area's layers over a blank base, for the simulator.
 fn layers<'a>(s: &'a State, look: Look<'a>) -> iced::Element<'a, Msg> {
-    crate::ui::modal::host(iced::widget::Space::new(), s.layers(look))
+    crate::ui::templates::host(iced::widget::Space::new(), s.layers(look))
 }

@@ -24,7 +24,7 @@ let look = people::Look {
      right-click menu, click opens the profile). Group right panel:
      `people::group::group_members_view(&self.people, look, conv)`.
    - Dialogs: `self.people.layers(look)` (profile, safety number, new group, add contact, quick switcher, confirms),
-     mapped into the app's `modal::host` stack (`shell::map_layer(l, Message::People)`).
+     mapped into the app's `templates::host` stack (`shell::map_layer(l, Message::People)`).
 5. Subscription: `self.people.subscription().map(Message::People)` (Ctrl/Cmd+K opens the switcher; arrows and
    Escape while open).
 6. Avatars: pass `self.people.wanted_avatars()` as `extra` to `shell.flush(&cx, &self.store, &extra)`.

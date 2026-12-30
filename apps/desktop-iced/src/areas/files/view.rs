@@ -16,7 +16,7 @@ use crate::ui::atoms::{muted_compact, overline_compact,
 use crate::ui::molecules::{banner, count_tab, BannerKind};
 use crate::ui::organisms::header_bar;
 use crate::ui::palette::STORE_SEGMENTS;
-use crate::ui::{self, fonts, modal, style, tokens, Palette};
+use crate::ui::{self, fonts, organisms, style, templates, tokens, Palette};
 
 fn small<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     btn_sm(label, msg, ButtonKind::Secondary).into()
@@ -47,9 +47,9 @@ pub fn view<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::image
         body = body.push(banner(BannerKind::Error, e, vec![btn_sm("Dismiss", Some(Msg::DismissError), ButtonKind::Ghost).into()]));
     }
     body = body.push(page);
-    let mut layers: Vec<modal::Layer<'_, Msg>> = super::adding::layer(state).into_iter().collect();
+    let mut layers: Vec<organisms::Layer<'_, Msg>> = super::adding::layer(state).into_iter().collect();
     layers.extend(state.ask.as_ref().map(|c| c.layer(|_| Msg::Confirm, Msg::Dismiss)));
-    modal::host(body, layers)
+    templates::host(body, layers)
 }
 
 // ---- Transfers ----
@@ -97,8 +97,8 @@ fn transfers_page(state: &State) -> Element<'_, Msg> {
         rows = rows.push(transfer_row(state, t));
     }
     // The header spans the list and the storage column, which starts under its line (as the chat's right column).
-    let main = ui::scroll(container(rows).padding([tokens::S4, tokens::S6])).height(Length::Fill);
-    column![page_header("Transfers", tabs.into()), row![main, ui::right_column(storage(state), tokens::RIGHT_W)].height(Length::Fill)].width(Length::Fill).into()
+    let main = ui::atoms::scroll(container(rows).padding([tokens::S4, tokens::S6])).height(Length::Fill);
+    column![page_header("Transfers", tabs.into()), row![main, ui::organisms::right_column(storage(state), tokens::RIGHT_W)].height(Length::Fill)].width(Length::Fill).into()
 }
 
 /// The route tag, its note and its colour, from what the engine reports: how many sources a download has, or that it
@@ -144,7 +144,7 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
     let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
     let cells = transfer_cells(file, text(transfers::direction(t)).size(tokens::FS_SM), route, progress, actions);
     // `min-h-18 px-s-3 py-2.5` with a line along its top.
-    column![ui::separator(), container(cells).padding([10.0, tokens::S3]).height(Length::Shrink).center_y(Length::Shrink)].into()
+    column![ui::atoms::separator(), container(cells).padding([10.0, tokens::S3]).height(Length::Shrink).center_y(Length::Shrink)].into()
 }
 
 /// A row action: a 36 px round button on the sidebar's colour with a 16 px glyph.
@@ -241,7 +241,7 @@ fn storage(state: &State) -> Element<'_, Msg> {
         folder = folder.push(text("Downloads already running finish in the folder they started in. New ones and retries use this one.").size(tokens::FS_META).style(style::text::muted));
         col = col.push(folder);
     }
-    ui::scroll(col).height(Length::Fill).into()
+    ui::atoms::scroll(col).height(Length::Fill).into()
 }
 
 // ---- Saved ----
@@ -278,7 +278,7 @@ fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::ima
             col = col.push(saved_row(r, row![due, small("Jump", jump), ghost("Cancel reminder", Some(Msg::CancelReminder(r.id.clone())))].spacing(tokens::S2).align_y(Alignment::Center).into(), kit, images));
         }
     }
-    column![header, ui::scroll(col).height(Length::Fill)].into()
+    column![header, ui::atoms::scroll(col).height(Length::Fill)].into()
 }
 
 /// A saved message as the chat draws it, read-only (`<MessageRow readOnly start />` in a `bg-panel` row), with its
@@ -346,7 +346,7 @@ fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) 
             text(hint).size(tokens::FS_META).style(style::text::muted)
         ]);
     }
-    ui::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
+    ui::atoms::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
 }
 
 fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) -> Element<'a, Msg> {
@@ -456,7 +456,7 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
         });
     }
     pager = pager.push(ghost("Next", (page < pages).then(|| Msg::Filter(Change::Page(page + 1)))));
-    column![top, ui::scroll(table).height(Length::Fill), ui::separator(), pager].spacing(tokens::S3).padding([tokens::S3, tokens::S4]).width(Length::Fill).into()
+    column![top, ui::atoms::scroll(table).height(Length::Fill), ui::atoms::separator(), pager].spacing(tokens::S3).padding([tokens::S3, tokens::S4]).width(Length::Fill).into()
 }
 
 fn standing(view: &FilesView) -> Element<'_, Msg> {
@@ -480,14 +480,14 @@ fn standing(view: &FilesView) -> Element<'_, Msg> {
     }
     let decay = if view.rules.decay_days > 0 { format!(", and credit fades after {} days without seeding", view.rules.decay_days) } else { String::new() };
     col = col.push(muted_compact(format!("Reputation comes from signed receipts that members send when they finish downloading from you. Each member counts once{decay}.")));
-    ui::scroll(col.padding(tokens::S4)).width(260).height(Length::Fill).into()
+    ui::atoms::scroll(col.padding(tokens::S4)).width(260).height(Length::Fill).into()
 }
 
 fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, community: &'a str) -> Element<'a, Msg> {
     let category = view.categories.iter().find(|c| c.id == l.category);
     let own = state.transfers().iter().find(|t| t.message_id == format!("files:{community}:{}", l.id));
     let crumb = row![ghost("← Files", Some(Msg::Filter(Change::Open(None)))), muted_compact("›"), muted_compact(category.map_or("", |c| c.name.as_str()))].spacing(tokens::S2).align_y(Alignment::Center);
-    let tags = row(l.tags.iter().map(|t| ui::pill(format!("#{t}"), ui::Pill::Neutral))).spacing(tokens::S1);
+    let tags = row(l.tags.iter().map(|t| ui::atoms::pill(format!("#{t}"), ui::Pill::Neutral))).spacing(tokens::S1);
     let info = column![
         text(&l.name).size(tokens::FS_TITLE).font(fonts::BOLD).style(style::text::strong),
         muted_compact(format!("{} · {} · Added {} by {}", l.kind, format_bytes(l.size as f64), date(l.added_ms), l.lister_name)),
@@ -576,7 +576,7 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
         .padding(tokens::S4)
         .style(style::container::card),
     );
-    ui::scroll(page).height(Length::Fill).into()
+    ui::atoms::scroll(page).height(Length::Fill).into()
 }
 
 fn danger_text(d: dissent_core::Danger) -> String {

@@ -12,7 +12,7 @@ use super::look::{banner, card_style, Ink, ProfileLook};
 use super::rows::{avatar, short_tag};
 use super::{Act, Look, Msg, State};
 use crate::ui::atoms::{btn_lg, button_with, input, ButtonKind};
-use crate::ui::{fonts, modal, pill, style, tokens, AvatarSize, Icon, Kit, Pill};
+use crate::ui::{atoms::{self, pill}, fonts, organisms, style, tokens, AvatarSize, Icon, Kit, Pill};
 
 fn heading<'a>(ink: Ink, label: &'a str) -> Element<'a, Msg> {
     container(text(label.to_uppercase()).size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).color(ink.muted)).padding([tokens::S3, 0.0]).into()
@@ -38,7 +38,7 @@ fn action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, label: &'a str, msg: Msg, prim
 pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, community: Option<&'a str>, note: &'a str, editing: bool) -> Element<'a, Msg> {
     let kit = look.kit;
     let Some(view) = state.profile(user) else {
-        return modal::dialog("Profile").close(&kit.icons, Msg::CloseDialog).push(text("Loading…").style(style::text::muted)).into();
+        return organisms::dialog("Profile").close(&kit.icons, Msg::CloseDialog).push(text("Loading…").style(style::text::muted)).into();
     };
     let member = look.community.filter(|c| Some(c.id.as_str()) == community).and_then(|c| c.members.iter().find(|m| m.root_id == user));
     let me = look.me.unwrap_or("");
@@ -163,7 +163,7 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
     let card = column![
         iced::widget::stack![banner, container(close).align_right(Length::Fill).padding(tokens::S2)],
         container(pic).padding([tokens::S3, tokens::S5]),
-        crate::ui::scroll(body).height(Length::Shrink),
+        crate::ui::atoms::scroll(body).height(Length::Shrink),
         container(actions).padding(tokens::S5),
     ]
     .width(tokens::DIALOG_W);
@@ -211,12 +211,12 @@ pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number:
 /// "Nickname for {name}" (`openNoteDialog(.., 'nickname')`): a name shown in place of theirs, only on this device. Empty
 /// removes it.
 pub fn nickname_dialog<'a>(kit: &'a Kit, title: &'a str, value: &'a str) -> Element<'a, Msg> {
-    modal::dialog(title)
+    organisms::dialog(title)
         .close(&kit.icons, Msg::CloseDialog)
         .push(text("Shown in place of the name, only on this device.").size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())).style(style::text::muted))
-        .push(modal::input("Nickname", value).on_input(Msg::NicknameText).on_submit(Msg::SaveNickname))
-        .action(modal::btn("Cancel", Some(Msg::CloseDialog), style::button::Button::Outline))
-        .action(modal::btn("Save", Some(Msg::SaveNickname), style::button::Button::Primary))
+        .push(atoms::input("Nickname", value).on_input(Msg::NicknameText).on_submit(Msg::SaveNickname))
+        .action(atoms::btn("Cancel", Some(Msg::CloseDialog), style::button::Button::Outline))
+        .action(atoms::btn("Save", Some(Msg::SaveNickname), style::button::Button::Primary))
         .into()
 }
 

@@ -11,7 +11,7 @@ use super::{Act, Look, Msg, State};
 use crate::ui::atoms::{button_with, field_checkbox, input, ButtonKind};
 use crate::ui::molecules::ListRow;
 use crate::ui::organisms::{right_column, titled_card};
-use crate::ui::{fonts, menu, modal, scroll, style, tokens, AvatarSize, Icon};
+use crate::ui::{atoms::{self, scroll}, fonts, organisms::{self, menu}, style, tokens, AvatarSize, Icon};
 
 #[derive(Clone, Debug, Default)]
 pub struct NewGroup {
@@ -121,7 +121,7 @@ impl NewGroup {
         if shown.is_empty() {
             list = list.push(text(if people.is_empty() { "Add a contact first." } else { "No contacts match." }).size(tokens::FS_SM).style(style::text::muted));
         }
-        let mut d = modal::dialog("Create a group")
+        let mut d = organisms::dialog("Create a group")
             .close(&kit.icons, GroupMsg::Cancel)
             .wide()
             .push(text("Pick at least 2 people. Only the people in the group can read it.").size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())).style(style::text::muted))
@@ -137,15 +137,15 @@ impl NewGroup {
             .push(
                 column![
                     text("GROUP NAME").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::muted),
-                    modal::input(NEW_GROUP_NAME, &self.name).on_input(GroupMsg::Name),
+                    atoms::input(NEW_GROUP_NAME, &self.name).on_input(GroupMsg::Name),
                 ]
                 .spacing(tokens::S1),
             );
         if let Some(e) = &self.error {
             d = d.push(text(e.as_str()).size(tokens::FS_SM).style(style::text::danger));
         }
-        d.action(modal::btn("Cancel", Some(GroupMsg::Cancel), style::button::Button::Outline))
-            .action(modal::btn(group_create_label(self.picked.len()), (ok && !self.busy).then_some(GroupMsg::Create), style::button::Button::Primary))
+        d.action(atoms::btn("Cancel", Some(GroupMsg::Cancel), style::button::Button::Outline))
+            .action(atoms::btn(group_create_label(self.picked.len()), (ok && !self.busy).then_some(GroupMsg::Create), style::button::Button::Primary))
             .into()
     }
 }

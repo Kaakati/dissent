@@ -14,7 +14,7 @@ use crate::ui::atoms::{button_with, icon_button, pill_tall, slider as kit_slider
 use crate::ui::molecules::{avatar_group, collapsible_header, search_button, section_header, split_button as join_split, split_main, split_options, Face, ListRow};
 use crate::ui::organisms::{header_bar_padded, rail as kit_rail};
 use crate::ui::tokens::*;
-use crate::ui::{fonts, menu, pill, scroll, separator, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
+use crate::ui::{atoms::{pill, scroll, separator}, fonts, organisms::menu, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
 
 /// The owl mark (moved to the kit's atoms; onboarding still reaches it here).
 pub use crate::ui::atoms::owl;
@@ -556,7 +556,7 @@ fn split_button<'a>(state: &'a State, kit: &'a Kit, icon: Icon, label: &'a str, 
                 .panels(panels)
                 .placement(Placement::Side { side: crate::ui::Side::Above, align: crate::ui::Align::Start, gap: 6.0 })
                 .on_dismiss(Msg::Menu(MenuMsg::Dismiss))
-                .on_key(|key, modifiers| crate::ui::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
+                .on_key(|key, modifiers| crate::ui::organisms::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
                 .into()
         }
         _ => tip(chevron, options, TipPosition::Top),
@@ -649,7 +649,7 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
                 .panels(panels)
                 .placement(Placement::Side { side: crate::ui::Side::Above, align: crate::ui::Align::Start, gap: 14.0 })
                 .on_dismiss(Msg::Menu(MenuMsg::Dismiss))
-                .on_key(|key, modifiers| crate::ui::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
+                .on_key(|key, modifiers| crate::ui::organisms::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
                 .into()
         }
         None => who.into(),

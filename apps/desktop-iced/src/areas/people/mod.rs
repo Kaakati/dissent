@@ -31,7 +31,7 @@ use crate::areas::Cx;
 use crate::store::lru::Lru;
 use crate::store::query::Query;
 use crate::store::{self, Route};
-use crate::ui::modal::{Confirm, Layer};
+use crate::ui::organisms::{Confirm, Layer};
 use crate::ui::{ImageCache, Kit, Menu, MenuMsg, Outcome, Qr};
 
 pub use dm_panel::dm_panel_view;
@@ -751,7 +751,7 @@ impl State {
         self.act(Act::NewGroupWith(Vec::new()), cx)
     }
 
-    /// The area's dialogs, menus and confirms over everything, for `modal::host`.
+    /// The area's dialogs, menus and confirms over everything, for `templates::host`.
     pub fn layers<'a>(&'a self, look: Look<'a>) -> Vec<Layer<'a, Msg>> {
         let mut layers = Vec::new();
         match &self.dialog {
