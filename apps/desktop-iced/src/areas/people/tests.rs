@@ -25,12 +25,17 @@ fn look<'a>(kit: &'a Kit, images: &'a ImageCache) -> Look<'a> {
     Look { kit, images, conversations: &[], communities: &[], community: None, me: None }
 }
 
+/// The Friends page with its Active Now column, as the shell lays them out.
+fn friends_page<'a>(state: &'a State, look: Look<'a>) -> iced::Element<'a, Msg> {
+    iced::widget::row![view(state, look).into_element(), super::friends_aside(state, look)].into()
+}
+
 #[test]
 fn the_friends_page_switches_tabs_and_opens_the_add_form() {
     let (kit, images) = (Kit::default(), ImageCache::new());
     let mut state = State::default();
     let msgs: Vec<Msg> = {
-        let mut ui = simulator(view(&state, look(&kit, &images)));
+        let mut ui = simulator(friends_page(&state, look(&kit, &images)));
         for label in ["Friends", "Online", "All", "Pending", "Add Friend", "Active Now"] {
             assert!(ui.find(label).is_ok(), "shows {label:?}");
         }
@@ -43,7 +48,7 @@ fn the_friends_page_switches_tabs_and_opens_the_add_form() {
     assert!(msgs.iter().any(|m| matches!(m, Msg::ToggleAdd(true))), "{msgs:?}");
 
     state.add_open = true;
-    let mut ui = simulator(view(&state, look(&kit, &images)));
+    let mut ui = simulator(friends_page(&state, look(&kit, &images)));
     assert!(ui.find("Send Friend Request").is_ok());
     assert!(ui.find("Copy contact link").is_ok());
 }

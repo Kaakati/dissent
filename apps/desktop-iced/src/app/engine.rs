@@ -210,6 +210,8 @@ impl App {
                 self.alerts.flush(&cx).map(Message::Alerts),
                 self.settings.flush(&cx).map(Message::Settings),
                 self.shell.resync(&cx, &self.store, &extra, &banners).map(Message::Shell),
+                // The title bar's network line reads now, not only at its first 15 s tick.
+                Task::done(Message::Titlebar(crate::areas::titlebar::Msg::Refresh)),
             ])
         })
     }

@@ -500,3 +500,15 @@ mod shots {
         engine.shutdown().await.expect("shutdown");
     }
 }
+
+/// Checks the main window at `width` x `height` for a page with a right column: its header row reaches the window's
+/// right edge, and the right column starts right under it and ends at the window's right edge. `what` names the page.
+pub fn assert_header_spans_right_column(app: &App, width: f32, height: f32, what: &str) {
+    use crate::ui::templates::{HEADER_ID, RIGHT_ID};
+    let mut ui = iced_test::Simulator::with_size(iced_test::core::Settings::default(), (width, height), app.view(app.main_window));
+    let mut bounds = |id: &'static str| ui.find(iced::widget::Id::new(id)).unwrap_or_else(|e| panic!("{what}: no {id}: {e:?}")).bounds();
+    let (head, right) = (bounds(HEADER_ID), bounds(RIGHT_ID));
+    assert_eq!(head.x + head.width, width, "{what}: the header reaches the window's right edge");
+    assert_eq!(right.y, head.y + head.height, "{what}: the right column starts under the header");
+    assert_eq!(right.x + right.width, width, "{what}: the right column ends at the window's right edge");
+}

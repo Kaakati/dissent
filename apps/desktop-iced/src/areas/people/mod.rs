@@ -32,6 +32,7 @@ use crate::store::lru::Lru;
 use crate::store::query::Query;
 use crate::store::{self, Route};
 use crate::ui::organisms::{Confirm, Layer};
+use crate::ui::templates::Pane;
 use crate::ui::{ImageCache, Kit, Menu, MenuMsg, Outcome, Qr};
 
 pub use dm_panel::dm_panel_view;
@@ -907,6 +908,11 @@ fn menu_of(acts: &[Act], _cx: &Cx) -> Menu<Act> {
 }
 
 /// The Friends page, for the Home route's main pane.
-pub fn view<'a>(state: &'a State, look: Look<'a>) -> Element<'a, Msg> {
+pub fn view<'a>(state: &'a State, look: Look<'a>) -> Pane<'a, Msg> {
     friends_view(state, look.kit, look.images, look.conversations)
+}
+
+/// The Friends page's right column (Active Now), beside [`view`].
+pub fn friends_aside<'a>(state: &'a State, look: Look<'a>) -> Element<'a, Msg> {
+    friends::active_now_column(state, look.images, look.conversations)
 }

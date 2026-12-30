@@ -108,7 +108,7 @@ impl App {
             return Pane::whole(self.files.view(cx, &self.kit, Some(&self.shell.images)).map(Message::Files));
         }
         match &self.store.route {
-            Route::Home => Pane::whole(people::view(&self.people, look).map(Message::People)),
+            Route::Home => people::view(&self.people, look).map(Message::People),
             _ => {
                 let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. } | Route::Dm { .. }).then_some(self.members_open);
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
@@ -146,8 +146,10 @@ impl App {
             return Some(panel.map(Message::Calls));
         }
         match &self.store.route {
+            // Friends' Active Now, which has no toggle.
+            Route::Home => Some(people::friends_aside(&self.people, look).map(Message::People)),
             // The chat header's toggle closes the member list.
-            _ if !self.members_open => None,
+            Route::Server { .. } | Route::Group { .. } | Route::Dm { .. } if !self.members_open => None,
             Route::Server { community, .. } => {
                 let view = self.store.community().filter(|v| v.id == *community)?;
                 Some(people::members_view(&self.people, look, view).map(Message::People))
@@ -158,7 +160,6 @@ impl App {
             }
             // The person's profile panel (dm-panel.tsx), read from the people area.
             Route::Dm { peer } => Some(people::dm_panel_view(&self.people, look, peer).map(Message::People)),
-            Route::Home => None,
         }
     }
 }

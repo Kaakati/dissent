@@ -12,7 +12,8 @@ use crate::ui::atoms::{tip, TipPosition};
 use crate::ui::atoms::button::IconButton;
 use crate::ui::atoms::{button_with, dot, input, lh, text_area, ButtonKind, Round};
 use crate::ui::molecules::{tab, ListRow};
-use crate::ui::organisms::right_card;
+use crate::ui::organisms::{header_bar_padded, right_column};
+use crate::ui::templates::Pane;
 use crate::ui::{atoms::{self, scroll}, fonts, organisms::{self, menu}, style, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
 
 /// The id of the Add Friend field.
@@ -50,7 +51,9 @@ pub fn listed(state: &State, tab: FriendsTab) -> Vec<(&ContactEntry, Option<bool
     }
 }
 
-pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
+/// The Friends page as the shell's pane: its header (spanning the Active Now column, [`active_now_column`]) over the
+/// list or the Add Friend form.
+pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Pane<'a, Msg> {
     let blocked = state.contacts.value().map_or(0, |c| c.blocked.len());
     let incoming = state.contacts.value().map_or(0, |c| c.incoming.len());
     let mut tabs = row![].spacing(tokens::S2).align_y(Alignment::Center);
@@ -71,15 +74,19 @@ pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, 
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    let header = column![container(bar).padding([0.0, tokens::S4]).height(tokens::HEADER_H - 1.0).align_y(Alignment::Center).width(Length::Fill), crate::ui::atoms::separator()];
+    let header = header_bar_padded(bar.into(), None, [0.0, tokens::S4]);
 
     let main: Element<'a, Msg> = if state.add_open {
         scroll(container(add_friend(state, kit)).padding([tokens::S4, tokens::S6])).height(Length::Fill).into()
     } else {
         list(state, kit, images, conversations)
     };
-    let body = row![container(main).width(Length::Fill).height(Length::Fill), active_now(state, images, conversations)];
-    container(column![header, body].width(Length::Fill).height(Length::Fill)).style(style::container::fill_of(|p| p.chat)).into()
+    Pane::headed(header, container(main).width(Length::Fill).height(Length::Fill).style(style::container::fill_of(|p| p.chat)))
+}
+
+/// Friends' right column: Active Now under the page's header.
+pub fn active_now_column<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
+    right_column(active_now(state, images, conversations), tokens::RIGHT_WIDE_W)
 }
 
 /// A list's heading (`Section`): small caps, 16 px above it and 8 below.
@@ -255,8 +262,8 @@ pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     d.action(atoms::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
 }
 
-/// Active Now (`FriendsAside`), a card in the right column: friends in a call first, then the rest who are online, or
-/// a quiet note when nobody is.
+/// Active Now (`FriendsAside`), the right column's card: friends in a call first, then the rest who are online, or a
+/// quiet note when nobody is.
 fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
     let mut col = Column::new().spacing(tokens::S4).padding(tokens::S4).width(Length::Fill);
     col = col.push(text("Active Now").size(17).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).style(style::text::strong));
@@ -291,7 +298,7 @@ fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [
         }
         col = col.push(list);
     }
-    right_card(scroll(col).height(Length::Fill).into(), tokens::RIGHT_WIDE_W)
+    scroll(col).height(Length::Fill).into()
 }
 
 /// "My contact link" (`openContactDialog`): the link read-only in mono with Copy beside it, its QR code (scanning it

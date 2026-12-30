@@ -15,7 +15,7 @@ use super::ringing::{Member, Ringing};
 use super::{LiveInfo, Msg, Place, Snapshot};
 use crate::app::{App, Message};
 use crate::store::Route;
-use crate::testing::{app_on, engine, send, snapshot_png};
+use crate::testing::{app_on, assert_header_spans_right_column, engine, send, snapshot_png};
 
 fn out(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/calls");
@@ -96,6 +96,31 @@ async fn shoot(app: &mut App, name: &str) {
     snapshot_png(app, 1600.0, 900.0, &out(name));
 }
 
+/// A group call's lobby as the engine would read it: three of the six members in, for 12 minutes.
+fn lobby_info() -> crate::store::query::Query<Arc<LiveInfo>> {
+    let (_, handle) = Task::<Msg>::none().abortable();
+    let mut q = crate::store::query::Query::default();
+    let g = q.begin(handle);
+    q.finish(
+        g,
+        Arc::new(LiveInfo {
+            live: Some(LiveCallView {
+                started_ms: super::now_ms().saturating_sub(12 * 60_000),
+                started_by: "Jonas".into(),
+                total: 6,
+                route: LiveRoute { kind: "forwarded" },
+                participants: PEOPLE.iter().take(3).map(|(r, n)| LiveParticipant { root_id: (*r).into(), display_name: (*n).into(), muted: false, speaking: false }).collect(),
+                not_in: PEOPLE.iter().skip(3).map(|(r, n)| LiveMember { root_id: (*r).into(), display_name: (*n).into() }).collect(),
+                scope: None,
+            }),
+            name: "Saturday workshop crew".into(),
+            group: true,
+            members: 6,
+        }),
+    );
+    q
+}
+
 async fn server_with_voice(name: &str) -> (dissent_core::Engine, App, String, String, PathBuf) {
     let (engine, _rx, dir) = engine(name).await;
     engine.complete_first_run().expect("first run done");
@@ -150,27 +175,7 @@ async fn a_direct_call_its_lobby_and_the_split() {
     let peer = "maya0001".to_owned();
     send(&mut app, Message::Navigate(Route::Dm { peer: peer.clone() })).await;
     put_call(&mut app, None);
-    let (_, handle) = Task::<Msg>::none().abortable();
-    let mut q = crate::store::query::Query::default();
-    let g = q.begin(handle);
-    q.finish(
-        g,
-        Arc::new(LiveInfo {
-            live: Some(LiveCallView {
-                started_ms: super::now_ms().saturating_sub(12 * 60_000),
-                started_by: "Jonas".into(),
-                total: 6,
-                route: LiveRoute { kind: "forwarded" },
-                participants: PEOPLE.iter().take(3).map(|(r, n)| LiveParticipant { root_id: (*r).into(), display_name: (*n).into(), muted: false, speaking: false }).collect(),
-                not_in: PEOPLE.iter().skip(3).map(|(r, n)| LiveMember { root_id: (*r).into(), display_name: (*n).into() }).collect(),
-                scope: None,
-            }),
-            name: "Saturday workshop crew".into(),
-            group: true,
-            members: 6,
-        }),
-    );
-    app.calls.live = Some((format!("dm:{peer}"), q));
+    app.calls.live = Some((format!("dm:{peer}"), lobby_info()));
     app.calls.devices = Some(Arc::new(dissent_app::voice::AudioDevices {
         inputs: Vec::new(),
         outputs: Vec::new(),
@@ -183,5 +188,35 @@ async fn a_direct_call_its_lobby_and_the_split() {
     app.calls.live = None;
     put_call(&mut app, Some(call(CallScope::Dm, Some(&peer), 5)));
     shoot(&mut app, "iced-groupcall").await;
+    engine.shutdown().await.expect("shutdown");
+}
+
+/// Every page with a right column draws its header across the pane and the column, the column starting under it:
+/// Friends, a server's text channel, a DM, a call lobby, a direct call's split and a voice channel's call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh dissent-desktop-iced lib --ignored calls::shots::"]
+async fn every_right_column_starts_under_a_spanning_header() {
+    let (engine, mut app, community, voice, _dir) = server_with_voice("layout-panes").await;
+    let (w, h) = (1600.0, 900.0);
+    let check = |app: &App, what: &str| assert_header_spans_right_column(app, w, h, what);
+    send(&mut app, Message::Navigate(Route::Home)).await;
+    check(&app, "Friends");
+    let general = engine.community_view(community.parse().expect("id")).expect("view").channels.into_iter().find(|c| !c.voice).map(|c| c.id);
+    send(&mut app, Message::Navigate(Route::Server { community: community.clone(), channel: general })).await;
+    check(&app, "a text channel with its members");
+    send(&mut app, Message::Navigate(Route::Server { community: community.clone(), channel: Some(voice.clone()) })).await;
+    put_call(&mut app, Some(call(CallScope::Channel, None, 5)));
+    app.calls.connection = Some(Place::Channel { community, channel: voice });
+    check(&app, "a voice channel's call with its details");
+    put_call(&mut app, None);
+    app.calls.connection = None;
+    let peer = "maya0001".to_owned();
+    send(&mut app, Message::Navigate(Route::Dm { peer: peer.clone() })).await;
+    check(&app, "a DM with the profile panel");
+    app.calls.live = Some((format!("dm:{peer}"), lobby_info()));
+    check(&app, "a call lobby with its roster");
+    app.calls.live = None;
+    put_call(&mut app, Some(call(CallScope::Dm, Some(&peer), 5)));
+    check(&app, "a direct call's split with the profile panel");
     engine.shutdown().await.expect("shutdown");
 }
