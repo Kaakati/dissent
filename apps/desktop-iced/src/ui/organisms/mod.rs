@@ -13,6 +13,7 @@ pub mod rail;
 pub mod right_column;
 pub mod server_card;
 pub mod sidebar;
+pub mod titlebar;
 pub mod toast;
 
 pub use card::{card, titled_card};
@@ -23,6 +24,7 @@ pub use popover::popover;
 pub use right_column::{right_card, right_column};
 pub use server_card::server_card;
 pub use sidebar::{floating_panel, sidebar_frame};
+pub use titlebar::{titlebar, TitleBar, WindowControls, TITLEBAR_H};
 pub use toast::{ToastMsg, Toasts};
 
 use crate::ui::atoms::Presence;

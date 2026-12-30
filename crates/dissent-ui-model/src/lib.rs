@@ -34,6 +34,7 @@ pub mod markdown;
 pub mod mentions;
 pub mod moderation;
 pub mod mutes;
+pub mod net_line;
 pub mod people;
 pub mod pictures;
 pub mod profile_theme;

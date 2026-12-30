@@ -1517,6 +1517,11 @@ impl State {
         view::pane(self, kit, chrome)
     }
 
+    /// The pane's header alone (see [`view::pane_header`]); the pane under it is `view` with `chrome.header` off.
+    pub fn view_header<'a>(&'a self, kit: &'a Kit, chrome: Chrome<'a>) -> Option<iced::Element<'a, Msg>> {
+        view::pane_header(self, kit, chrome)
+    }
+
     /// The pane without its header, for below a call's stage, where the call's header heads the page
     /// (`dm-call-split.tsx` renders `<ChatBody />`).
     pub fn view_body<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit, images: Option<&'a crate::ui::ImageCache>) -> iced::Element<'a, Msg> {

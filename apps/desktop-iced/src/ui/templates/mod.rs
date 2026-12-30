@@ -10,4 +10,4 @@ pub mod shell;
 
 pub use overlays::host;
 pub use settings_layout::{section_settings, settings_window};
-pub use shell::app_shell;
+pub use shell::{app_shell, Pane};

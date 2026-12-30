@@ -35,6 +35,7 @@ pub mod onboarding;
 pub mod people;
 pub mod recovery;
 pub mod settings;
+pub mod titlebar;
 pub mod updates;
 pub mod server;
 

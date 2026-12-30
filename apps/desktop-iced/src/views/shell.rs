@@ -26,6 +26,7 @@ use crate::store::{self, Route, Store};
 use crate::ui::decorations::Motion;
 use crate::ui::images::Loaded;
 use crate::ui::modal::{self, Confirm, Layer};
+use crate::ui::templates::Pane;
 use crate::ui::{ImageCache, ImageKind, Kit, Menu, MenuMsg, Outcome};
 
 /// What another area does for the shell. The app turns each into that area's message (see `areas/people/WIRING.md`).
@@ -640,6 +641,11 @@ impl State {
         }
     }
 
+    /// A server icon or avatar at `path`, once decoded.
+    pub fn picture(&self, path: Option<&str>) -> Option<&iced::widget::image::Handle> {
+        self.images.get(ImageKind::Avatar, std::path::Path::new(path?))
+    }
+
     /// Alt+Shift+Up and Down move the open server on the rail.
     pub fn subscription(&self) -> Subscription<Msg> {
         keyboard::listen().filter_map(|e| match e {
@@ -650,7 +656,7 @@ impl State {
     }
 
     /// The shell around `pane` (and `right`, the open place's right panel, if any), with the shell's confirm over it.
-    pub fn view<'a, M: Clone + 'a>(&'a self, around: Around<'a>, kit: &'a Kit, pane: Element<'a, M>, right: Option<Element<'a, M>>, wrap: fn(Msg) -> M) -> Element<'a, M> {
+    pub fn view<'a, M: Clone + 'a>(&'a self, around: Around<'a>, kit: &'a Kit, pane: Pane<'a, M>, right: Option<Element<'a, M>>, wrap: fn(Msg) -> M) -> Element<'a, M> {
         self.view_with_bar(around, kit, pane, right, None, wrap)
     }
 
@@ -659,7 +665,7 @@ impl State {
         &'a self,
         around: Around<'a>,
         kit: &'a Kit,
-        pane: Element<'a, M>,
+        pane: Pane<'a, M>,
         right: Option<Element<'a, M>>,
         call_bar: Option<Element<'a, M>>,
         wrap: fn(Msg) -> M,

@@ -98,6 +98,7 @@ impl App {
         if let EngineEvent::StatusChanged { status, .. } = &event {
             self.desktop.status_changed(*status);
         }
+        self.titlebar.on_event(&event);
         let mut tasks = vec![self.store.on_event(&event).map(Message::Store)];
         if let Some(line) = alerts::State::toast_for(&event) {
             tasks.push(self.toast(ToastKind::Info, line));

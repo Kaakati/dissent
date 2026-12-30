@@ -86,7 +86,7 @@ const SIZE: iced::Size = iced::Size::new(1200.0, 800.0);
 
 fn frame<'a>(state: &'a State, p: &'a Parts, kit: &'a Kit) -> Element<'a, Msg> {
     let pane: Element<'a, Msg> = iced::widget::text("pane").into();
-    state.view(p.around(), kit, pane, None, |m| m)
+    state.view(p.around(), kit, crate::ui::templates::Pane::whole(pane), None, |m| m)
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn the_transfers_row_counts_the_active_ones_and_invite_links_asks_for_the_contac
     assert!(idle, "no badge while nothing runs");
     let busy = Around { transfers: 3, ..p.around() };
     let pane: Element<'_, Msg> = iced::widget::text("pane").into();
-    let mut ui = simulator(state.view(busy, &kit, pane, None, |m| m));
+    let mut ui = simulator(state.view(busy, &kit, crate::ui::templates::Pane::whole(pane), None, |m| m));
     assert!(ui.find("3 active").is_ok(), "the badge counts running, paused and waiting transfers");
     ui.click("Invite links").expect("Invite links row");
     let msgs: Vec<Msg> = ui.into_messages().collect();

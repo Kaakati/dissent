@@ -294,6 +294,20 @@ pub mod button {
         matches!(status, Status::Hovered | Status::Pressed)
     }
 
+    /// A window control in the title bar (46 x 30, square): no fill until hovered, then the hover fill, or the danger
+    /// fill for Close. The glyph colours itself (see `organisms::titlebar`).
+    pub fn window_control(close: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme, status| {
+            let p = Palette::of(theme);
+            let fill = match (hovered(status), close) {
+                (false, _) => None,
+                (true, false) => Some(Background::Color(p.hover)),
+                (true, true) => Some(Background::Color(p.danger)),
+            };
+            Style { background: fill, text_color: p.muted, ..Style::default() }
+        }
+    }
+
     /// A selectable tile (the avatar decorations, Upload Image): elevated fill, a muted glyph that turns strong on
     /// hover, a 1 px border or, chosen, a 2 px accent ring.
     pub fn tile(selected: bool) -> impl Fn(&Theme, Status) -> Style {

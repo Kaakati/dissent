@@ -138,6 +138,8 @@ async fn shell_server() {
     let general = engine.community_view(cid).expect("view").channels.into_iter().find(|c| c.name == "general" && !c.voice).map(|c| c.id);
     send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: general })).await;
     assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
+    // The title bar's network line reads the engine's status (loopback here, so the DHT is offline).
+    send(&mut app, Message::Titlebar(crate::areas::titlebar::Msg::Refresh)).await;
     pump(&mut app, &mut rx).await;
     mock_home(&mut app);
     snapshot_png(&app, 1600.0, 900.0, &out("iced-server"));

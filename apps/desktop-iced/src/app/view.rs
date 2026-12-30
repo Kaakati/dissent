@@ -2,14 +2,15 @@
 //! open place's pane, or a full-window page), every area's dialogs over it, the dialogs area's stack over everything
 //! and the toasts on top. A pop-out stream window shows the calls area's stream.
 
-use iced::widget::{stack, Space};
+use iced::widget::{column, stack, Space};
 use iced::{window, Element};
 
 use super::{App, Message, Phase};
-use crate::areas::{people, Cx};
+use crate::areas::{people, titlebar, Cx};
 use crate::boot::Booted;
 use crate::store::Route;
 use crate::ui::modal;
+use crate::ui::templates::Pane;
 use crate::views::{self, shell};
 
 impl App {
@@ -26,7 +27,34 @@ impl App {
             Phase::Running(b) => self.running(b),
         };
         let page = self.dialogs.over(page, Message::Dialogs);
-        stack![page, self.toasts.view(&self.kit.icons, Message::Toast)].into()
+        // The title bar stays above the dialogs, so the window can be moved and closed while one is open.
+        let bar = self.titlebar.view(&self.kit, self.place()).map(Message::Titlebar);
+        let window = column![bar, page];
+        let window = titlebar::resize_edges(window.into(), self.titlebar.maximized(), Message::Titlebar);
+        stack![window, self.toasts.view(&self.kit.icons, Message::Toast)].into()
+    }
+
+    /// What the title bar names: the full-window page (Settings), the files page, or the open place.
+    fn place(&self) -> titlebar::Place<'_> {
+        use crate::areas::files::Page;
+        let community = || self.store.community();
+        if self.settings.is_open() {
+            return titlebar::Place::Settings;
+        }
+        match self.files.page() {
+            Some(Page::Transfers) => return titlebar::Place::Transfers,
+            Some(Page::Saved) => return titlebar::Place::Saved,
+            Some(Page::Tracker { .. }) => return community().map_or(titlebar::Place::UnknownServer, |c| titlebar::Place::Files { server: c.name.as_str() }),
+            None => {}
+        }
+        match &self.store.route {
+            Route::Home => titlebar::Place::Friends,
+            Route::Dm { .. } | Route::Group { .. } => titlebar::Place::Direct,
+            Route::Server { .. } => match community() {
+                Some(c) => titlebar::Place::Server { id: c.id.as_str(), name: c.name.as_str(), picture: self.shell.picture(c.icon.as_deref()) },
+                None => titlebar::Place::UnknownServer,
+            },
+        }
     }
 
     fn look(&self) -> people::Look<'_> {
@@ -54,7 +82,7 @@ impl App {
         } else {
             let main = self.calls.pane(&cx, &self.kit, self.video.as_ref(), self.voice_channel_name(), self.place_pane(&cx, look), Message::Calls);
             if self.calls.covers_window() {
-                main
+                main.into_element()
             } else {
                 let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count() };
                 let bar = self.calls.mini_bar(&self.kit).map(|e| e.map(Message::Calls));
@@ -75,12 +103,12 @@ impl App {
     }
 
     /// The open place's pane before the calls area wraps it: a files page, the Friends page at Home, or the chat.
-    fn place_pane<'a>(&'a self, cx: &Cx<'a>, look: people::Look<'a>) -> Element<'a, Message> {
+    fn place_pane<'a>(&'a self, cx: &Cx<'a>, look: people::Look<'a>) -> Pane<'a, Message> {
         if self.files.page().is_some() {
-            return self.files.view(cx, &self.kit, Some(&self.shell.images)).map(Message::Files);
+            return Pane::whole(self.files.view(cx, &self.kit, Some(&self.shell.images)).map(Message::Files));
         }
         match &self.store.route {
-            Route::Home => people::view(&self.people, look).map(Message::People),
+            Route::Home => Pane::whole(people::view(&self.people, look).map(Message::People)),
             _ => {
                 let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. } | Route::Dm { .. }).then_some(self.members_open);
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
@@ -89,7 +117,10 @@ impl App {
                 let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update: self.update_shown(), images: Some(&self.shell.images),
                     // No call of this conversation on screen (its stage, lobby or join), so the header may start one.
                     calls: self.calls.board(&self.store.route, false).is_none() };
-                self.chat.view(cx, &self.kit, chrome).map(Message::Chat)
+                // The header comes apart, so the shell spans it over the right column.
+                let header = self.chat.view_header(&self.kit, chrome).map(|h| h.map(Message::Chat));
+                let body = self.chat.view(cx, &self.kit, crate::areas::chat::Chrome { header: false, ..chrome }).map(Message::Chat);
+                Pane { header, body }
             }
         }
     }

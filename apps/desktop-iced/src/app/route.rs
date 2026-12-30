@@ -8,7 +8,7 @@ use super::{App, Message};
 use crate::areas::calls::Place;
 use crate::areas::chat::target::Target;
 use crate::areas::server::{LayoutOp, Section};
-use crate::areas::{alerts, calls, chat, files, people, server, settings};
+use crate::areas::{alerts, calls, chat, files, people, server, settings, titlebar};
 use crate::store::Route;
 use crate::ui::toast::ToastKind;
 use crate::views::shell::{Ask, Out};
@@ -38,6 +38,12 @@ impl App {
     /// Goes to `route`: the store reads what it shows, chat opens its conversation, the files pages close, the calls
     /// area works out its boards again, and the badge follows.
     pub(super) fn navigate(&mut self, route: Route) -> Task<Message> {
+        self.titlebar.visited(&self.store.route, &route);
+        self.go(route)
+    }
+
+    /// [`App::navigate`] without adding to the title bar's history (Back and Forward walk it).
+    fn go(&mut self, route: Route) -> Task<Message> {
         let target = match &route {
             Route::Server { community, channel: Some(channel) } => Some(Target::Channel { community: community.clone(), channel: channel.clone() }),
             Route::Dm { peer } => Some(Target::Dm { peer: peer.clone() }),
@@ -53,6 +59,13 @@ impl App {
             self.sync_dm_panel(),
             self.badge(),
         ])
+    }
+
+    pub(super) fn titlebar_out(&mut self, out: titlebar::Out) -> Task<Message> {
+        match out {
+            titlebar::Out::Revisit(route) => self.go(route),
+            titlebar::Out::Close => self.update(Message::Os(crate::desktop::OsMsg::CloseRequested(self.main_window))),
+        }
     }
 
     /// Navigates to a message's place and shows the message there.

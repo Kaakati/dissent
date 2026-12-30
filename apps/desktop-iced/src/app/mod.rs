@@ -30,7 +30,7 @@ use iced::keyboard::{self, Key};
 use iced::{window, Subscription, Task, Theme};
 
 use crate::areas::onboarding::{first_run, gate};
-use crate::areas::{alerts, calls, chat, dialogs, files, people, recovery, server, settings};
+use crate::areas::{alerts, calls, chat, dialogs, files, people, recovery, server, settings, titlebar};
 use crate::boot::{self, Booted, NotStarted};
 use crate::bridge::{self, Bridge};
 use crate::desktop::{Desktop, OsMsg};
@@ -87,6 +87,8 @@ pub struct App {
     pending_links: Vec<String>,
     /// The member list beside a server or group is open (the chat header's toggle). Open at first, as in the web UI.
     pub members_open: bool,
+    /// The window's title bar: the history Back and Forward walk, whether the window is maximized, the network line.
+    pub titlebar: titlebar::State,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +122,7 @@ pub enum Message {
     /// A decoded video frame is waiting: the message alone redraws.
     VideoFrame(FrameReady),
     WindowClosed(window::Id),
+    Titlebar(titlebar::Msg),
 }
 
 impl App {
@@ -132,6 +135,13 @@ impl App {
             // A sign-in launch starts in the tray; `Booted` decides whether to show it.
             visible: !dissent_app::shell_settings::launched_in_background(),
             icon: iced::window::icon::from_file_data(include_bytes!("../../assets/window-icon.png"), None).ok(),
+            // The title bar is the app's own (`areas::titlebar`), as the Tauri app's was. macOS keeps its traffic
+            // lights over a transparent title bar; Windows and Linux lose the system frame.
+            decorations: titlebar::SYSTEM_CONTROLS,
+            #[cfg(target_os = "macos")]
+            platform_specific: iced::window::settings::PlatformSpecific { title_hidden: true, titlebar_transparent: true, fullsize_content_view: true },
+            #[cfg(windows)]
+            platform_specific: iced::window::settings::PlatformSpecific { undecorated_shadow: true, ..Default::default() },
             // Matches the installed `Dissent.desktop`, so the desktop shows the right name and icon.
             #[cfg(all(unix, not(target_os = "macos")))]
             platform_specific: iced::window::settings::PlatformSpecific { application_id: "dissent-desktop".into(), ..Default::default() },
@@ -185,6 +195,7 @@ impl App {
             flush_pending: false,
             pending_links: Vec::new(),
             members_open: true,
+            titlebar: titlebar::State::default(),
         }
     }
 
@@ -339,6 +350,15 @@ impl App {
             Message::UpdateChecked(r) => self.update(Message::Settings(settings::Msg::UpdateChecked(r))),
             Message::VideoFrame(_) => Task::none(),
             Message::WindowClosed(id) => self.update(Message::Calls(calls::Msg::WindowClosed(id))),
+            Message::Titlebar(titlebar::Msg::Out(out)) => self.titlebar_out(out),
+            Message::Titlebar(msg) => {
+                let (main, here) = (self.main_window, self.store.route.clone());
+                let cx = match &self.phase {
+                    Phase::Running(b) => Some(crate::areas::Cx { engine: &b.engine, services: b.services.as_ref(), route: &self.store.route }),
+                    _ => None,
+                };
+                self.titlebar.update(msg, cx.as_ref(), main, &here).map(Message::Titlebar)
+            }
         }
     }
 
@@ -362,6 +382,7 @@ impl App {
         let mut subs = vec![
             self.desktop.subscription().map(Message::Os),
             window::close_events().map(Message::WindowClosed),
+            self.titlebar.subscription(matches!(self.phase, Phase::Running(_)), self.main_window).map(Message::Titlebar),
             // Esc closes the top dialog through its layer, so the area's own Escape would close a second one.
             self.dialogs.subscription().filter_map(|m| match m {
                 dialogs::Msg::Close => None,

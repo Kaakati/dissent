@@ -1,18 +1,16 @@
 //! Organism: the right column's frame.
 
-use iced::widget::{column, container, Space};
+use iced::widget::container;
 use iced::{Element, Length, Padding};
 
-use crate::ui::atoms::separator;
 use crate::ui::palette::Palette;
 use crate::ui::style;
-use crate::ui::tokens::{HEADER_H, R2, S2};
+use crate::ui::tokens::{R2, S2};
 
-/// A right column under the header (the member list, the DM profile, the call details, the transfers' storage): the
-/// header's height on the chat's colour, a line, then `card` in a [`right_card`]. `width` is the column's.
+/// A right column under the header that spans it and the pane (the member list, the DM profile, the call details, the
+/// transfers' storage): `card` in a [`right_card`] on the chat's colour. `width` is the column's.
 pub fn right_column<'a, M: 'a>(card: Element<'a, M>, width: f32) -> Element<'a, M> {
-    let top = container(Space::new()).width(Length::Fill).height(HEADER_H - 1.0);
-    container(column![top, separator(), right_card(card, width)]).width(width).height(Length::Fill).style(|t: &iced::Theme| style::container::surface(Palette::of(t), Palette::of(t).chat)).into()
+    container(right_card(card, width)).width(width).height(Length::Fill).style(style::container::fill_of(|p| p.chat)).into()
 }
 
 /// The right column's card alone (`RightPanel`), for a page whose header spans the column (Friends' Active Now):

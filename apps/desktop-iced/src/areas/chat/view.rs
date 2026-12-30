@@ -171,6 +171,13 @@ pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Element<'
     stack![base, container(hint).center(Length::Fill).style(style::container::scrim)].into()
 }
 
+/// The pane's header alone, for the shell to span over the pane and the right column; `None` when `chrome` hides it
+/// or nothing is open.
+pub fn pane_header<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Option<Element<'a, Msg>> {
+    let target = state.open().filter(|_| chrome.header)?;
+    Some(header(state, target, Faces { place: state.place(), images: chrome.images }, chrome, kit))
+}
+
 /// The two first members of a group, overlapping (`GroupTitle`).
 fn pair<'a>(members: &'a [(String, String)], faces: Faces<'a>) -> Element<'a, Msg> {
     let face = |i: usize| members.get(i).map(|(id, name)| Face { seed: id, name, picture: faces.pic(id) });

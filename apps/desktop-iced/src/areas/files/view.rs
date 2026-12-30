@@ -104,8 +104,9 @@ fn transfers_page(state: &State) -> Element<'_, Msg> {
     for t in list {
         rows = rows.push(transfer_row(state, t));
     }
-    let main = column![page_header("Transfers", tabs.into()), ui::scroll(container(rows).padding([tokens::S4, tokens::S6])).height(Length::Fill)].width(Length::Fill);
-    row![main, ui::right_column(storage(state), tokens::RIGHT_W)].height(Length::Fill).into()
+    // The header spans the list and the storage column, which starts under its line (as the chat's right column).
+    let main = ui::scroll(container(rows).padding([tokens::S4, tokens::S6])).height(Length::Fill);
+    column![page_header("Transfers", tabs.into()), row![main, ui::right_column(storage(state), tokens::RIGHT_W)].height(Length::Fill)].width(Length::Fill).into()
 }
 
 /// The route tag, its note and its colour, from what the engine reports: how many sources a download has, or that it
