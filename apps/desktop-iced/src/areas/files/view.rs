@@ -361,7 +361,7 @@ fn saved_page<'a>(state: &'a State, kit: &'a ui::Kit, images: Option<&'a ui::ima
 /// actions at the right.
 fn saved_row<'a>(r: &'a saved::Row, actions: Element<'a, Msg>, kit: &'a ui::Kit, images: Option<&'a ui::images::ImageCache>) -> Element<'a, Msg> {
     // The row sends nothing; the map only gives it this area's message type.
-    let message = crate::areas::chat::saved_row(&r.item, &r.item.author_name, kit, images, None).map(|()| Msg::Opened(Ok(())));
+    let message = crate::areas::chat::saved_row(&r.item, &r.item.author_name, kit, images, r.avatar.as_deref()).map(|()| Msg::Opened(Ok(())));
     container(row![container(message).width(Length::Fill), container(actions).padding(iced::Padding { top: tokens::S2, ..Default::default() })].spacing(tokens::S3).align_y(Alignment::Start))
         .padding(iced::Padding { top: tokens::S2, right: tokens::S3, bottom: tokens::S2, left: 0.0 })
         .width(Length::Fill)

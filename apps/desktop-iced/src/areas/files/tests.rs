@@ -418,6 +418,29 @@ async fn files_tracker_reads_a_servers_catalog_and_keeps_few_in_memory() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh"]
+async fn files_saved_rows_carry_the_authors_picture() {
+    let (engine, _rx, _dir) = testing::engine("files-saved-avatar").await;
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 120, 200, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    engine.set_avatar(png).await.expect("avatar");
+    let mine = engine.me().avatar.expect("an avatar path");
+    let community = engine.create_community("Book Club".into()).await.expect("community");
+    let id = community.id.parse().expect("community id");
+    let channel = engine.create_channel(id, "general".into()).await.expect("channel");
+    let sent = engine.send_message(id, channel.id.parse().expect("channel id"), "with a face".into()).await.expect("send");
+    let message = MessageRef { community: Some(community.id.clone()), channel: Some(channel.id.clone()), peer: None, message_id: sent.id.clone(), text: sent.text.clone(), author_name: sent.author_name.clone(), ms: sent.ms };
+    engine.add_bookmark(message).expect("bookmark");
+    let mut s = State::with_os(fake::opener(), fake::cancel);
+    act(&mut s, &engine, Msg::Show(Some(Page::Saved))).await;
+    let saved = s.saved().expect("loaded");
+    assert_eq!(saved.bookmarks[0].item.id, sent.id, "the live message is shown");
+    assert_eq!(saved.bookmarks[0].avatar.as_deref(), Some(mine.as_str()), "the author's picture, not initials");
+    assert_eq!(s.wanted_avatars(), vec![mine], "the shell is asked to load it");
+    engine.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
 async fn files_sf6_only_saved_files_open_and_checked_paths_reach_the_opener() {
     let (engine, _rx, dir) = testing::engine("files-open").await;
     let mut s = State::with_os(fake::opener(), fake::cancel);

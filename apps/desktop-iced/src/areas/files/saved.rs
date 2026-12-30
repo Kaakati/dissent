@@ -30,6 +30,8 @@ pub struct Row {
     /// The message as the conversation has it now (attachments, edits, mentions), or as it was saved when it is no
     /// longer in the conversation's recent messages.
     pub item: Item,
+    /// The author's picture file, found as the chat finds it (the place's members, the person, my profile).
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -101,7 +103,7 @@ impl Saved {
     pub fn read(engine: &Engine) -> Self {
         let mut names = Names::read(engine);
         // Each conversation is read once, however many of its messages are saved.
-        let mut reads: HashMap<Target, Vec<Item>> = HashMap::new();
+        let mut reads: HashMap<Target, (Vec<Item>, HashMap<String, String>)> = HashMap::new();
         let mut row = |id: String, m: &MessageRef, when_ms: u64| {
             let (place, where_label) = names.place(engine, m);
             let live = place.as_ref().and_then(|p| {
@@ -110,20 +112,31 @@ impl Saved {
                     MessagePlace::Dm { peer } => Target::Dm { peer: peer.clone() },
                     MessagePlace::Group { group } => Target::Group { id: group.clone() },
                 };
-                let items = reads.entry(target.clone()).or_insert_with(|| target.page(engine, None, LIVE_WINDOW).unwrap_or_default());
-                items.iter().find(|i| i.id == m.message_id && !i.deleted).cloned()
+                let (items, avatars) = reads.entry(target.clone()).or_insert_with(|| {
+                    let avatars = crate::areas::chat::PlaceInfo::read(engine, &target).map(|p| p.avatars).unwrap_or_default();
+                    (target.page(engine, None, LIVE_WINDOW).unwrap_or_default(), avatars)
+                });
+                let item = items.iter().find(|i| i.id == m.message_id && !i.deleted).cloned()?;
+                let avatar = avatars.get(&item.author).cloned();
+                Some((item, avatar))
             });
+            let (live, avatar) = live.unzip();
             // A bookmark has the author's name but not their id: the name colours the fallback avatar.
             let mut item = live.unwrap_or_else(|| Item::saved(m.message_id.clone(), m.author_name.clone(), m.author_name.clone(), m.text.clone(), m.ms));
             if item.author_name.is_empty() {
                 item.author_name = m.author_name.clone();
             }
-            Row { id, place, message_id: m.message_id.clone(), where_label, author: m.author_name.clone(), text: m.text.clone(), ms: m.ms, when_ms, item }
+            Row { id, place, message_id: m.message_id.clone(), where_label, author: m.author_name.clone(), text: m.text.clone(), ms: m.ms, when_ms, item, avatar: avatar.flatten() }
         };
         let mut bookmarks: Vec<Row> = engine.list_bookmarks().into_iter().map(|b| row(b.key, &b.message, b.saved_ms)).collect();
         bookmarks.sort_by_key(|r| std::cmp::Reverse(r.when_ms));
         let reminders = engine.list_reminders().into_iter().map(|r| row(r.id, &r.message, r.at_ms)).collect();
         Self { bookmarks, reminders }
+    }
+
+    /// The authors' picture files, for the shell's image cache to load.
+    pub fn avatars(&self) -> impl Iterator<Item = &str> {
+        self.bookmarks.iter().chain(&self.reminders).filter_map(|r| r.avatar.as_deref())
     }
 }
 

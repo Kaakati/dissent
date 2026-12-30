@@ -273,7 +273,16 @@ impl App {
             Message::Settings(settings::Msg::Out(out)) => self.settings_out(out),
             Message::Settings(msg) => with_cx!(self, cx => self.settings.update(msg, &cx).map(Message::Settings)),
             Message::Files(files::Msg::Out(out)) => self.files_out(out),
-            Message::Files(msg) => with_cx!(self, cx => self.files.update(msg, &cx).map(Message::Files)),
+            Message::Files(msg) => {
+                // Saved messages that land may show authors' pictures the shell loads.
+                let landed = matches!(msg, files::Msg::Loaded(files::Loaded::Saved(..)));
+                let task = with_cx!(self, cx => self.files.update(msg, &cx).map(Message::Files));
+                if landed {
+                    Task::batch([task, self.flush_shell()])
+                } else {
+                    task
+                }
+            }
             Message::Dialogs(dialogs::Msg::Out(out)) => self.dialogs_out(out),
             Message::Dialogs(msg) => match &self.phase {
                 Phase::Running(b) => {

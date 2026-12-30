@@ -233,6 +233,11 @@ impl State {
         self.saved.value().map(|v| &**v)
     }
 
+    /// Avatar files the Saved page shows, for the shell's image cache to load.
+    pub fn wanted_avatars(&self) -> Vec<String> {
+        self.saved().into_iter().flat_map(Saved::avatars).map(str::to_string).collect()
+    }
+
     pub fn catalog(&self) -> Option<&FilesView> {
         let Some(Page::Tracker { community }) = &self.page else { return None };
         self.catalogs.get(community)?.value().map(|v| &**v)
