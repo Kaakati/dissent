@@ -2639,3 +2639,55 @@ async fn a_joiner_whose_links_never_connect_does_not_silence_the_mesh() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn a_device_alone_in_a_call_leaves_it_after_the_interval() {
+    bounded(async {
+    let alice = peer("alice").await;
+    let bob = peer("bob").await;
+    let (community, channel) = voice_community(&alice, &[&bob]).await;
+    let after = Duration::from_secs(6);
+    alice.engine.set_alone_leave_after(after);
+    bob.engine.set_alone_leave_after(after);
+    let mut alice_events = alice.engine.subscribe();
+
+    // Alone from the start, then company before the interval runs out: alice stays well past it.
+    alice.engine.join_call(community, channel).await.expect("alice joins");
+    bob.engine.join_call(community, channel).await.expect("bob joins");
+    eventually("alice sees bob", || {
+        alice.engine.call_state().filter(|v| !v.participants.is_empty())
+    })
+    .await;
+    tokio::time::sleep(after * 2).await;
+    assert!(
+        alice.engine.call_state().is_some_and(|v| !v.participants.is_empty()),
+        "a device with company stays in the call"
+    );
+
+    // Left alone again: the clock starts afresh and alice leaves on her own.
+    bob.engine.leave_call().await.expect("bob leaves");
+    eventually("alice sees bob leave", || {
+        alice.engine.call_state().filter(|v| v.participants.is_empty())
+    })
+    .await;
+    tokio::time::sleep(after / 2).await;
+    assert!(alice.engine.call_state().is_some(), "half the interval alone is not enough");
+    eventually_within(after * 3, "alice leaves the empty call", || {
+        alice.engine.call_state().is_none().then_some(())
+    })
+    .await;
+    let left = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match alice_events.recv().await {
+                Ok(EngineEvent::CallLeftAlone { .. }) => break true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break false,
+            }
+        }
+    })
+    .await;
+    assert_eq!(left, Ok(true), "the leave is reported as CallLeftAlone");
+    finish(vec![alice, bob]).await;
+    }).await;
+}

@@ -125,6 +125,9 @@ pub fn fast_timings() -> crate::Timings {
         beacon_every: Duration::from_secs(1),
         presence_sweep: Duration::from_secs(1),
         ring_timeout: Duration::from_secs(8),
+        // Longer than any test waits for a second device to join; a test of the rule shortens it with
+        // `Engine::set_alone_leave_after`.
+        alone_leave_after: Duration::from_secs(60),
         tier_sustain: Duration::from_secs(2),
         reelect_sustain: Duration::from_secs(2),
         call_presence_every: Duration::from_secs(2),

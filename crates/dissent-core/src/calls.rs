@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, Mutex as AsyncMutex};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 mod relink;
 pub(crate) mod speaking;
@@ -922,6 +922,11 @@ pub(crate) struct CallHub {
     tokened: Mutex<BTreeMap<DeviceId, VecDeque<WaitingLink>>>,
     pub(crate) ringing: Mutex<Option<Ringing>>,
     pub(crate) ring_timeout: Mutex<Duration>,
+    /// How long this device may be alone in a call before it leaves. See `AloneClock`.
+    alone_leave_after: Mutex<Duration>,
+    /// Counts the calls installed, so a watcher of one call stops when that call ends, even if the same room is
+    /// joined again before it next looks. A tier migration keeps the call and its count.
+    call_seq: AtomicU64,
     /// Calls this device answers as unanswered because of its call setting, by caller device. See `call_privacy`.
     pub(crate) quiet: Mutex<BTreeMap<RoomId, DeviceId>>,
     /// DM and group calls other devices said they are in, by device.
@@ -974,6 +979,8 @@ impl CallHub {
             tokened: Mutex::new(BTreeMap::new()),
             ringing: Mutex::new(None),
             ring_timeout: Mutex::new(timings.ring_timeout),
+            alone_leave_after: Mutex::new(timings.alone_leave_after),
+            call_seq: AtomicU64::new(0),
             quiet: Mutex::new(BTreeMap::new()),
             heard: Mutex::new(BTreeMap::new()),
             voice: AtomicBool::new(false),
@@ -2263,8 +2270,10 @@ impl Engine {
         // still forming, and announced it would lower every peer's limit.
         *lock(&room.swapped_at) = Some(Instant::now());
         *lock(&self.inner.calls.current) = Some(room.clone());
+        let seq = self.inner.calls.call_seq.fetch_add(1, Ordering::SeqCst) + 1;
         spawn_drive(self, &room);
         self.watch_driver(&room);
+        self.leave_when_alone(room.id, seq);
         // A device in a call of its own forwards no other call as a volunteer.
         let engine = self.clone();
         self.spawn_task(async move { engine.withdraw_forward_offers(None).await });
@@ -3319,6 +3328,44 @@ impl Engine {
     /// How long a direct call rings before it counts as missed. Default: 45 seconds.
     pub fn set_ring_timeout(&self, timeout: Duration) {
         *lock(&self.inner.calls.ring_timeout) = timeout;
+    }
+
+    /// How long this device may be the only one in a call before it leaves it. Default: three minutes.
+    pub fn set_alone_leave_after(&self, after: Duration) {
+        *lock(&self.inner.calls.alone_leave_after) = after;
+    }
+
+    /// Leaves the call `id`, installed as call number `seq`, once this device has been the only one in it for
+    /// `alone_leave_after`, exactly as the user's Disconnect does, and says so with `CallLeftAlone`. Ends when that
+    /// call does. An outgoing direct call that nobody answers rings out sooner (`ring_timeout`) and ends that way.
+    fn leave_when_alone(&self, id: RoomId, seq: u64) {
+        let weak = Arc::downgrade(&self.inner);
+        self.spawn_task(async move {
+            let mut clock = AloneClock::default();
+            loop {
+                let after = {
+                    let Some(inner) = weak.upgrade() else { return };
+                    let engine = Engine { inner };
+                    if engine.inner.calls.call_seq.load(Ordering::SeqCst) != seq {
+                        return;
+                    }
+                    let Some(room) = engine.current_room(&id) else { return };
+                    let after = *lock(&engine.inner.calls.alone_leave_after);
+                    let alone = lock(&room.peers).is_empty();
+                    drop(room);
+                    if clock.note(alone, Instant::now(), after) {
+                        info!(call = %hex(&id[..4]), "left a call nobody else was in");
+                        if let Err(e) = engine.leave_call().await {
+                            debug!(error = %e, "lonely call not left");
+                        }
+                        engine.emit(EngineEvent::CallLeftAlone { call_id: hex(&id) });
+                        return;
+                    }
+                    after
+                };
+                tokio::time::sleep(alone_check_every(after)).await;
+            }
+        });
     }
 
     /// A direct call the caller ends when nobody answers in time.
@@ -4461,6 +4508,30 @@ fn lonely_now(peers: usize, migrating: bool, settled: bool) -> Option<bool> {
 
 /// Whether a device lonely since `since` (`None` if it is not) may still start a tier move: always, until it has been
 /// lonely for `after`, so a fresh join whose links are still forming moves as usual.
+/// Times how long this device has been the only one in its call. The clock starts the first time it is seen alone,
+/// including right after starting or joining a call nobody else is in, and stops whenever someone else is in it.
+#[derive(Debug, Default)]
+struct AloneClock {
+    since: Option<Instant>,
+}
+
+impl AloneClock {
+    /// Notes whether this device is alone at `now`. True once it has been alone, without a break, for `after`.
+    fn note(&mut self, alone: bool, now: Instant, after: Duration) -> bool {
+        if !alone {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        now.duration_since(since) >= after
+    }
+}
+
+/// How often the alone check looks: often enough to leave within a few percent of `after`, at most once a second.
+fn alone_check_every(after: Duration) -> Duration {
+    (after / 20).clamp(Duration::from_millis(100), Duration::from_secs(1))
+}
+
 fn may_lead_moves(since: Option<Instant>, now: Instant, after: Duration) -> bool {
     since.is_none_or(|at| now.duration_since(at) < after)
 }
@@ -6305,6 +6376,45 @@ mod lonely_tests {
         assert_eq!(lonely_now(3, false, false), Some(true), "peers live, links short");
         assert_eq!(lonely_now(3, false, true), Some(false), "settled");
         assert_eq!(lonely_now(3, true, false), None, "a move under way leaves the count alone");
+    }
+
+    const ALONE_AFTER: Duration = Duration::from_secs(180);
+
+    #[test]
+    fn a_device_alone_for_the_whole_interval_leaves() {
+        let start = Instant::now();
+        let mut clock = AloneClock::default();
+        assert!(!clock.note(true, start, ALONE_AFTER), "alone from the start: the clock starts");
+        assert!(!clock.note(true, start + Duration::from_secs(179), ALONE_AFTER));
+        assert!(clock.note(true, start + ALONE_AFTER, ALONE_AFTER), "three minutes alone: leave");
+    }
+
+    #[test]
+    fn someone_joining_in_time_keeps_the_device_in_the_call() {
+        let start = Instant::now();
+        let mut clock = AloneClock::default();
+        clock.note(true, start, ALONE_AFTER);
+        assert!(!clock.note(false, start + Duration::from_secs(170), ALONE_AFTER), "someone joined");
+        assert!(!clock.note(false, start + Duration::from_secs(600), ALONE_AFTER), "in company it never fires");
+    }
+
+    #[test]
+    fn being_left_alone_again_restarts_the_clock() {
+        let start = Instant::now();
+        let mut clock = AloneClock::default();
+        clock.note(true, start, ALONE_AFTER);
+        clock.note(false, start + Duration::from_secs(170), ALONE_AFTER);
+        let left = start + Duration::from_secs(200);
+        assert!(!clock.note(true, left, ALONE_AFTER), "alone again: a fresh clock");
+        assert!(!clock.note(true, left + Duration::from_secs(179), ALONE_AFTER), "earlier time alone does not count");
+        assert!(clock.note(true, left + ALONE_AFTER, ALONE_AFTER));
+    }
+
+    #[test]
+    fn the_alone_check_runs_often_but_at_most_once_a_second() {
+        assert_eq!(alone_check_every(ALONE_AFTER), Duration::from_secs(1));
+        assert_eq!(alone_check_every(Duration::from_secs(4)), Duration::from_millis(200));
+        assert_eq!(alone_check_every(Duration::ZERO), Duration::from_millis(100));
     }
 
     #[test]

@@ -511,6 +511,8 @@ pub enum EngineEvent {
     CallMissed { call_id: String, from: String },
     /// Another device of the same person answered this call, so this one stopped ringing.
     CallAnsweredElsewhere { call_id: String },
+    /// This device left its call because nobody else was in it for `Timings::alone_leave_after`.
+    CallLeftAlone { call_id: String },
     /// Our status changed, by a set, an expiry, or auto-idle. `until_ms` is the end of a timed status.
     StatusChanged {
         status: crate::presence::Status,

@@ -47,6 +47,8 @@ pub const STALE_AFTER: Duration = Duration::from_secs(3);
 /// Through Tor a call is slow and video cannot keep up.
 pub const TOR_NO_VIDEO: &str = "Not available while your IP is hidden through Tor";
 pub const TOR_CALL_NOTE: &str = "Calls go through Tor and may lag or drop.";
+/// Shown when the engine left a call nobody else was in (`Timings::alone_leave_after`).
+pub const LEFT_ALONE: &str = "You left the call because nobody else was in it for 3 minutes.";
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -608,6 +610,8 @@ impl State {
                     Err(_) => Msg::Done,
                 })
             }
+            // The engine left the call itself; the `CallUpdated` that came with it clears the call view.
+            EngineEvent::CallLeftAlone { .. } => toast(LEFT_ALONE),
             _ => Task::none(),
         }
     }
