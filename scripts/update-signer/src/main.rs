@@ -114,9 +114,11 @@ fn check_file(file: &Path, sig: &str, version: &str, public_key: &str) -> Result
 mod tests {
     use super::*;
 
-    /// A key made the way Tauri's `signer generate` makes one: encrypted, with an empty password for none.
+    /// A key made the way Tauri's `signer generate` makes one: scrypt-encrypted even with an empty password (the
+    /// release key is one). minisign 0.7 skipped decryption for an empty password and refused such a key.
     fn test_key(password: &str) -> (String, String) {
-        let pair = minisign::KeyPair::generate_encrypted_keypair(Some(password.to_owned())).unwrap();
+        let pair = minisign::KeyPair::generate_encrypted_keypair(minisign::KeyAlgorithm::Ed25519, Some(password.to_owned())).unwrap();
+        assert!(pair.sk.is_encrypted(), "encrypted even with an empty password");
         let secret = pair.sk.to_box(None).unwrap().to_string();
         let public = base64::engine::general_purpose::STANDARD.encode(pair.pk.to_box().unwrap().to_string());
         (secret, public)

@@ -78,7 +78,7 @@ url = { version = "2", features = ["serde"] }
 base64 = "0.22"
 # Release signatures for the in-app updater (the minisign format of Tauri's updater): signing in scripts/update-signer,
 # checking in the desktop app.
-minisign = { version = "0.7.9", default-features = false }
+minisign = { version = "0.11", default-features = false }
 minisign-verify = "0.3"
 # The recovery phrase is copied natively so it can be kept out of clipboard history and cloud sync.
 arboard = { version = "3.7.0", default-features = false }

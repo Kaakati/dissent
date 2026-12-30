@@ -328,14 +328,12 @@ jobs:
       - name: Build the built-in Tor
         shell: bash
         run: bash scripts/build-arti.sh ${{ matrix.target }}
-      # On Windows the exe is a GUI program (no console window), as the Tauri app was. With --target, these flags reach
-      # only the target's artifacts, not build scripts.
+      # On Windows the exe is a GUI program (no console window), as the Tauri app was: main.rs sets
+      # `windows_subsystem = "windows"` for release builds. No linker flags here: target RUSTFLAGS also reach the
+      # DLLs some dependencies link for the target, which have no `main` ("unresolved external symbol main").
       - name: Build the app
         shell: bash
         run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup"
-          fi
           cargo build --release -p dissent-desktop-iced --features svt-av1 --target ${{ matrix.target }}
       - name: Package (Windows)
         if: runner.os == 'Windows'
