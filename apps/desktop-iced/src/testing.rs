@@ -369,6 +369,10 @@ mod ui {
     /// The leak check by the OS's own count, not by the app's: after a warm-up fills every bounded cache, 2000 more
     /// navigations across servers, channels, DMs, settings and file pages must leave the process's memory where it
     /// was, give or take allocator noise. A leak of even a few KB per navigation would show as megabytes here.
+    ///
+    /// Each frame's simulator allocates tens of MB that the allocator hands back to the OS only some of the time, so a
+    /// single reading swings between about 80 and 165 MB with no leak at all. The check compares floors instead: the
+    /// lowest reading over the last rounds of each phase, which a leak lifts and that swing does not.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "networked: run with scripts/fwtest.sh, on its own (other tests in the process move its memory)"]
     async fn navigating_two_thousand_times_does_not_grow_process_memory() {
@@ -402,21 +406,24 @@ mod ui {
                 _ => Message::Files(files::Msg::Show(Some(files::Page::Tracker { community: community.clone() }))),
             }
         };
+        // Runs rounds `from..to` and returns the lowest reading taken after each of the last `FLOOR_OVER` of them.
+        const FLOOR_OVER: usize = 60;
         let mut run = async |app: &mut App, from: usize, to: usize| {
+            let mut floor = u64::MAX;
             for round in from..to {
                 send(app, message(round)).await;
                 pump(app, &mut rx).await;
-                let _ = screen(app);
+                drop(screen(app));
+                if round + FLOOR_OVER >= to {
+                    floor = floor.min(process_memory().expect("memory"));
+                }
             }
+            floor
         };
-        run(&mut app, 0, 300).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let before = process_memory().expect("memory");
-        run(&mut app, 300, 2300).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let after = process_memory().expect("memory");
+        let before = run(&mut app, 0, 300).await;
+        let after = run(&mut app, 300, 2300).await;
         let grown = after.saturating_sub(before);
-        eprintln!("process memory: {} MB after warm-up, {} MB after 2000 more navigations (+{} KB)", before >> 20, after >> 20, grown >> 10);
+        eprintln!("process memory floor: {} MB after warm-up, {} MB after 2000 more navigations (+{} KB)", before >> 20, after >> 20, grown >> 10);
         assert!(grown < 16 << 20, "2000 navigations grew the process by {} KB", grown >> 10);
         engine.shutdown().await.expect("shutdown");
     }
