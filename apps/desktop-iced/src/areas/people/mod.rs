@@ -160,6 +160,8 @@ pub enum Msg {
     CancelConfirm,
     // Dialogs.
     ShowProfile { user: String, community: Option<String> },
+    /// The DM panel's mutuals line: open or close the list of mutual friends or servers under it.
+    PanelList(Option<dm_panel::Mutuals>),
     /// The compact profile card beside a member row or a voice participant (`profile-card.tsx`), or none.
     ShowCard(Option<Card>),
     CloseDialog,
@@ -212,6 +214,8 @@ pub struct State {
     /// The person whose DM profile panel shows in the right column (the app sets it from the route and the chat
     /// header's panel toggle); their profile is read like the card's.
     pub panel: Option<String>,
+    /// The list open under the DM panel's mutuals line.
+    pub panel_list: Option<dm_panel::Mutuals>,
 }
 
 impl Default for State {
@@ -236,6 +240,7 @@ impl Default for State {
             hovered: None,
             card: None,
             panel: None,
+            panel_list: None,
         }
     }
 }
@@ -499,6 +504,10 @@ impl State {
             }
             Msg::CancelConfirm => {
                 self.confirm = None;
+                Task::none()
+            }
+            Msg::PanelList(list) => {
+                self.panel_list = list;
                 Task::none()
             }
             Msg::ShowProfile { user, community } => {

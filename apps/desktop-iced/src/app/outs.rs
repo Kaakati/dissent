@@ -64,6 +64,7 @@ impl App {
             return Task::none();
         }
         self.people.panel = peer;
+        self.people.panel_list = None;
         with_cx!(self, cx => self.people.flush(&cx).map(Message::People))
     }
 

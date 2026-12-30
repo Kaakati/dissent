@@ -20,6 +20,35 @@ const RING: f32 = 7.0;
 /// `-mt-14`: how far the avatar reaches up over the banner.
 const OVER: f32 = 56.0;
 
+/// Which list the mutuals line has open under it (`MutualSummary`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mutuals {
+    Friends,
+    Servers,
+}
+
+/// A row of the open list: 32 px, a mark, the name, hover-tinted (`FriendList` / `MutualList`).
+fn list_row<'a>(mark: Element<'a, Msg>, name: &'a str, tail: Option<String>, ink: Ink) -> Element<'a, Msg> {
+    let mut r = row![mark, text(name).size(tokens::FS_SM).font(fonts::MEDIUM).color(ink.text).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
+    if let Some(t) = tail {
+        r = r.push(text(t).size(tokens::FS_META).font(fonts::MONO).color(ink.muted));
+    }
+    container(r).height(32).padding([0.0, tokens::S1]).align_y(Alignment::Center).width(Length::Fill).into()
+}
+
+/// `ServerMark`: a 24 px rounded square with the server's picture, or its initials on its hue.
+fn server_mark<'a>(look: &Look<'a>, id: &'a str, name: &'a str) -> Element<'a, Msg> {
+    use crate::ui::avatar::{hue_color, hue_of, initials};
+    let icon = look.communities.iter().find(|c| c.id == id).and_then(|c| c.icon.as_deref());
+    let pic = icon.and_then(|path| look.images.get(crate::ui::ImageKind::Avatar, std::path::Path::new(path)));
+    let face: Element<'a, Msg> = match pic {
+        Some(h) => iced::widget::image(h.clone()).width(24).height(24).content_fit(iced::ContentFit::Cover).border_radius(6).into(),
+        None => text(initials(name)).size(9).font(fonts::BOLD).color(Color::WHITE).into(),
+    };
+    let fill = hue_color(hue_of(id));
+    container(face).center(24).style(move |_| container::Style { background: Some(Background::Color(fill)), border: border::rounded(6), ..Default::default() }).into()
+}
+
 /// A round 32 px button on the banner: white on 50 % black (`BANNER_BUTTON`).
 fn banner_button<'a>(content: Element<'a, Msg>, msg: Option<Msg>) -> Element<'a, Msg> {
     let b = button(container(content).center(32)).width(32).height(32).padding(0).on_press_maybe(msg).style(|_, s| {
@@ -86,8 +115,17 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
         container(text(format!("{}·{}", view.display_name, short_tag(peer))).size(tokens::FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).color(ink.muted))
             .padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }),
     );
-    // `MutualSummary`: one muted line, the friends' faces and count, a dot, and the servers' count.
-    let part = |s: String| text(s).size(tokens::FS_CAPTION).font(fonts::MEDIUM).color(ink.muted).wrapping(text::Wrapping::None);
+    // `MutualSummary`: one muted line, the friends' faces and count, a dot, and the servers' count. Each count opens
+    // its list under the line; a second click closes it.
+    let open = state.panel_list;
+    let toggle = move |which: Mutuals| Msg::PanelList(if open == Some(which) { None } else { Some(which) });
+    let part = |s: String, msg: Option<Msg>| {
+        let label = text(s).size(tokens::FS_CAPTION).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
+        button(label).padding(0).on_press_maybe(msg).style(move |_, st| button::Style {
+            text_color: if matches!(st, button::Status::Hovered) { ink.text } else { ink.muted },
+            ..Default::default()
+        })
+    };
     let mut social = row![].spacing(tokens::S2).align_y(Alignment::Center).height(24);
     if !view.mutual_friends.is_empty() {
         let n = view.mutual_friends.len();
@@ -96,12 +134,26 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
         )
         .spacing(-4.0);
         social = social
-            .push(row![faces, part(format!("{n} Mutual Friend{}", if n == 1 { "" } else { "s" }))].spacing(6).align_y(Alignment::Center))
+            .push(row![faces, part(format!("{n} Mutual Friend{}", if n == 1 { "" } else { "s" }), Some(toggle(Mutuals::Friends)))].spacing(6).align_y(Alignment::Center))
             .push(text("•").size(tokens::FS_CAPTION).color(p.faint));
     }
     let servers = view.mutual_communities.len();
-    social = social.push(part(format!("{servers} Mutual Server{}", if servers == 1 { "" } else { "s" })));
+    social = social.push(part(format!("{servers} Mutual Server{}", if servers == 1 { "" } else { "s" }), (servers > 0).then(|| toggle(Mutuals::Servers))));
     body = body.push(container(social).padding(iced::Padding { top: tokens::S2, ..iced::Padding::ZERO }));
+    match open {
+        Some(Mutuals::Friends) if !view.mutual_friends.is_empty() => {
+            let rows = view.mutual_friends.iter().map(|f| {
+                let face = avatar(look.images, &f.root_id, &f.display_name, f.avatar.as_deref(), AvatarSize::Sm, None).into();
+                list_row(face, &f.display_name, Some(format!("·{}", f.suffix)), ink)
+            });
+            body = body.push(container(Column::with_children(rows).spacing(2)).padding(iced::Padding { top: tokens::S1, ..iced::Padding::ZERO }));
+        }
+        Some(Mutuals::Servers) if servers > 0 => {
+            let rows = view.mutual_communities.iter().map(|c| list_row(server_mark(&look, &c.id, &c.name), &c.name, None, ink));
+            body = body.push(container(Column::with_children(rows).spacing(2)).padding(iced::Padding { top: tokens::S1, ..iced::Padding::ZERO }));
+        }
+        _ => {}
+    }
     if let Some(since) = view.contact_since_ms.or(view.first_seen_ms) {
         let line = container(Space::new()).width(Length::Fill).height(1).style(move |_| container::Style { background: Some(Background::Color(p.border)), ..Default::default() });
         body = body
@@ -133,7 +185,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
 mod shots {
     use std::sync::Arc;
 
-    use dissent_core::{CommunityRef, ContactEntry, ContactsView, Presence, UserView};
+    use dissent_core::{CommunityRef, ContactEntry, ContactsView, FriendView, Presence, UserView};
 
     use super::*;
     use crate::ui::{ImageCache, Kit};
@@ -159,7 +211,10 @@ mod shots {
             handles: Vec::new(),
             mutual_communities: vec![CommunityRef { id: "bc".into(), name: "Book Club".into() }, CommunityRef { id: "rm".into(), name: "Riverside Makers".into() }],
             hosts_for: Vec::new(),
-            mutual_friends: Vec::new(),
+            mutual_friends: ["Jonas", "Leila"]
+                .iter()
+                .map(|n| FriendView { root_id: format!("{}0000root", n.to_lowercase()), display_name: (*n).into(), suffix: "abcd12".into(), avatar: None, decoration: None })
+                .collect(),
             identity_changed_ms: None,
             key_changed_ms: None,
             verified_ms: None,
@@ -187,10 +242,7 @@ mod shots {
         }
     }
 
-    /// `ref-maya.png`'s right column: the DM profile panel of a contact.
-    #[test]
-    #[ignore = "writes screenshots"]
-    fn dm_panel() {
+    fn state() -> State {
         let mut state = State::default();
         let q = state.profiles.touch(MAYA.to_string(), crate::store::query::Query::default);
         let g = q.begin(handle());
@@ -198,6 +250,39 @@ mod shots {
         let g = state.contacts.begin(handle());
         state.contacts.finish(g, Arc::new(ContactsView { incoming: Vec::new(), outgoing: Vec::new(), contacts: vec![contact()], blocked: Vec::new() }));
         state.panel = Some(MAYA.into());
+        state
+    }
+
+    fn look<'a>(kit: &'a Kit, images: &'a ImageCache) -> Look<'a> {
+        Look { kit, images, conversations: &[], communities: &[], community: None, me: None }
+    }
+
+    #[test]
+    fn the_mutual_counts_open_and_close_their_lists() {
+        let mut state = state();
+        let (kit, images) = (Kit::default(), ImageCache::default());
+        let mut ui = iced_test::simulator(super::dm_panel(&state, look(&kit, &images), MAYA));
+        assert!(ui.find("Book Club").is_err(), "the lists start closed");
+        ui.click("2 Mutual Servers").expect("the servers count");
+        ui.click("2 Mutual Friends").expect("the friends count");
+        let msgs: Vec<Msg> = ui.into_messages().collect();
+        assert!(matches!(msgs.as_slice(), [Msg::PanelList(Some(Mutuals::Servers)), Msg::PanelList(Some(Mutuals::Friends))]), "{msgs:?}");
+        state.panel_list = Some(Mutuals::Servers);
+        let mut ui = iced_test::simulator(super::dm_panel(&state, look(&kit, &images), MAYA));
+        assert!(ui.find("Book Club").is_ok() && ui.find("Riverside Makers").is_ok(), "the servers list");
+        ui.click("2 Mutual Servers").expect("the servers count again");
+        assert!(matches!(ui.into_messages().collect::<Vec<_>>().as_slice(), [Msg::PanelList(None)]), "a second click closes it");
+        state.panel_list = Some(Mutuals::Friends);
+        let mut ui = iced_test::simulator(super::dm_panel(&state, look(&kit, &images), MAYA));
+        assert!(ui.find("Leila").is_ok(), "the friends list");
+    }
+
+    /// `ref-maya.png`'s right column: the DM profile panel of a contact, its servers list open.
+    #[test]
+    #[ignore = "writes screenshots"]
+    fn dm_panel() {
+        let mut state = state();
+        state.panel_list = Some(Mutuals::Servers);
         let (kit, images) = (Kit::default(), ImageCache::default());
         let look = Look { kit: &kit, images: &images, conversations: &[], communities: &[], community: None, me: None };
         let settings = iced_test::core::Settings {
