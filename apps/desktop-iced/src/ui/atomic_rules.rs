@@ -9,11 +9,9 @@
 //! 3. Colours: no literal colour (`Color::from_rgb*`, `Color { .. }`, `Color::WHITE`/`BLACK`) outside
 //!    `ui/palette.rs` and `ui/tokens.rs`.
 //!
-//! Rules 2 and 3 hold today's offenders in the allowlist files under `ui/atomic_allowlist/` (one per area, so moving
-//! areas in parallel touches different files). A line is `<rule> <path> <count>`. The test fails when a file's count
-//! differs from its line in either direction, when a file not listed has any, and when a listed file has none: the
-//! list can only shrink. Lines below a file's first `#[cfg(test)]`, comment lines, and `tests.rs`/`shots.rs` files are
-//! not counted.
+//! Rules 2 and 3 are strict: any hit fails the test. There is no allowlist; a missing look is a new variant of an atom
+//! or molecule, or a new palette token. Lines below a file's first `#[cfg(test)]`, comment lines, and
+//! `tests.rs`/`shots.rs` files are not counted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -192,51 +190,6 @@ enum Rule {
     Colour,
 }
 
-impl Rule {
-    fn name(self) -> &'static str {
-        match self {
-            Rule::Raw => "raw",
-            Rule::Colour => "colour",
-        }
-    }
-}
-
-/// The allowlist file a source file's lines live in: `areas-chat` for `areas/chat/...`, else the first directory
-/// (`views`, `ui`, ...), or `root` for a file directly in `src/`.
-fn group(path: &str) -> String {
-    let parts: Vec<&str> = path.split('/').collect();
-    match parts.as_slice() {
-        ["areas", area, _, ..] => format!("areas-{area}"),
-        [dir, _, ..] => dir.to_string(),
-        _ => "root".into(),
-    }
-}
-
-fn allow_dir() -> PathBuf {
-    src().join("ui/atomic_allowlist")
-}
-
-/// (rule, path) -> count, from every allowlist file. Lines starting with `#` are comments.
-fn allowlist() -> BTreeMap<(Rule, String), usize> {
-    let mut map = BTreeMap::new();
-    for entry in std::fs::read_dir(allow_dir()).expect("ui/atomic_allowlist").flatten() {
-        let file = entry.path();
-        let text = std::fs::read_to_string(&file).expect("read allowlist");
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            let [rule, path, n] = f.as_slice() else { panic!("{}: bad line {line:?}", file.display()) };
-            let rule = match *rule {
-                "raw" => Rule::Raw,
-                "colour" => Rule::Colour,
-                other => panic!("{}: unknown rule {other:?}", file.display()),
-            };
-            let stem = file.file_stem().unwrap().to_string_lossy().to_string();
-            assert_eq!(group(path), stem, "{path} belongs in {}.txt", group(path));
-            map.insert((rule, path.to_string()), n.parse().unwrap_or_else(|_| panic!("{line:?}: bad count")));
-        }
-    }
-    map
-}
 
 /// Today's counts of rules 2 and 3, per file with any.
 fn counts() -> BTreeMap<(Rule, String), usize> {
@@ -259,15 +212,6 @@ fn counts() -> BTreeMap<(Rule, String), usize> {
         }
     }
     map
-}
-
-/// The allowlist files as they should read for today's counts.
-fn regenerated(counts: &BTreeMap<(Rule, String), usize>) -> BTreeMap<String, String> {
-    let mut files: BTreeMap<String, String> = BTreeMap::new();
-    for ((rule, path), n) in counts {
-        files.entry(group(path)).or_default().push_str(&format!("{} {path} {n}\n", rule.name()));
-    }
-    files
 }
 
 #[test]
@@ -298,25 +242,14 @@ fn each_level_uses_only_the_levels_below_it() {
 
 #[test]
 fn pages_use_atoms_and_colours_come_from_the_palette() {
-    let now = counts();
-    let allowed = allowlist();
-    let mut bad = Vec::new();
-    for (key, n) in &now {
-        match allowed.get(key) {
-            None => bad.push(format!("{} {}: {n} new (use an atom or molecule, or a palette colour)", key.0.name(), key.1)),
-            Some(a) if n > a => bad.push(format!("{} {}: {n}, more than the {a} allowed", key.0.name(), key.1)),
-            Some(a) if n < a => bad.push(format!("{} {}: {n} now, lower its line from {a} to {n}", key.0.name(), key.1)),
-            Some(_) => {}
-        }
-    }
-    for key in allowed.keys().filter(|k| !now.contains_key(*k)) {
-        bad.push(format!("{} {}: none left, remove its line", key.0.name(), key.1));
-    }
-    if !bad.is_empty() {
-        let files = regenerated(&now);
-        let listing: String = files.iter().map(|(f, body)| format!("--- ui/atomic_allowlist/{f}.txt\n{body}")).collect();
-        panic!("the atomic allowlist is out of date:\n{}\n\nToday's counts, by file:\n{listing}", bad.join("\n"));
-    }
+    let bad: Vec<String> = counts()
+        .iter()
+        .map(|((rule, path), n)| match rule {
+            Rule::Raw => format!("{path}: {n} raw widget(s): use an atom or molecule, or add a variant to one"),
+            Rule::Colour => format!("{path}: {n} literal colour(s): use or add a token in ui/palette.rs"),
+        })
+        .collect();
+    assert!(bad.is_empty(), "Atomic Design rules broken (docs/design/21-atomic-ui.md):\n{}", bad.join("\n"));
 }
 
 #[test]
@@ -336,22 +269,4 @@ fn the_counter_skips_identifiers_comments_and_tests() {
     assert_eq!(count("use crate::ui::atoms::{btn, checkbox, slider as s};\ncheckbox(a);\nslider(b);\n", &["checkbox(", "slider("]), 1);
     assert_eq!(count("use crate::ui::{atoms::{self, checkbox}, tokens};\ncheckbox(a);\n", &["checkbox("]), 0);
     assert_eq!(count("use iced::widget::checkbox;\ncheckbox(a);\niced::widget::checkbox(b);\n", &["checkbox("]), 2);
-    assert_eq!(group("areas/chat/view.rs"), "areas-chat");
-    assert_eq!(group("views/parts.rs"), "views");
-    assert_eq!(group("desktop.rs"), "root");
-}
-
-/// Writes the allowlist files for today's counts (only for setting the list up or after a large move).
-#[test]
-#[ignore = "rewrites ui/atomic_allowlist: cargo test -p dissent-desktop-iced --lib write_atomic_allowlist -- --ignored"]
-fn write_atomic_allowlist() {
-    let dir = allow_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    for old in std::fs::read_dir(&dir).unwrap().flatten() {
-        std::fs::remove_file(old.path()).unwrap();
-    }
-    for (file, body) in regenerated(&counts()) {
-        let head = "# Atomic Design allowlist (docs/design/21-atomic-ui.md): `<rule> <path> <count>`, today's offenders only.\n# Lower a count as a file moves to atoms and molecules; remove the line at zero. Never raise one.\n";
-        std::fs::write(dir.join(format!("{file}.txt")), format!("{head}{body}")).unwrap();
-    }
 }
