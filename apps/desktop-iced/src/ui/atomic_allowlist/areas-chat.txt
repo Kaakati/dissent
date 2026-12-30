@@ -1,0 +1,7 @@
+# Atomic Design allowlist (docs/design/21-atomic-ui.md): `<rule> <path> <count>`, today's offenders only.
+# Lower a count as a file moves to atoms and molecules; remove the line at zero. Never raise one.
+raw areas/chat/attachments.rs 25
+raw areas/chat/rich.rs 12
+raw areas/chat/view.rs 62
+colour areas/chat/attachments.rs 12
+colour areas/chat/view.rs 9

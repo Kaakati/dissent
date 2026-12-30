@@ -254,6 +254,36 @@ pub fn contrast(a: Color, b: Color) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// The ink of initials and marks drawn on a hue fill ([`hue_color`]) or a danger dot: white in both modes.
+pub const ON_HUE: Color = Color::WHITE;
+
+/// `oklch(48% 0.14 hue)`, the fallback fill of avatars and server tiles, in sRGB.
+pub fn hue_color(hue: u32) -> Color {
+    oklch(0.48, 0.14, hue as f32)
+}
+
+/// An OKLCH colour in sRGB, clamped into gamut.
+pub fn oklch(l: f32, c: f32, h_deg: f32) -> Color {
+    let h = h_deg.to_radians();
+    let (a, b) = (c * h.cos(), c * h.sin());
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    let r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
+    let g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3;
+    let bl = -0.004_196_086_3 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
+    let gamma = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        if x <= 0.003_130_8 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    Color::from_rgb(gamma(r), gamma(g), gamma(bl))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

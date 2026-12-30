@@ -49,6 +49,8 @@ pub const TOAST_W: f32 = 360.0;
 pub const ICON_SM: f32 = 16.0;
 pub const ICON: f32 = 20.0;
 pub const ICON_LG: f32 = 24.0;
+/// An empty state's mark.
+pub const ICON_XL: f32 = 40.0;
 
 // Radii (`--r-*`): 4, 8 (the default `--radius`), 6, pill.
 pub const R1: f32 = 4.0;

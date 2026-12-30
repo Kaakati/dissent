@@ -155,6 +155,12 @@ pub mod input {
         style(Palette::of(theme), status)
     }
 
+    /// The header search (`.search`): the field on the rail colour with a 1 px border edge that stays while focused.
+    pub fn search(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        Style { background: Background::Color(p.rail), border: Border { color: p.border, width: 1.0, radius: R2.into() }, ..style(p, status) }
+    }
+
     /// The same field for iced's multi-line `text_editor` (the composer, descriptions).
     pub fn editor(theme: &Theme, status: iced::widget::text_editor::Status) -> iced::widget::text_editor::Style {
         use iced::widget::text_editor::Status as E;
@@ -310,6 +316,21 @@ pub mod slider {
 
     pub fn default(theme: &Theme, status: Status) -> Style {
         style(Palette::of(theme), status)
+    }
+}
+
+pub mod progress {
+    use iced::widget::progress_bar::Style;
+
+    use super::*;
+
+    /// The thin bar: rail track, accent fill, 3 px corners.
+    pub fn style(p: &Palette) -> Style {
+        Style { background: Background::Color(p.rail), bar: Background::Color(p.accent), border: border::rounded(3.0) }
+    }
+
+    pub fn default(theme: &Theme) -> Style {
+        style(Palette::of(theme))
     }
 }
 

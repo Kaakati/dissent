@@ -1,19 +1,18 @@
-//! A page showing every part of the kit, driven in `iced_test`'s headless simulator: the tests open and close a
-//! dialog, a context menu with a submenu, and a popover the way a user would. `screenshots` (ignored) renders the page
-//! in both modes to PNGs in `$DISSENT_UI_SHOTS`.
+//! The atomic gallery: every atom and molecule of the kit on one page, with the generic organisms (dialog, confirm,
+//! context menu, popover, toasts, header bar, card) live on it. The tests drive it in `iced_test`'s headless simulator
+//! the way a user would; `screenshots` (ignored) renders it in both modes to `target/ui-shots/atomic/` (or
+//! `$DISSENT_UI_SHOTS`). Add each new atom or molecule here (`docs/design/21-atomic-ui.md`).
 
-use iced::widget::{button, checkbox, column, container, radio, row, slider, text, text_input, toggler, Space};
+use iced::widget::{button, column, container, row, text, text_editor, Space};
 use iced::{keyboard, mouse, Alignment, Element, Event, Length, Point, Size};
 use iced_test::simulator::Simulator;
 
-use super::avatar::{Avatar, AvatarSize};
+use super::atoms::{self, Avatar, AvatarSize, ButtonKind, Pill, Presence, TipPosition};
 use super::icons::Icon;
-use super::menu::{self, Entry, Item, Menu, MenuMsg, Outcome};
-use super::modal::{self, Confirm, Layer};
-use super::popover::{self, TipPosition};
-use super::toast::{ToastKind, ToastMsg, Toasts};
-use super::{fonts, palette, pill, scroll, separator, style, tokens, Kit, Mode, Pill, Placement};
-use dissent_core::Presence;
+use super::molecules::{self, CalloutKind, Help, Mark, MenuRow, ToastKind};
+use super::organisms::{self, menu, Confirm, Entry, Item, Layer, Menu, MenuMsg, Outcome, ToastMsg, Toasts};
+use super::templates;
+use super::{fonts, palette, style, tokens, Kit, Mode, Placement};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Act {
@@ -39,6 +38,8 @@ enum Msg {
     Radio(u8),
     Slide(f32),
     Input(String),
+    Edit(text_editor::Action),
+    Noop,
 }
 
 struct Gallery {
@@ -53,6 +54,7 @@ struct Gallery {
     radio: Option<u8>,
     slide: f32,
     input: String,
+    notes: text_editor::Content,
     picked: Vec<Act>,
     picture: iced::widget::image::Handle,
 }
@@ -102,6 +104,7 @@ impl Gallery {
             radio: Some(1),
             slide: 60.0,
             input: String::new(),
+            notes: text_editor::Content::with_text("A text area: three rows, 16 px text."),
             picked: Vec::new(),
             picture: iced::widget::image::Handle::from_rgba(64, 64, rgba),
         }
@@ -141,55 +144,70 @@ impl Gallery {
             Msg::Radio(v) => self.radio = Some(v),
             Msg::Slide(v) => self.slide = v,
             Msg::Input(v) => self.input = v,
+            Msg::Edit(a) => self.notes.perform(a),
+            Msg::Noop => {}
         }
     }
 
     fn view(&self) -> Element<'_, Msg> {
         let icons = &self.kit.icons;
-        let label = |s: &'static str| text(s).size(tokens::FS_SM).font(fonts::SEMIBOLD);
+        let caption = |s: &str| atoms::overline(s);
+
+        // ---- Atoms ----
         let buttons = row![
-            button(label("Primary")).padding([10.0, 20.0]).on_press(Msg::OpenDialog).style(style::button::primary),
-            button(label("Secondary")).padding([10.0, 20.0]).on_press(Msg::OpenDialog).style(style::button::secondary),
-            button(label("Outline")).padding([10.0, 20.0]).on_press(Msg::OpenDialog).style(style::button::outline),
-            button(label("Ghost")).padding([10.0, 20.0]).on_press(Msg::OpenDialog).style(style::button::ghost),
-            button(label("Leave")).padding([10.0, 20.0]).on_press(Msg::AskLeave).style(style::button::danger),
-            button(label("Disabled")).padding([10.0, 20.0]).style(style::button::primary),
-            button(label("A link")).padding(0).on_press(Msg::OpenDialog).style(style::button::link),
-            popover::tip(
-                button(icons.themed(Icon::Settings, 20.0, |p| p.muted)).padding(6).on_press(Msg::OpenDialog).style(style::button::icon),
-                "Settings",
-                TipPosition::Bottom,
-            ),
+            atoms::btn("Primary", Some(Msg::OpenDialog), ButtonKind::Primary),
+            atoms::btn("Secondary", Some(Msg::OpenDialog), ButtonKind::Secondary),
+            atoms::btn("Outline", Some(Msg::OpenDialog), ButtonKind::Outline),
+            atoms::btn("Ghost", Some(Msg::OpenDialog), ButtonKind::Ghost),
+            atoms::btn("Leave", Some(Msg::AskLeave), ButtonKind::Danger),
+            atoms::btn("Disabled", None, ButtonKind::Primary),
+            atoms::btn("A link", Some(Msg::OpenDialog), ButtonKind::Link).padding(0),
+            atoms::btn_icon(icons, Icon::Copy, "With icon", Some(Msg::Noop), ButtonKind::Outline),
+            atoms::tip(atoms::icon_button(icons, Icon::Settings, Some(Msg::OpenDialog), ButtonKind::Icon), "Settings", TipPosition::Bottom),
+            atoms::icon_button(icons, Icon::Plus, Some(Msg::Noop), ButtonKind::Ghost),
         ]
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
 
-        let tabs = row![
+        let pills = row![
             button(text("Online").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([8.0, 12.0]).on_press(Msg::Radio(0)).style(style::button::tab(true)),
-            button(row![text("Pending").size(tokens::FS_UI).font(fonts::MEDIUM), pill("3", Pill::Accent)].spacing(tokens::S2).align_y(Alignment::Center))
+            button(row![text("Pending").size(tokens::FS_UI).font(fonts::MEDIUM), atoms::pill("3", Pill::Accent)].spacing(tokens::S2).align_y(Alignment::Center))
                 .padding([8.0, 12.0])
                 .on_press(Msg::Radio(1))
                 .style(style::button::tab(false)),
-            button(text("Blocked").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([8.0, 12.0]).on_press(Msg::Radio(2)).style(style::button::tab(false)),
             Space::new().width(tokens::S4),
-            pill("12", Pill::Count),
-            pill("Verified", Pill::Success),
-            pill("Relay host", Pill::Neutral),
-            pill("Pending", Pill::Warn),
-            pill("Muted", Pill::Danger),
+            atoms::pill("12", Pill::Count),
+            atoms::pill("Verified", Pill::Success),
+            atoms::pill("Relay host", Pill::Neutral),
+            atoms::pill("Pending", Pill::Warn),
+            atoms::pill("Muted", Pill::Danger),
+            atoms::pill("New", Pill::AccentTint),
         ]
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
 
         let controls = row![
-            text_input("Message #general", &self.input).on_input(Msg::Input).padding([10.0, 12.0]).size(tokens::FS_UI).width(280).style(style::input::default).id("base-input"),
-            toggler(self.switch).on_toggle(Msg::Switch).size(20.0).style(style::toggle::default),
-            checkbox(self.check).label("Strip photo details").on_toggle(Msg::Check).size(16).style(style::checkbox::default),
-            radio("Everyone", 0u8, self.radio, Msg::Radio).size(16).style(style::radio::default),
-            radio("Friends", 1u8, self.radio, Msg::Radio).size(16).style(style::radio::default),
-            container(slider(0.0..=100.0, self.slide, Msg::Slide).style(style::slider::default)).width(160),
+            atoms::input("Message #general", &self.input).on_input(Msg::Input).width(280).id("base-input"),
+            atoms::toggle(self.switch).on_toggle(Msg::Switch),
+            atoms::checkbox(self.check).label("Strip photo details").on_toggle(Msg::Check),
+            atoms::field_checkbox(!self.check).on_toggle(|v| Msg::Check(!v)),
+            atoms::radio("Everyone", 0u8, self.radio, Msg::Radio),
+            atoms::radio("Friends", 1u8, self.radio, Msg::Radio),
+            container(atoms::slider(0.0..=100.0, self.slide, Msg::Slide)).width(140),
+            container(atoms::progress(self.slide / 100.0)).width(120),
         ]
         .spacing(tokens::S4)
+        .align_y(Alignment::Center);
+
+        let type_scale = row![
+            atoms::title("Title"),
+            atoms::heading("Heading"),
+            atoms::body("Body text"),
+            atoms::muted("Muted text"),
+            atoms::overline("Overline"),
+            atoms::mono("mono 0x1f"),
+        ]
+        .spacing(tokens::S5)
         .align_y(Alignment::Center);
 
         let avatars = row![
@@ -200,50 +218,100 @@ impl Gallery {
             Avatar::new("eve", "Eve Online").size(AvatarSize::Lg).picture(Some(&self.picture)).presence(Some(Presence::Offline)),
             Avatar::new("frank", "Frank Ocean").size(AvatarSize::Xl).presence(Some(Presence::Online)).speaking(true),
             Avatar::new("gina", "Gina").size(AvatarSize::Xl).picture(Some(&self.picture)),
+            row([Presence::Online, Presence::Idle, Presence::Dnd, Presence::Offline].map(|p| atoms::presence_dot(p, 10.0, 3.0, None))).spacing(tokens::S2),
         ]
         .spacing(tokens::S4)
         .align_y(Alignment::Center);
 
         let glyphs = row(Icon::ALL.iter().take(36).map(|i| icons.themed(*i, 20.0, |p| p.text).into())).spacing(tokens::S2);
+        let area = container(atoms::text_area(&self.notes).on_action(Msg::Edit)).width(420);
 
-        let target = container(text("Right-click me for the server menu").size(tokens::FS_UI).style(style::text::body))
+        // ---- Molecules ----
+        let fields = row![
+            container(molecules::form_field("Channel name", atoms::input("general", ""), Help::Hint("Lowercase, no spaces."))).width(260),
+            container(molecules::form_field("Invite code", atoms::input("", "dsu1-bad"), Help::Error("That code has expired."))).width(260),
+            molecules::search_field(icons, "Search", "", |_| Msg::Noop),
+        ]
+        .spacing(tokens::S4)
+        .align_y(Alignment::Start);
+        let notes = row![
+            container(molecules::callout(icons, CalloutKind::Info, "Your recovery phrase never leaves this device.")).width(360),
+            container(molecules::callout(icons, CalloutKind::Warn, "Anyone with this phrase can take over the account.")).width(360),
+        ]
+        .spacing(tokens::S4);
+        let copy = container(molecules::copy_field(icons, "dissent://invite/abc123", Msg::Noop)).width(480);
+        let heads = column![
+            molecules::section_header("Text channels", false, Some(atoms::icon_button(icons, Icon::Plus, Some(Msg::Noop), ButtonKind::Ghost).into())),
+            molecules::section_header("Direct Messages", true, None),
+        ]
+        .width(260);
+        let base_row = MenuRow { label: "Copy Message Link", sub: None, icon: Some(Icon::Link), presence: None, danger: false, disabled: false, highlighted: false, submenu: false, mark: Mark::None };
+        let menu_rows = organisms::popover::card(
+            column![
+                molecules::menu_header("Menu rows"),
+                base_row.view(icons, Msg::Noop, Msg::Noop),
+                MenuRow { label: "Highlighted Row", highlighted: true, icon: Some(Icon::Check), ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+                MenuRow { label: "Status", sub: Some("Online"), icon: None, presence: Some(Presence::Online), submenu: true, ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+                molecules::menu_separator(),
+                MenuRow { label: "Show Pictures", icon: None, mark: Mark::Check(true), ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+                MenuRow { label: "Compact Mode", icon: None, mark: Mark::Radio(true), ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+                MenuRow { label: "Delete Message", icon: Some(Icon::Trash2), danger: true, ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+                MenuRow { label: "Pin (no rights)", icon: Some(Icon::Pin), disabled: true, ..base_row }.view(icons, Msg::Noop, Msg::Noop),
+            ]
+            .width(tokens::MENU_W - 2.0 * tokens::S3),
+        );
+        let cards = column![
+            molecules::toast_card(icons, ToastKind::Info, "Saved to Downloads", vec![("Open", Msg::Noop)]),
+            molecules::toast_card(icons, ToastKind::Error, "Upload failed", vec![]),
+            molecules::empty_state(icons, Icon::MessageSquare, "No messages yet", "Say hello to start the conversation."),
+        ]
+        .spacing(tokens::S2)
+        .width(360);
+
+        // ---- Organisms ----
+        let target = container(atoms::body("Right-click me for the server menu"))
             .padding(tokens::S4)
             .width(Length::Fill)
             .style(style::container::card);
         let context = menu::context(target, self.menu.as_ref(), icons, Msg::OpenMenu, Msg::Menu);
-
-        let pinned = popover::popover(
-            button(row![icons.themed(Icon::Pin, 16.0, |p| p.text), text("Pinned").size(tokens::FS_UI).font(fonts::MEDIUM)].spacing(6).align_y(Alignment::Center))
-                .padding([8.0, 12.0])
-                .on_press(Msg::Popover(!self.popover))
-                .style(style::button::secondary),
+        let pinned = organisms::popover(
+            atoms::btn_icon(icons, Icon::Pin, "Pinned", Some(Msg::Popover(!self.popover)), ButtonKind::Secondary),
             self.popover.then(|| {
-                popover::card(column![
-                    text("Pinned messages").size(tokens::FS_UI).font(fonts::BOLD).style(style::text::strong),
-                    text("Meeting moved to Thursday").size(tokens::FS_SM).style(style::text::muted),
-                ]
-                .spacing(tokens::S1)
-                .width(240))
+                organisms::popover::card(column![atoms::body("Pinned messages").font(fonts::BOLD).style(style::text::strong), atoms::muted("Meeting moved to Thursday"),].spacing(tokens::S1).width(240))
             }),
             Placement::BELOW,
             Msg::Popover(false),
         );
+        let bar = container(organisms::header_bar(atoms::heading("Header bar").into(), Some(atoms::icon_button(icons, Icon::Search, Some(Msg::Noop), ButtonKind::Icon).into())))
+            .style(style::container::card);
+        let card = organisms::card(atoms::muted("A card: panel fill, border, 16 px padding."));
 
         let page = column![
-            text("Dissent UI kit").size(tokens::FS_TITLE).font(fonts::BOLD).style(style::text::strong),
-            text("Buttons, inputs, switches and pills from components/ui").size(tokens::FS_SM).style(style::text::muted),
+            atoms::title("Dissent UI kit"),
+            atoms::muted("Atoms, molecules and organisms (docs/design/21-atomic-ui.md)"),
             buttons,
-            tabs,
+            row![context, pinned].spacing(tokens::S4).align_y(Alignment::Center),
+            caption("Atoms"),
+            pills,
             controls,
-            separator(),
+            type_scale,
+            atoms::separator(),
             avatars,
             glyphs,
-            row![context, pinned].spacing(tokens::S4).align_y(Alignment::Center),
+            area,
+            caption("Molecules"),
+            fields,
+            notes,
+            copy,
+            row![heads, menu_rows, cards].spacing(tokens::S6).align_y(Alignment::Start),
+            caption("Organisms"),
+            bar,
+            card,
         ]
         .spacing(tokens::S5)
         .padding(tokens::S6);
 
-        let app = container(scroll(page).height(Length::Fill)).width(Length::Fill).height(Length::Fill).style(|theme| {
+        let app = container(atoms::scroll(page).height(Length::Fill)).width(Length::Fill).height(Length::Fill).style(|theme| {
             let p = palette::Palette::of(theme);
             style::container::surface(p, p.chat)
         });
@@ -251,27 +319,34 @@ impl Gallery {
 
         let mut layers = Vec::new();
         if self.dialog {
-            let content = modal::dialog("Create Channel")
+            let content = organisms::dialog("Create Channel")
                 .description("Text channels hold messages; voice channels hold calls.")
                 .close(icons, Msg::CloseDialog)
-                .push(text_input("new-channel", &self.input).on_input(Msg::Input).padding([10.0, 12.0]).style(style::input::default).id("dialog-a"))
-                .push(text_input("topic", &self.input).on_input(Msg::Input).padding([10.0, 12.0]).style(style::input::default).id("dialog-b"))
-                .action(button(label("Cancel")).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::ghost))
-                .action(button(label("Create Channel")).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::primary));
+                .push(atoms::input("new-channel", &self.input).on_input(Msg::Input).id("dialog-a"))
+                .push(atoms::input("topic", &self.input).on_input(Msg::Input).id("dialog-b"))
+                .action(atoms::btn("Cancel", Some(Msg::CloseDialog), ButtonKind::Ghost))
+                .action(atoms::btn("Create Channel", Some(Msg::CloseDialog), ButtonKind::Primary));
             layers.push(Layer::new(content, Some(Msg::CloseDialog)));
         }
         if let Some(confirm) = &self.confirm {
             layers.push(confirm.layer(Msg::Confirmed, Msg::CancelConfirm));
         }
-        modal::host(app, layers)
+        templates::host(app, layers)
     }
 }
 
 const SIZE: Size = Size { width: 1100.0, height: 720.0 };
 
 fn sim(g: &Gallery) -> Simulator<'_, Msg> {
+    sim_at(g, SIZE)
+}
+
+/// The whole page at once, for the screenshot.
+const TALL: Size = Size { width: 1100.0, height: 1900.0 };
+
+fn sim_at(g: &Gallery, size: Size) -> Simulator<'_, Msg> {
     let settings = iced::Settings { fonts: fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(), default_font: fonts::SANS, ..Default::default() };
-    Simulator::with_size(settings, SIZE, g.view())
+    Simulator::with_size(settings, size, g.view())
 }
 
 /// Runs `act` on a fresh simulator of the current view, then applies the messages it produced.
@@ -449,19 +524,22 @@ async fn toasts_show_and_their_actions_reach_the_app() {
     assert!(!shows(&g, "Channel moved") && shows(&g, "Could not reach the relay"));
 }
 
-/// Renders the gallery, in both modes and with each overlay open, to PNGs in `$DISSENT_UI_SHOTS`.
+/// Renders the gallery, in both modes and with each overlay open, to PNGs in `target/ui-shots/atomic/` (or
+/// `$DISSENT_UI_SHOTS`): `atoms-<mode>` is the whole page, the others the window with an overlay open.
 #[tokio::test]
-#[ignore = "writes screenshots: DISSENT_UI_SHOTS=<dir> cargo test -p dissent-desktop-iced screenshots -- --ignored"]
+#[ignore = "writes screenshots: cargo test -p dissent-desktop-iced --lib gallery::screenshots -- --ignored"]
 async fn screenshots() {
-    let Ok(dir) = std::env::var("DISSENT_UI_SHOTS") else { return };
-    let dir = std::path::PathBuf::from(dir);
+    let dir = std::env::var("DISSENT_UI_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/atomic"));
+    std::fs::create_dir_all(&dir).expect("shot dir");
     for mode in [Mode::Dark, Mode::Light] {
         let name = |s: &str| dir.join(format!("{s}-{mode:?}").to_lowercase());
         let mut g = Gallery::new(mode);
         let _ = g.toasts.push(ToastKind::Info, "Channel moved to Voice", vec![("Undo".into(), Act::Undo)]);
         let _ = g.toasts.push(ToastKind::Error, "Could not reach the relay", vec![]);
         let theme = g.kit.theme.clone();
-        let shot = |g: &Gallery, file: std::path::PathBuf, cursor: Option<Point>| {
+        let shot = |g: &Gallery, file: std::path::PathBuf, size: Size| {
             // The simulator names the file `<stem>-<renderer>.png` and never overwrites one that differs.
             let stem = file.file_name().unwrap().to_string_lossy().to_string();
             for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -470,13 +548,10 @@ async fn screenshots() {
                     let _ = std::fs::remove_file(old.path());
                 }
             }
-            let mut ui = sim(g);
-            if let Some(c) = cursor {
-                ui.point_at(c);
-            }
+            let mut ui = sim_at(g, size);
             ui.snapshot(&theme).expect("snapshot").matches_image(&file).expect("png written");
         };
-        shot(&g, name("kit"), None);
+        shot(&g, name("atoms"), TALL);
 
         let at = center_of(&g, "Right-click me for the server menu");
         step(&mut g, |ui| {
@@ -488,17 +563,17 @@ async fn screenshots() {
             ui.tap_key(key(keyboard::key::Named::ArrowDown));
             ui.tap_key(key(keyboard::key::Named::ArrowRight));
         });
-        shot(&g, name("menu"), None);
+        shot(&g, name("menu"), SIZE);
         g.menu = None;
 
         g.popover = true;
-        shot(&g, name("popover"), None);
+        shot(&g, name("popover"), SIZE);
         g.popover = false;
 
         g.dialog = true;
-        shot(&g, name("dialog"), None);
+        shot(&g, name("dialog"), SIZE);
         g.dialog = false;
         g.update(Msg::AskLeave);
-        shot(&g, name("confirm"), None);
+        shot(&g, name("confirm"), SIZE);
     }
 }

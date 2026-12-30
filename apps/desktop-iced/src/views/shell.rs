@@ -16,7 +16,7 @@ use dissent_core::{CommunityId, CommunityView, Notify, ServerPrefs, Status, MUTE
 use dissent_ui_model::people::{self as rules, StatusChoice};
 use dissent_ui_model::unread::channel_key;
 use iced::keyboard::{self, key::Named, Key};
-use iced::{Element, Length, Subscription, Task, Vector};
+use iced::{Element, Subscription, Task, Vector};
 
 use super::parts;
 use super::snapshot::{self, Snapshot};
@@ -632,11 +632,7 @@ impl State {
         let panel_h = parts::panel_height(strip && in_call, call_bar.is_some());
         let sidebar = parts::sidebar_frame(parts::sidebar_body(self, around, kit).map(wrap), panel_h);
         let panel = parts::floating_panel(parts::user_panel(self, around, kit, strip, call_bar, wrap));
-        let mut frame = iced::widget::row![rail, sidebar, iced::widget::container(pane).width(Length::Fill).height(Length::Fill)];
-        if let Some(r) = right {
-            frame = frame.push(r);
-        }
-        let base: Element<'a, M> = iced::widget::stack![frame.height(Length::Fill), panel].into();
+        let base = crate::ui::templates::app_shell(rail, sidebar, pane, right, panel);
         match &self.confirm {
             Some(c) => modal::host(base, vec![map_layer(c.layer(Msg::Confirmed, Msg::CancelConfirm), wrap)]),
             None => base,

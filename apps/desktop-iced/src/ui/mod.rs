@@ -1,4 +1,14 @@
-//! The shared UI kit: the web UI's look (`ui-next/src/index.css`, `components/ui/*.tsx`) in Iced.
+//! The shared UI kit: the web UI's look (`ui-next/src/index.css`, `components/ui/*.tsx`) in Iced, in Atomic Design's
+//! levels (`docs/design/21-atomic-ui.md`):
+//!
+//! - foundations: [`tokens`] (sizes), [`palette`] (colours), [`fonts`], [`icons`], [`style`] (the style functions);
+//! - [`atoms`]: buttons, inputs, controls, pills, avatars, text styles, tooltips; plain values only;
+//! - [`molecules`]: atoms with one job (form field, copy field, callout, menu row, toast card, section header);
+//! - [`organisms`]: sections (dialog, menu, popover, toast stack, header bar, right column, card);
+//! - [`templates`]: layout skeletons (the app shell, the overlay host).
+//!
+//! The older module paths below ([`modal`], [`menu`], [`popover`], [`toast`], [`avatar`]) are deprecated re-exports
+//! kept while areas move over. `atomic_rules` (a test) enforces which level may use which.
 //!
 //! - [`palette`]: dark and light [`Palette`]s and the iced [`Theme`] built from them; [`tokens`]: sizes.
 //! - [`style`]: style functions for buttons, inputs, switches, checkboxes, radios, sliders, tabs, pills, scrollbars,
@@ -13,6 +23,7 @@
 //! and toasts live in the app's state like any other slice.
 
 pub mod anchored;
+pub mod atoms;
 pub mod avatar;
 pub mod fonts;
 pub mod icons;
@@ -21,29 +32,37 @@ pub mod layer;
 pub mod limits;
 pub mod menu;
 pub mod modal;
+pub mod molecules;
+pub mod organisms;
 pub mod palette;
 pub mod popover;
 pub mod qr;
 pub mod style;
+pub mod templates;
 pub mod toast;
 pub mod tokens;
 
 #[cfg(test)]
+mod atomic_rules;
+#[cfg(test)]
 mod gallery;
 
-use iced::widget::{container, rule, scrollable, text, Scrollable};
-use iced::{Element, Theme};
+use iced::Theme;
 
 pub use anchored::{Align, Placement, Side};
-pub use avatar::{Avatar, AvatarSize};
+pub use atoms::{Avatar, AvatarSize};
 pub use icons::{Icon, Icons};
 pub use images::{ImageCache, ImageKind};
-pub use menu::{Entry, Item, Menu, MenuMsg, Outcome};
-pub use modal::{Confirm, Dialog, Layer};
+pub use organisms::{Confirm, Dialog, Entry, Item, Layer, Menu, MenuMsg, Outcome};
 pub use palette::{Mode, Palette};
 pub use qr::Qr;
+pub use molecules::ToastKind;
+pub use organisms::{ToastMsg, Toasts};
 pub use style::container::Pill;
-pub use toast::{ToastKind, ToastMsg, Toasts};
+
+/// Deprecated paths of moved atoms and organisms (`ui::pill`, `ui::separator`, `ui::scroll`, `ui::right_column`).
+pub use atoms::{pill, scroll, separator};
+pub use organisms::right_column;
 
 /// `s` cut with "…" to about `max` px at `size` (Iced's text has no ellipsis; about 0.54 em a glyph in the UI font).
 pub fn ellipsize(s: &str, size: f32, max: f32) -> String {
@@ -86,44 +105,4 @@ impl Default for Kit {
     fn default() -> Self {
         Self::new(Mode::Dark)
     }
-}
-
-/// A 1 px horizontal separator in the border colour.
-pub fn separator<'a, M: 'a>() -> Element<'a, M> {
-    rule::horizontal(1).style(style::rule::default).into()
-}
-
-/// A right column under the header (as `people::members::right_column` draws one): the header's height on the chat's
-/// colour, a line, then `card` in a panel-coloured card 8 px in from the top, right and bottom. `width` is the
-/// column's. For areas whose right column is not the member list (the call details, the transfers' storage).
-pub fn right_column<'a, M: 'a>(card: Element<'a, M>, width: f32) -> Element<'a, M> {
-    use iced::widget::Space;
-    let top = container(Space::new()).width(iced::Length::Fill).height(tokens::HEADER_H - 1.0);
-    let framed = container(container(card).width(iced::Length::Fill).height(iced::Length::Fill).clip(true).style(|t: &iced::Theme| {
-        let p = Palette::of(t);
-        container::Style { background: Some(iced::Background::Color(p.panel)), border: iced::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
-    }))
-    .width(width)
-    .height(iced::Length::Fill)
-    .padding(iced::Padding { top: tokens::S2, right: tokens::S2, bottom: tokens::S2, left: 0.0 });
-    container(iced::widget::column![top, separator(), framed])
-        .width(width)
-        .height(iced::Length::Fill)
-        .style(|t: &iced::Theme| style::container::surface(Palette::of(t), Palette::of(t).chat))
-        .into()
-}
-
-/// A count or label pill, 16 px high (`h-4 min-w-4 rounded-full px-1 text-tiny font-bold`).
-pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
-    container(text(label).size(tokens::FS_TINY).font(fonts::BOLD).line_height(text::LineHeight::Absolute(16.into())))
-        .padding([0.0, 4.0])
-        .height(16)
-        .center_y(16)
-        .style(style::container::pill_of(kind))
-        .into()
-}
-
-/// A vertical scrollable with the thin rail-coloured bar.
-pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
-    scrollable(content).direction(style::scroll::thin()).style(style::scroll::default)
 }
