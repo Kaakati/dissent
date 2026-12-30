@@ -107,6 +107,7 @@ Everything listed here is in the app today. There is no paid tier.
 - Small calls connect everyone directly. Larger calls elect a member to forward everyone's encrypted streams, with a backup if it drops, and an owner can let the server's seeder forward calls.
 - Video quality climbs back after a dip in a viewer's or sharer's connection, and after a CPU spike ends.
 - Calls heal themselves: a link that dies mid-call is dialled again, a device left without working links rejoins the room its peers are in, and a voice-channel join that went unanswered is retried.
+- A call you are alone in for 3 minutes ends by itself, and a peer whose app crashed without hanging up is dropped from the call after about 90 seconds.
 - Media is end-to-end encrypted with SFrame under keys from the server's MLS group. Forwarders cannot decrypt what they pass along.
 
 ### File sharing and the tracker
