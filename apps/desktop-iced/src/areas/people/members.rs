@@ -5,12 +5,15 @@
 use dissent_core::{CommunityView, MemberInfo};
 use dissent_ui_model::moderation;
 use dissent_ui_model::people::{group_heading, Role};
-use iced::widget::{button, column, container, row, text, Column, Space};
-use iced::{Alignment, Background, Element, Length};
+use iced::widget::{container, text, Column};
+use iced::{Alignment, Element, Length};
 
 use super::rows::avatar;
 use super::{Act, Look, Msg, State};
-use crate::ui::{fonts, menu, scroll, style, tokens, AvatarSize, Icon, Palette};
+use crate::ui::atoms::ButtonKind;
+use crate::ui::molecules::ListRow;
+use crate::ui::organisms::{right_column, titled_card};
+use crate::ui::{fonts, menu, scroll, style, tokens, AvatarSize, Icon};
 
 /// The actions on a member, as the card offers them: none but Profile on yourself.
 pub fn member_acts(community: &CommunityView, m: &MemberInfo, me: Option<&str>) -> Vec<Act> {
@@ -45,31 +48,6 @@ pub fn grouped(community: &CommunityView) -> Vec<(Role, Vec<&MemberInfo>)> {
     groups
 }
 
-/// The right column's card with a header row (`Card`): the title on a 48 px row with a line under it, then `body`.
-pub fn titled_card<'a>(title: String, body: Element<'a, Msg>, foot: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
-    let head = container(text(title).size(tokens::FS_SM).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong))
-        .height(47)
-        .width(Length::Fill)
-        .padding(iced::Padding { left: tokens::S4, right: tokens::S2, ..iced::Padding::ZERO })
-        .align_y(Alignment::Center);
-    let mut col = column![head, crate::ui::separator(), container(body).height(Length::Fill)];
-    if let Some(f) = foot {
-        col = col.push(f);
-    }
-    col.into()
-}
-
-/// The right column under the header: the header's height on the chat's colour (the chat header spans it in the web
-/// UI), then the card. `width` is the column's.
-pub fn right_column<'a>(card: Element<'a, Msg>, width: f32) -> Element<'a, Msg> {
-    let top = container(Space::new()).width(Length::Fill).height(tokens::HEADER_H - 1.0);
-    container(column![top, crate::ui::separator(), super::friends::right_card(card, width)])
-        .width(width)
-        .height(Length::Fill)
-        .style(|t| style::container::surface(Palette::of(t), Palette::of(t).chat))
-        .into()
-}
-
 /// `anchor` with the profile card beside it while the card is open on `user` (`profile-card.tsx`: next to the click,
 /// kept in the window; Escape and a click outside close it).
 pub fn with_card<'a>(state: &'a State, look: Look<'a>, anchor: Element<'a, Msg>, user: &'a str, community: Option<&'a str>) -> Element<'a, Msg> {
@@ -98,46 +76,27 @@ pub fn members_view<'a>(state: &'a State, look: Look<'a>, community: &'a Communi
                 .align_y(Alignment::End),
         );
         for m in list {
-            let name_style = move |t: &iced::Theme| {
-                let p = Palette::of(t);
-                text::Style {
-                    color: Some(match role {
-                        Role::Owner => p.role_owner,
-                        Role::Admin => p.role_admin,
-                        Role::Moderator => p.role_mod,
-                        _ => p.text,
-                    }),
-                }
+            let name_color = match role {
+                Role::Owner => style::text::of(|p| p.role_owner),
+                Role::Admin => style::text::of(|p| p.role_admin),
+                Role::Moderator => style::text::of(|p| p.role_mod),
+                _ => style::text::of(|p| p.text),
             };
-            let mut line = row![
-                avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, Some(m.status)),
-                text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(name_style).width(Length::Fill),
-            ]
-            .spacing(tokens::S3)
-            .align_y(Alignment::Center);
+            let pic = avatar(look.images, &m.root_id, &m.display_name, m.avatar.as_deref(), AvatarSize::Md, Some(m.status));
+            let name = text(m.display_name.as_str()).size(tokens::FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None).style(name_color).width(Length::Fill);
+            let mut line = ListRow::new(pic, name, ButtonKind::Item { hovered: false, flat: false })
+                .height(tokens::ROW_MEMBER)
+                .on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), Some(community.id.clone())))));
             if m.relay_host {
-                let mark = container(kit.icons.themed(Icon::Radio, 12.0, |p| p.link)).center(20).style(|t| {
-                    let p = Palette::of(t);
-                    container::Style { background: Some(Background::Color(p.elevated)), border: iced::border::rounded(10), ..container::Style::default() }
-                });
-                line = line.push(mark);
+                line = line.trail(container(kit.icons.themed(Icon::Radio, 12.0, |p| p.link)).center(20).style(style::container::patch(|p| p.elevated, 10.0)));
             }
             if m.bot {
-                line = line.push(kit.icons.themed(Icon::Bot, tokens::ICON_SM, |p| p.muted));
+                line = line.trail(kit.icons.themed(Icon::Bot, tokens::ICON_SM, |p| p.muted));
             }
             if let Some(h) = &m.handle {
-                line = line.push(text(format!("@{h}")).size(tokens::FS_META).wrapping(text::Wrapping::None).style(style::text::muted));
+                line = line.trail(text(format!("@{h}")).size(tokens::FS_META).wrapping(text::Wrapping::None).style(style::text::muted));
             }
-            let row_btn = button(container(line).center_y(tokens::ROW_MEMBER).clip(true))
-                .padding([0.0, tokens::S2])
-                .width(Length::Fill)
-                .height(tokens::ROW_MEMBER)
-                .on_press(Msg::ShowCard(Some(super::Card::member(m.root_id.clone(), Some(community.id.clone())))))
-                .style(|t, s| {
-                    let p = Palette::of(t);
-                    let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
-                    button::Style { background: hovered.then_some(Background::Color(p.hover)), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
-                });
+            let row_btn = line.into_button();
             let key = format!("member:{}", m.root_id);
             let acts = member_acts(community, m, look.me);
             let k = key.clone();

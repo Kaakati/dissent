@@ -14,12 +14,13 @@ pub mod right_column;
 pub mod sidebar;
 pub mod toast;
 
-pub use card::card;
+pub use card::{card, titled_card};
 pub use dialog::{dialog, Confirm, Dialog, Layer};
 pub use header::{header_bar, header_bar_padded};
 pub use menu::{Entry, Item, Menu, MenuMsg, Outcome};
 pub use popover::popover;
-pub use right_column::right_column;
+pub use right_column::{right_card, right_column};
+pub use server_card::server_card;
 pub use sidebar::{floating_panel, sidebar_frame};
 pub use toast::{ToastMsg, Toasts};
 

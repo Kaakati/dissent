@@ -262,6 +262,65 @@ pub const TAG_FILL: Color = rgba(0xffffff, 0.06);
 /// The file store meter's segments (the web UI's): accent for shared files, blue for downloads, grey for partials.
 pub const STORE_SEGMENTS: [Color; 3] = [hex(0xff4f00), hex(0x4f8cff), hex(0x6b6f78)];
 
+/// `oklch(26% 0.03 hue)`, a call tile's fill behind the avatar while the camera is off.
+pub fn tile_color(hue: u32) -> Color {
+    oklch(0.26, 0.03, hue as f32)
+}
+
+// A profile-theme card (`[data-profile-theme]`, `lib/profile-theme.ts`): white text and translucent black panels over
+// the person's own gradient, the same in both modes.
+/// Text on a themed card (`--text`, `--text-strong`).
+pub const THEMED_TEXT: Color = Color::WHITE;
+pub const THEMED_MUTED: Color = hex(0xe4e6ea);
+pub const THEMED_LINK: Color = hex(0xcfe3ff);
+/// The grouped panel (`bg-profile-panel`) and chips (`bg-border-strong`) on a themed card.
+pub const THEMED_PANEL: Color = rgba(0x000000, 0.32);
+pub const THEMED_CHIP: Color = rgba(0x000000, 0.42);
+/// A secondary button on a themed card (`--elevated`), hovered (`--hover`); a ghost one hovered.
+pub const THEMED_BUTTON: Color = rgba(0x000000, 0.34);
+pub const THEMED_BUTTON_HOVER: Color = rgba(0x000000, 0.48);
+pub const THEMED_GHOST_HOVER: Color = rgba(0x000000, 0.22);
+/// A field on a themed card (`--input`, `--input-border`).
+pub const THEMED_INPUT: Color = rgba(0x000000, 0.34);
+pub const THEMED_INPUT_BORDER: Color = rgba(0xffffff, 0.28);
+/// A round button on a profile banner (`BANNER_BUTTON`: black at 50 %, 70 % hovered).
+pub const BANNER_BUTTON: Color = rgba(0x000000, 0.5);
+pub const BANNER_BUTTON_HOVER: Color = rgba(0x000000, 0.7);
+/// The web UI's native checkboxes and radios (Chromium's dark controls, the settings pages): the unchecked fill and
+/// edge, and the white of a tick and of the gap around a chosen radio's dot. The same in both modes.
+pub const NATIVE_FILL: Color = hex(0x3b3b3b);
+pub const NATIVE_EDGE: Color = hex(0x6b6b6b);
+pub const NATIVE_ON: Color = Color::WHITE;
+/// The Settings search field's faint edge (`border-white/[0.06]`), the same in both modes.
+pub const SEARCH_EDGE: Color = rgba(0xffffff, 0.06);
+/// A role with no colour of its own (`#99aab5`).
+pub const ROLE_DEFAULT: Color = hex(0x99aab5);
+
+// Chat (`chat.css`), the same in both modes.
+/// The round download and update buttons hovered (`bg-success/28`).
+pub const SUCCESS_TINT_HOVER: Color = rgba(0x23a55a, 0.28);
+/// A file's type tag when the file can run code.
+pub const DANGER_TAG: Color = rgba(0xd0105a, 0.2);
+/// A failed file card's edge.
+pub const DANGER_EDGE: Color = rgba(0xfa7679, 0.4);
+/// A reaction of your own, and hovered.
+pub const REACTION_MINE: Color = rgba(0xff4f00, 0.12);
+pub const REACTION_MINE_HOVER: Color = rgba(0xff4f00, 0.2);
+/// A reaction (and the add-reaction button) hovered; at rest they use [`TAG_FILL`].
+pub const TAG_FILL_HOVER: Color = rgba(0xffffff, 0.1);
+/// The message toolbar's shadow (`0 1px 3px rgba(0,0,0,.3)`).
+pub const TOOLBAR_SHADOW: Shadow = shadow(1.0, 3.0, 0.3);
+
+/// A colour a person picked (a profile theme's `[r, g, b]`).
+pub const fn rgb8([r, g, b]: [u8; 3]) -> Color {
+    Color::from_rgb8(r, g, b)
+}
+
+/// A `0xRRGGBB` colour from data (a banner preset).
+pub const fn hex_color(rgb: u32) -> Color {
+    hex(rgb)
+}
+
 /// `oklch(48% 0.14 hue)`, the fallback fill of avatars and server tiles, in sRGB.
 pub fn hue_color(hue: u32) -> Color {
     oklch(0.48, 0.14, hue as f32)

@@ -6,8 +6,9 @@
 
 use iced::{border, Background, Border, Color, Shadow, Theme};
 
-use super::palette::Palette;
-use super::tokens::{PILL, R1, R2};
+use super::palette::{TOOLBAR_SHADOW, REACTION_MINE, REACTION_MINE_HOVER, SUCCESS_TINT_HOVER, TAG_FILL, TAG_FILL_HOVER};
+use super::palette::{Palette, BANNER_BUTTON, BANNER_BUTTON_HOVER, THEMED_BUTTON, THEMED_BUTTON_HOVER, THEMED_GHOST_HOVER, THEMED_INPUT, THEMED_INPUT_BORDER, THEMED_MUTED, THEMED_TEXT, DECLINE, MEDIA, ON_MEDIA, OVERLAY, OVERLAY_CAPTION, OVERLAY_HOVER, PREVIEW, RINGING_SHADOW};
+use super::tokens::{PILL, R1, R2, R3};
 
 fn bg(c: Color) -> Option<Background> {
     Some(Background::Color(c))
@@ -46,6 +47,66 @@ pub mod button {
         Tab { selected: bool },
         /// A context-menu row: accent (or danger) fill while highlighted.
         MenuRow { highlighted: bool, danger: bool },
+        /// Success fill, white label (`bg-success hover:bg-success/90`): Join, Accept.
+        Success,
+        /// The chat invite card's wide button (`invite-card.tsx`): Join on the success-button fill with a white label, or
+        /// Joined on the joined fill with strong text; disabled (Joining, expired) on the offline grey with strong text.
+        Invite { joined: bool },
+        /// A dark button over a video (`bg-black/55`, `/75` hovered), white glyph, 6 px corners.
+        Overlay,
+        /// No box at all: a pressable tile, name or picture.
+        Bare,
+        /// An outline pill (`rounded-full border`): a hover tint and body text (the quick replies).
+        Chip,
+        /// A round call control.
+        Round(Round),
+        /// An accent pill that turns tinted while `on` (Friends' Add Friend while its form is open).
+        Toggle { on: bool },
+        /// A list row (members, friends): the hover tint, also while `hovered` says the row is hovered elsewhere; body
+        /// text; 8 px corners unless `flat`.
+        Item { hovered: bool, flat: bool },
+        /// A tile on the sidebar colour, elevated while hovered (Active Now's friends).
+        Tile,
+        /// A choice card (`border border-border-strong bg-sidebar hover:bg-hover`); its text and edge fade to 55 %
+        /// when disabled.
+        Choice,
+        /// A secondary button on a profile-theme card: translucent black, white label.
+        Shade,
+        /// A ghost button on a profile-theme card: no fill until hovered, white label.
+        ShadeGhost,
+        /// Bare text, muted until hovered (on a profile-theme card in its own muted and white).
+        Quiet { themed: bool },
+        /// Bare text in the accent text colour (`text-accent-text`).
+        TextAccent,
+        /// [`Button::Icon`] that stays on the selected fill while `on` (a header toggle: pins, the member list).
+        IconToggle { on: bool },
+        /// An icon button that fills with the accent while hovered (the composer's Send); its glyph goes white then.
+        AccentIcon,
+        /// A reaction under a message: a faint fill, or the accent tint and edge when it is `mine`; 8 px corners.
+        Reaction { mine: bool },
+        /// The add-reaction button beside the reactions: the reaction's faint fill, 8 px corners.
+        ReactionAdd,
+        /// A picture tile: the rail colour behind it, 4 px corners, no hover; unchanged when it presses nothing.
+        Media,
+    }
+
+    /// The round call controls (`call-controls.tsx`, `incoming.tsx`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Round {
+        /// Elevated, or the danger tint while `pressed` (muted, deafened, camera on).
+        Plain { pressed: bool },
+        /// Danger fill: leave, stop streaming.
+        Danger,
+        /// Answer: success fill, no hover change.
+        Accept,
+        /// Decline: its own red, no hover change.
+        Decline,
+        /// A friend row's action: the sidebar colour, elevated while hovered.
+        Sidebar,
+        /// A button on a profile banner: white on translucent black.
+        Banner,
+        /// Download a file or an update: the success tint, deeper while hovered.
+        Download,
     }
 
     pub fn style(p: &Palette, kind: Button, status: Status) -> Style {
@@ -79,11 +140,110 @@ pub mod button {
                 (false, false) => (None, p.text, None, R3),
                 (false, true) => (None, p.danger_text, None, R3),
             },
+            Button::Success => (Some(if hovered { p.success.scale_alpha(0.9) } else { p.success }), p.on_accent, None, R2),
+            Button::Invite { .. } if status == Status::Disabled => (Some(p.offline), p.text_strong, None, R2),
+            Button::Invite { joined } => {
+                let (fill, ink) = if joined { (p.joined_button, p.text_strong) } else { (p.success_button, p.on_accent) };
+                (Some(if hovered { fill.scale_alpha(0.9) } else { fill }), ink, None, R2)
+            }
+            Button::Overlay => (Some(if status == Status::Hovered { OVERLAY_HOVER } else { OVERLAY }), ON_MEDIA, None, R3),
+            Button::Bare => (None, ON_MEDIA, None, 0.0),
+            Button::Chip => (hovered.then_some(p.hover), p.text, Some(p.border), PILL),
+            Button::Round(round) => {
+                let fill = match round {
+                    Round::Plain { pressed: true } => p.danger_tint,
+                    Round::Plain { pressed: false } => {
+                        if hovered {
+                            p.elevated_hover
+                        } else {
+                            p.elevated
+                        }
+                    }
+                    Round::Danger => {
+                        if hovered {
+                            p.danger_hover
+                        } else {
+                            p.danger
+                        }
+                    }
+                    Round::Accept => p.success,
+                    Round::Decline => DECLINE,
+                    Round::Sidebar => {
+                        if hovered {
+                            p.elevated_hover
+                        } else {
+                            p.sidebar
+                        }
+                    }
+                    Round::Banner => {
+                        if hovered {
+                            BANNER_BUTTON_HOVER
+                        } else {
+                            BANNER_BUTTON
+                        }
+                    }
+                    Round::Download => {
+                        if hovered {
+                            SUCCESS_TINT_HOVER
+                        } else {
+                            p.success_tint
+                        }
+                    }
+                };
+                let ink = match round {
+                    Round::Plain { pressed: true } => p.danger_text,
+                    Round::Plain { pressed: false } => p.text_strong,
+                    Round::Sidebar => p.text,
+                    Round::Banner => ON_MEDIA,
+                    Round::Download => p.success,
+                    _ => p.on_accent,
+                };
+                (Some(fill), ink, None, PILL)
+            }
+            Button::Toggle { on } => {
+                if on {
+                    (Some(p.accent_tint), p.accent_text, None, PILL)
+                } else {
+                    (Some(if hovered { p.accent_hover } else { p.accent }), p.on_accent, None, PILL)
+                }
+            }
+            Button::Item { hovered: forced, flat } => ((forced || hovered).then_some(p.hover), p.text, None, if flat { 0.0 } else { R2 }),
+            Button::Tile => (Some(if hovered { p.elevated } else { p.sidebar }), p.text, None, R2),
+            Button::Choice => {
+                let fade = |c: Color| if status == Status::Disabled { c.scale_alpha(0.55) } else { c };
+                (Some(if hovered { p.hover } else { p.sidebar }), fade(p.text_strong), Some(fade(p.border_strong)), R2)
+            }
+            Button::Shade => (Some(if hovered { THEMED_BUTTON_HOVER } else { THEMED_BUTTON }), THEMED_TEXT, None, R2),
+            Button::ShadeGhost => (hovered.then_some(THEMED_GHOST_HOVER), THEMED_TEXT, None, R2),
+            Button::Quiet { themed } => {
+                let on = status == Status::Hovered;
+                (None, match (themed, on) { (true, true) => THEMED_TEXT, (true, false) => THEMED_MUTED, (false, true) => p.text, (false, false) => p.muted }, None, 0.0)
+            }
+            Button::TextAccent => (None, p.accent_text, None, 0.0),
+            Button::IconToggle { on } => (if on { Some(p.selected) } else { hovered.then_some(p.hover) }, if hovered { p.text } else { p.muted }, None, R1),
+            Button::AccentIcon => (hovered.then_some(p.accent), if hovered { p.on_accent } else { p.accent_text }, None, R1),
+            Button::Reaction { mine } => match (mine, hovered) {
+                (true, false) => (Some(REACTION_MINE), p.text_strong, Some(p.accent_text), R2),
+                (true, true) => (Some(REACTION_MINE_HOVER), p.text_strong, Some(p.accent_text), R2),
+                (false, false) => (Some(TAG_FILL), p.muted, Some(Color::TRANSPARENT), R2),
+                (false, true) => (Some(TAG_FILL_HOVER), p.text, Some(p.border_strong), R2),
+            },
+            Button::ReactionAdd => (Some(if status == Status::Hovered { TAG_FILL_HOVER } else { TAG_FILL }), if hovered { p.text } else { p.muted }, None, R2),
+            Button::Media => (Some(p.rail), p.text, None, R1),
         };
+        // Bare and round controls keep their ink when disabled (their glyphs carry their own colour), and so does the
+        // danger outline (the settings pages' Import phrase reads at full strength until it can run).
+        // Rows, tiles, choices and bare text keep their look too: a row that opens nothing still shows its hover, a
+        // choice fades its own way.
+        let keep_ink = matches!(
+            kind,
+            Button::Bare | Button::Round(_) | Button::Overlay | Button::Chip | Button::DangerOutline | Button::Item { .. } | Button::Tile | Button::Choice | Button::Quiet { .. } | Button::TextAccent | Button::Media | Button::Invite { .. }
+        );
+        let keep_fill = matches!(kind, Button::Item { .. } | Button::Tile | Button::Choice | Button::Media | Button::Round(Round::Banner) | Button::Invite { .. });
         let disabled = status == Status::Disabled;
         Style {
-            background: fill.map(|c| if disabled { dim(c) } else { c }).and_then(bg),
-            text_color: if disabled { dim(text) } else { text },
+            background: fill.map(|c| if disabled && !keep_fill { dim(c) } else { c }).and_then(bg),
+            text_color: if disabled && !keep_ink { dim(text) } else { text },
             border: Border { color: edge.unwrap_or(Color::TRANSPARENT), width: if edge.is_some() { 1.0 } else { 0.0 }, radius: radius.into() },
             shadow: Shadow::default(),
             snap: true,
@@ -126,6 +286,114 @@ pub mod button {
     pub fn menu_row(highlighted: bool, danger: bool) -> impl Fn(&Theme, Status) -> Style {
         with(Button::MenuRow { highlighted, danger })
     }
+
+    fn hovered(status: Status) -> bool {
+        matches!(status, Status::Hovered | Status::Pressed)
+    }
+
+    /// A selectable tile (the avatar decorations, Upload Image): elevated fill, a muted glyph that turns strong on
+    /// hover, a 1 px border or, chosen, a 2 px accent ring.
+    pub fn tile(selected: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme, status| {
+            let p = Palette::of(theme);
+            Style {
+                background: bg(p.elevated),
+                text_color: if hovered(status) { p.text_strong } else { p.muted },
+                border: Border { color: if selected { p.accent } else { p.border }, width: if selected { 2.0 } else { 1.0 }, radius: R2.into() },
+                ..Default::default()
+            }
+        }
+    }
+
+    /// One choice of a segmented row ("2 of 3"): a strong edge, a hover tint; chosen, an accent edge on the accent tint.
+    pub fn choice(selected: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme, status| {
+            let p = Palette::of(theme);
+            Style {
+                background: if selected { bg(p.accent_tint) } else { hovered(status).then_some(Background::Color(p.hover)) },
+                text_color: p.text_strong,
+                border: Border { color: if selected { p.accent_text } else { p.border_strong }, width: 1.0, radius: R2.into() },
+                ..Default::default()
+            }
+        }
+    }
+
+    /// The Settings window's round close button: a 2 px faint ring, a muted X that turns strong on a hover tint.
+    pub fn close_ring(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        Style {
+            background: hovered(status).then_some(Background::Color(p.hover)),
+            text_color: if hovered(status) { p.text_strong } else { p.muted },
+            border: Border { color: p.faint, width: 2.0, radius: 20.0.into() },
+            ..Default::default()
+        }
+    }
+
+    /// A dropdown's box (a settings select): the field fill and edge, a strong edge on hover, 8 px radius.
+    pub fn dropdown(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        Style {
+            background: bg(p.input),
+            text_color: p.text_strong,
+            border: Border { color: if hovered(status) { p.border_strong } else { p.input_border }, width: 1.0, radius: R2.into() },
+            ..Default::default()
+        }
+    }
+
+    /// A key to bind (Push to Talk): the field fill and edge; accent text and edge while it waits for a key.
+    pub fn key_bind(waiting: bool) -> impl Fn(&Theme, Status) -> Style {
+        move |theme, _| {
+            let p = Palette::of(theme);
+            Style {
+                background: bg(p.input),
+                text_color: if waiting { p.accent_text } else { p.text_strong },
+                border: Border { color: if waiting { p.accent } else { p.input_border }, width: 1.0, radius: R2.into() },
+                ..Default::default()
+            }
+        }
+    }
+
+    /// A bordered option row (Create Channel's Text and Voice): an 8 px border, the elevated fill on hover.
+    pub fn option_card(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        Style {
+            background: hovered(status).then_some(Background::Color(p.elevated)),
+            border: border::rounded(8).width(1).color(p.border),
+            text_color: p.text,
+            ..Default::default()
+        }
+    }
+
+    /// The edge of a colour swatch.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SwatchEdge {
+        /// A 1 px field edge (a colour beside the field that types it).
+        Field,
+        /// A 1 px border, or a 2 px accent ring when chosen (the banner presets).
+        Choice { selected: bool },
+        /// No edge, or a 2 px strong ring when chosen (a role's colours).
+        Ring { selected: bool },
+    }
+
+    /// A swatch's look: `fill` (none shows what is behind it) inside its edge, `radius` corners.
+    pub fn swatch_style(p: &Palette, fill: Option<Background>, edge: SwatchEdge, radius: f32) -> iced::widget::container::Style {
+        let border = match edge {
+            SwatchEdge::Field => Border { color: p.input_border, width: 1.0, radius: radius.into() },
+            SwatchEdge::Choice { selected } => {
+                Border { color: if selected { p.accent } else { p.border }, width: if selected { 2.0 } else { 1.0 }, radius: radius.into() }
+            }
+            SwatchEdge::Ring { selected } => border::rounded(radius).width(if selected { 2 } else { 0 }).color(p.text_strong),
+        };
+        iced::widget::container::Style { background: fill, border, ..Default::default() }
+    }
+
+    /// [`swatch_style`] for a pressable swatch.
+    pub fn swatch(fill: Option<Background>, edge: SwatchEdge, radius: f32) -> impl Fn(&Theme, Status) -> Style {
+        move |theme, _| {
+            let s = swatch_style(Palette::of(theme), fill, edge, radius);
+            Style { background: s.background, border: s.border, ..Default::default() }
+        }
+    }
 }
 
 pub mod input {
@@ -159,6 +427,47 @@ pub mod input {
     pub fn search(theme: &Theme, status: Status) -> Style {
         let p = Palette::of(theme);
         Style { background: Background::Color(p.rail), border: Border { color: p.border, width: 1.0, radius: R2.into() }, ..style(p, status) }
+    }
+
+    /// The Settings search (`bg-rail border-white/[0.06]`): the field on the rail colour with a faint white edge, the
+    /// accent edge while focused.
+    pub fn settings_search(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        let mut st = style(p, status);
+        st.background = Background::Color(p.rail);
+        if !matches!(status, Status::Focused { .. }) {
+            st.border.color = super::super::palette::SEARCH_EDGE;
+        }
+        st
+    }
+
+    /// A field drawn as the line it edits (the first-run name): no fill and no edge, strong text.
+    pub fn bare(theme: &Theme, status: Status) -> Style {
+        let p = Palette::of(theme);
+        let focused = matches!(status, Status::Focused { .. });
+        Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border { color: if focused { p.border_strong } else { Color::TRANSPARENT }, width: 0.0, radius: 0.0.into() },
+            placeholder: p.muted,
+            value: p.text_strong,
+            ..style(p, status)
+        }
+    }
+
+    /// A field on a profile-theme card (`--input`, `--input-border`): translucent black, a faint white edge, white text.
+    pub fn profile_theme(theme: &Theme, status: Status) -> Style {
+        Style { background: Background::Color(THEMED_INPUT), border: Border { color: THEMED_INPUT_BORDER, ..style(Palette::of(theme), status).border }, value: THEMED_TEXT, placeholder: THEMED_MUTED, ..style(Palette::of(theme), status) }
+    }
+
+    /// A read-only field (`<Input readOnly>`): the field at full strength although it takes no input.
+    pub fn read_only(theme: &Theme, status: Status) -> Style {
+        style(Palette::of(theme), if status == Status::Disabled { Status::Active } else { status })
+    }
+
+    /// The composer's editor: no fill or edge of its own (the composer's box draws them), muted placeholder, body text.
+    pub fn composer(theme: &Theme, status: iced::widget::text_editor::Status) -> iced::widget::text_editor::Style {
+        let p = Palette::of(theme);
+        iced::widget::text_editor::Style { background: Background::Color(Color::TRANSPARENT), border: Border::default(), placeholder: p.muted, value: p.text, ..editor(theme, status) }
     }
 
     /// The same field for iced's multi-line `text_editor` (the composer, descriptions).
@@ -426,6 +735,47 @@ pub mod container {
         move |_| Style { background: bg(color), border: Border { radius, ..Default::default() }, ..Default::default() }
     }
 
+    /// A small boxed note on the sidebar colour (`rounded-[var(--r-1)] bg-sidebar shadow-[inset_0_0_0_1px_var(--border)]`):
+    /// the chat invite card before its preview shows (closed, loading, failed).
+    pub fn sidebar_note(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.sidebar), text_color: Some(p.text), border: Border { color: p.border, width: 1.0, radius: R1.into() }, ..Default::default() }
+    }
+
+    /// A rounded section (`rounded-lg border border-border`) on the palette role `pick`, with the body text colour (the
+    /// gate's card, the first-run screen's two halves).
+    pub fn section(pick: fn(&Palette) -> Color) -> impl Fn(&Theme) -> Style {
+        move |t| {
+            let p = Palette::of(t);
+            Style { background: bg(pick(p)), text_color: Some(p.text), border: Border { color: p.border, width: 1.0, radius: R2.into() }, ..Default::default() }
+        }
+    }
+
+    /// An empty ring: a `width` px edge in the palette role `pick`, `radius` px corners, no fill (a step still to do).
+    pub fn hoop(pick: fn(&Palette) -> Color, width: f32, radius: f32) -> impl Fn(&Theme) -> Style {
+        move |t| Style { border: Border { color: pick(Palette::of(t)), width, radius: radius.into() }, ..Default::default() }
+    }
+
+    /// A profile card (`profile/profile-card.tsx`): `bg-ink` with 8 px corners, or with a profile theme its `(top,
+    /// bottom, edge)` colours as a gradient top to bottom inside a 1 px edge; `shadow` under it.
+    pub fn profile_card(p: &Palette, theme: Option<(Color, Color, Color)>, shadow: Shadow) -> Style {
+        match theme {
+            Some((top, bottom, edge)) => Style {
+                background: Some(Background::Gradient(iced::gradient::Linear::new(std::f32::consts::PI).add_stop(0.0, top).add_stop(1.0, bottom).into())),
+                border: Border { color: edge, width: 1.0, radius: R2.into() },
+                shadow,
+                ..Default::default()
+            },
+            None => Style { background: bg(p.ink), border: border::rounded(R2), shadow, ..Default::default() },
+        }
+    }
+
+    /// `fill` (a colour or a gradient) with only its top corners rounded by `radius` (a banner over a card).
+    pub fn top_rounded(fill: Background, radius: f32) -> impl Fn(&Theme) -> Style + Copy {
+        let radius = border::Radius { top_left: radius, top_right: radius, bottom_left: 0.0, bottom_right: 0.0 };
+        move |_| Style { background: Some(fill), border: Border { radius, ..Border::default() }, ..Default::default() }
+    }
+
     /// A style worked out beforehand from colours the theme does not hold (a profile card in its owner's colours).
     pub fn fixed(style: Style) -> impl Fn(&Theme) -> Style {
         move |_| style
@@ -548,8 +898,16 @@ pub mod text {
         move |theme| Style { color: Some(c(Palette::of(theme))) }
     }
 
+    /// Text in the palette role `pick` (a member's name in their role's colour).
+    pub fn of(pick: fn(&Palette) -> Color) -> impl Fn(&Theme) -> Style {
+        color(pick)
+    }
+
     pub fn strong(theme: &Theme) -> Style {
         color(|p| p.text_strong)(theme)
+    }
+    pub fn warn(theme: &Theme) -> Style {
+        color(|p| p.warn)(theme)
     }
     pub fn body(theme: &Theme) -> Style {
         color(|p| p.text)(theme)

@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use dissent_app::profile::{self, Choice, ChooserInfo, PortableLink, Unlock};
 use dissent_app::Services;
-use iced::widget::{button, column, container, row, text, Space};
+use iced::widget::{column, container, row, text, Space};
 use iced::{Element, Length, Task};
 
 use super::{brand, callout, Strength};
 use crate::boot::{Booted, NotStarted};
 use crate::ui::style::button::Button as B;
-use crate::ui::{fonts, modal, style, tokens, Palette};
+use crate::ui::atoms::{button_with, ButtonKind};
+use crate::ui::{fonts, modal, style, tokens};
 
 /// The four ways to use a portable exe, in order (`OPTIONS`).
 pub const OPTIONS: [(Choice, &str, &str, bool); 4] = [
@@ -303,24 +304,7 @@ impl Gate {
                         text(if missing { NO_INSTALLED } else { sentence }).size(tokens::FS_META).line_height(lh(16.0)).style(style::text::muted),
                     ]
                     .spacing(tokens::S1);
-                    card = card.push(
-                        button(body)
-                            .on_press_maybe((!missing && !self.busy).then_some(Msg::Pick(choice)))
-                            .width(Length::Fill)
-                            .padding(tokens::S4)
-                            .style(|t: &iced::Theme, s: button::Status| {
-                                let p = Palette::of(t);
-                                let disabled = s == button::Status::Disabled;
-                                let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
-                                let alpha = |c: iced::Color| if disabled { c.scale_alpha(0.55) } else { c };
-                                button::Style {
-                                    background: Some(iced::Background::Color(if hovered { p.hover } else { p.sidebar })),
-                                    text_color: alpha(p.text_strong),
-                                    border: iced::Border { color: alpha(p.border_strong), width: 1.0, radius: tokens::R2.into() },
-                                    ..Default::default()
-                                }
-                            }),
-                    );
+                    card = card.push(button_with(body, ButtonKind::Choice).on_press_maybe((!missing && !self.busy).then_some(Msg::Pick(choice))).width(Length::Fill).padding(tokens::S4));
                 }
             }
             Screen::Unlock { creating, copying } => {
@@ -404,13 +388,10 @@ impl Gate {
         // `w-[min(420px,100%)] gap-s-3 rounded-lg border bg-sidebar p-s-8` on `bg-rail p-s-4`, centred.
         // The chooser has no button: its empty error line is the last thing in the card.
         let bottom = if action_shown { tokens::S8 } else { tokens::S8 + tokens::S3 };
-        let card = container(card).padding(iced::Padding { bottom, ..iced::Padding::new(tokens::S8) }).width(Length::Fixed(420.0)).style(|t: &iced::Theme| {
-            let p = Palette::of(t);
-            container::Style { background: Some(iced::Background::Color(p.sidebar)), text_color: Some(p.text), border: iced::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
-        });
+        let card = container(card).padding(iced::Padding { bottom, ..iced::Padding::new(tokens::S8) }).width(Length::Fixed(420.0)).style(style::container::section(|p| p.sidebar));
         container(iced::widget::scrollable(container(card).center_x(Length::Fill).padding(tokens::S4)).direction(style::scroll::thin()).style(style::scroll::default))
             .center(Length::Fill)
-            .style(|t: &iced::Theme| container::Style { background: Some(iced::Background::Color(Palette::of(t).rail)), ..Default::default() })
+            .style(style::container::patch(|p| p.rail, 0.0))
             .into()
     }
 }

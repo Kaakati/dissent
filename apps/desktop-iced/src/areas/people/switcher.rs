@@ -7,13 +7,15 @@ use std::sync::Arc;
 
 use dissent_ui_model::switcher::{results, FOOTER, NOTHING, PLACEHOLDER};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
-use iced::widget::{button, column, container, operation, row, text, text_input, Column};
-use iced::{Alignment, Element, Length, Subscription, Task};
+use iced::widget::{column, container, operation, text, Column};
+use iced::{Element, Length, Subscription, Task};
 
 use super::Look;
 use crate::areas::Cx;
 use crate::store::query::Query;
 use crate::store::{self, Route};
+use crate::ui::atoms::{dot, input, ButtonKind};
+use crate::ui::molecules::ListRow;
 use crate::ui::{fonts, scroll, style, tokens, Avatar, AvatarSize, Icon};
 
 /// One server's text channels: (community id, community name, channel id, channel name).
@@ -151,13 +153,13 @@ impl Switcher {
         let found = self.results(&look);
         let hi = self.highlighted.min(found.len().saturating_sub(1));
         let enter = found.get(hi).map(|e| SwitcherMsg::Go(e.route.clone()));
-        let input = text_input(PLACEHOLDER, &self.query)
+        let field = input(PLACEHOLDER, &self.query)
             .id(input_id())
             .on_input(SwitcherMsg::Query)
             .on_submit_maybe(enter)
             .padding([12.0, 14.0])
             .size(tokens::FS_BODY)
-            .style(style::input::default);
+            .line_height(text::LineHeight::default());
         let mut list = Column::new().spacing(2);
         if found.is_empty() {
             list = list.push(container(text(NOTHING).size(tokens::FS_UI).style(style::text::muted)).padding(tokens::S3));
@@ -167,26 +169,16 @@ impl Switcher {
                 Some(icon) => container(kit.icons.themed(icon, tokens::ICON_SM, |p| p.muted)).center(Length::Fixed(24.0)).into(),
                 None => Avatar::new(e.seed, e.label).size(AvatarSize::Sm).into(),
             };
-            let mut line = row![lead, text(e.label).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill)]
-                .spacing(tokens::S3)
-                .align_y(Alignment::Center);
+            let label = text(e.label).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill);
+            let mut line = ListRow::new(lead, label, ButtonKind::Row { selected: i == hi });
             if e.unread {
-                line = line.push(container(text("")).width(8).height(8).style(|t| {
-                    let p = crate::ui::Palette::of(t);
-                    container::Style { background: Some(p.text_strong.into()), border: iced::border::rounded(4), ..Default::default() }
-                }));
+                line = line.trail(dot(8.0, |p| p.text_strong));
             }
-            line = line.push(text(e.meta).size(tokens::FS_SM).style(style::text::muted));
-            list = list.push(
-                button(line)
-                    .padding([6.0, tokens::S2])
-                    .width(Length::Fill)
-                    .on_press(SwitcherMsg::Go(e.route.clone()))
-                    .style(style::button::row(i == hi)),
-            );
+            line = line.trail(text(e.meta).size(tokens::FS_SM).style(style::text::muted));
+            list = list.push(line.padding([6.0, tokens::S2]).on_press(SwitcherMsg::Go(e.route.clone())));
         }
         let body = column![
-            input,
+            field,
             scroll(list).height(Length::Fixed(360.0)),
             text(FOOTER).size(tokens::FS_CAPTION).style(style::text::muted),
         ]

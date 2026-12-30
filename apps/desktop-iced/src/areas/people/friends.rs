@@ -3,13 +3,17 @@
 
 use dissent_core::{ContactEntry, ConversationSummary, Presence};
 use dissent_ui_model::people::{self, friends_tabs, matches_search, FriendsTab, PENDING_TIP};
-use iced::widget::{button, column, container, mouse_area, row, text, text_input, Column, Space};
-use iced::{Alignment, Background, Element, Length};
+use iced::widget::{column, container, mouse_area, row, text, Column, Space};
+use iced::{Alignment, Element, Length};
 
 use super::rows::{avatar, presence_label, short_tag};
 use super::{Act, Msg, State};
 use crate::ui::popover::{tip, TipPosition};
-use crate::ui::{fonts, menu, modal, pill, scroll, style, tokens, AvatarSize, Icon, ImageCache, Kit, Palette, Pill, Placement};
+use crate::ui::atoms::button::IconButton;
+use crate::ui::atoms::{button_with, dot, input, lh, text_area, ButtonKind, Round};
+use crate::ui::molecules::{tab, ListRow};
+use crate::ui::organisms::right_card;
+use crate::ui::{fonts, menu, modal, scroll, style, tokens, AvatarSize, Icon, ImageCache, Kit, Placement};
 
 /// The id of the Add Friend field.
 pub const ADD_INPUT: &str = "add-friend";
@@ -49,36 +53,19 @@ pub fn listed(state: &State, tab: FriendsTab) -> Vec<(&ContactEntry, Option<bool
 pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
     let blocked = state.contacts.value().map_or(0, |c| c.blocked.len());
     let incoming = state.contacts.value().map_or(0, |c| c.incoming.len());
-    let dot = container(Space::new()).width(4).height(4).style(|t| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.faint)), border: iced::border::rounded(2), ..container::Style::default() }
-    });
     let mut tabs = row![].spacing(tokens::S2).align_y(Alignment::Center);
-    for tab in friends_tabs(blocked, state.tab) {
-        let selected = tab == state.tab && !state.add_open;
-        let label = text(tab.label()).size(tokens::FS_UI).font(fonts::MEDIUM);
-        let content: Element<'a, Msg> = if tab == FriendsTab::Pending && incoming > 0 {
-            row![label, pill(people::count_label(incoming as u32), Pill::Accent)].spacing(tokens::S2).align_y(Alignment::Center).into()
-        } else {
-            label.into()
-        };
-        tabs = tabs.push(button(container(content).center_y(36)).height(36).padding([0.0, tokens::S3]).on_press(Msg::Tab(tab)).style(style::button::tab(selected)));
+    for t in friends_tabs(blocked, state.tab) {
+        let count = (t == FriendsTab::Pending && incoming > 0).then(|| people::count_label(incoming as u32));
+        tabs = tabs.push(tab(t.label(), count, t == state.tab && !state.add_open, Msg::Tab(t)));
     }
-    let open = state.add_open;
-    let add = button(container(text("Add Friend").size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(36))
-        .height(36)
+    let add = button_with(container(text("Add Friend").size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(tokens::BTN_SM_H), ButtonKind::Toggle { on: state.add_open })
+        .height(tokens::BTN_SM_H)
         .padding([0.0, tokens::S4])
-        .on_press(Msg::ToggleAdd(true))
-        .style(move |t, st| {
-            let p = Palette::of(t);
-            let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            let (bg, fg) = if open { (p.accent_tint, p.accent_text) } else if hovered { (p.accent_hover, p.on_accent) } else { (p.accent, p.on_accent) };
-            button::Style { background: Some(Background::Color(bg)), text_color: fg, border: iced::border::rounded(tokens::PILL), ..button::Style::default() }
-        });
+        .on_press(Msg::ToggleAdd(true));
     let bar = row![
         kit.icons.themed(Icon::Users, tokens::ICON, |p| p.muted),
         text("Friends").size(tokens::FS_HEAD).font(fonts::SEMIBOLD).style(style::text::strong),
-        container(dot).padding([0.0, tokens::S2]),
+        container(dot(4.0, |p| p.faint)).padding([0.0, tokens::S2]),
         tabs,
         container(add).padding(iced::Padding { left: tokens::S2, ..iced::Padding::ZERO }),
     ]
@@ -92,9 +79,7 @@ pub fn friends_view<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, 
         list(state, kit, images, conversations)
     };
     let body = row![container(main).width(Length::Fill).height(Length::Fill), active_now(state, images, conversations)];
-    container(column![header, body].width(Length::Fill).height(Length::Fill))
-        .style(|t| style::container::surface(Palette::of(t), Palette::of(t).chat))
-        .into()
+    container(column![header, body].width(Length::Fill).height(Length::Fill)).style(style::container::fill_of(|p| p.chat)).into()
 }
 
 /// A list's heading (`Section`): small caps, 16 px above it and 8 below.
@@ -105,7 +90,7 @@ fn section<'a>(title: String) -> Element<'a, Msg> {
 fn list<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
     let tab = state.tab;
     let people = listed(state, tab);
-    let search = text_input("Search", &state.query).on_input(Msg::Query).padding([10.0, 12.0]).size(tokens::FS_UI).style(style::input::default);
+    let search = input("Search", &state.query).on_input(Msg::Query).line_height(text::LineHeight::default());
     let mut col = Column::new().padding([tokens::S4, tokens::S6]).width(Length::Fill);
     col = col.push(search).push(Space::new().height(tokens::S4));
     if state.contacts.value().is_none() {
@@ -120,16 +105,13 @@ fn list<'a>(state: &'a State, kit: &'a Kit, images: &'a ImageCache, conversation
             container(row![kit.icons.themed(Icon::Info, tokens::ICON, |p| p.accent_text), text(PENDING_TIP).size(tokens::FS_UI).style(style::text::muted).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center))
                 .padding(tokens::S3)
                 .width(Length::Fill)
-                .style(|t| {
-                    let p = Palette::of(t);
-                    container::Style { background: Some(Background::Color(p.sidebar)), border: iced::border::rounded(tokens::R2), ..container::Style::default() }
-                }),
+                .style(style::container::patch(|p| p.sidebar, tokens::R2)),
         );
     }
     col = col.push(section(tab.section(people.len())));
     for (i, (p, incoming)) in people.into_iter().enumerate() {
         if i > 0 {
-            col = col.push(container(Space::new()).width(Length::Fill).height(1).style(|t| style::container::surface(Palette::of(t), Palette::of(t).divider)));
+            col = col.push(container(Space::new()).width(Length::Fill).height(1).style(style::container::fill_of(|p| p.divider)));
         }
         col = col.push(person_row(state, kit, images, conversations, p, tab, incoming));
     }
@@ -156,27 +138,13 @@ fn empty_tab<'a>(kit: &'a Kit, tab: FriendsTab) -> Element<'a, Msg> {
 
 /// A round 36 px action on a friend row, on the sidebar's colour (`RoundButton`).
 fn round_button<'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Msg) -> Element<'a, Msg> {
-    let b = button(container(kit.icons.themed(icon, 18.0, |p| p.text)).center(36)).width(36).height(36).padding(0).on_press(msg).style(|t, st| {
-        let p = Palette::of(t);
-        let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style { background: Some(Background::Color(if hovered { p.elevated_hover } else { p.sidebar })), border: iced::border::rounded(18), ..button::Style::default() }
-    });
+    let b = IconButton::new(&kit.icons, icon, ButtonKind::Round(Round::Sidebar)).glyph(&kit.icons, icon, 18.0, |p| p.text).size(tokens::BTN_SM_H).on_press(msg);
     tip(b, label, TipPosition::Top)
 }
 
 /// A small text button on a request row (`Button size="sm"`): 36 px.
-fn small_button<'a>(label: &'a str, msg: Msg, kind: fn(&iced::Theme, button::Status) -> button::Style) -> Element<'a, Msg> {
-    button(container(text(label).size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(36)).height(36).padding([0.0, tokens::S3]).on_press(msg).style(kind).into()
-}
-
-fn accept_style(t: &iced::Theme, st: button::Status) -> button::Style {
-    let p = Palette::of(t);
-    let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
-    let mut c = p.success;
-    if hovered {
-        c.a = 0.9;
-    }
-    button::Style { background: Some(Background::Color(c)), text_color: p.on_accent, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
+fn small_button<'a>(label: &'a str, msg: Msg, kind: ButtonKind) -> Element<'a, Msg> {
+    button_with(container(text(label).size(tokens::FS_SM).font(fonts::SEMIBOLD)).center_y(tokens::BTN_SM_H), kind).height(tokens::BTN_SM_H).padding([0.0, tokens::S3]).on_press(msg).into()
 }
 
 fn person_row<'a>(
@@ -199,12 +167,12 @@ fn person_row<'a>(
     if hovered {
         name_line = name_line.push(text(format!("·{}", short_tag(&p.root_id))).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted));
     }
-    let who = column![name_line, text(sub).size(tokens::FS_META).style(style::text::muted)].width(Length::Fill);
+    let who = ListRow::two_line(name_line, text(sub).size(tokens::FS_META).style(style::text::muted), 0.0);
     let id = p.root_id.clone();
     let actions: Element<'a, Msg> = match (tab, incoming) {
-        (FriendsTab::Blocked, _) => small_button("Unblock", Msg::Act(Act::Unblock(id)), style::button::secondary),
-        (_, Some(true)) => row![small_button("Accept", Msg::Act(Act::Accept(id.clone())), accept_style), small_button("Ignore", Msg::Act(Act::Decline(id)), style::button::secondary)].spacing(tokens::S2).into(),
-        (_, Some(false)) => small_button("Cancel", Msg::Act(Act::Cancel(id)), style::button::secondary),
+        (FriendsTab::Blocked, _) => small_button("Unblock", Msg::Act(Act::Unblock(id)), ButtonKind::Secondary),
+        (_, Some(true)) => row![small_button("Accept", Msg::Act(Act::Accept(id.clone())), ButtonKind::Success), small_button("Ignore", Msg::Act(Act::Decline(id)), ButtonKind::Secondary)].spacing(tokens::S2).into(),
+        (_, Some(false)) => small_button("Cancel", Msg::Act(Act::Cancel(id)), ButtonKind::Secondary),
         _ => {
             let more = vec![
                 Act::Profile(id.clone()),
@@ -227,40 +195,28 @@ fn person_row<'a>(
             }
         }
     };
-    let line = row![avatar(images, &p.root_id, &p.display_name, p.avatar.as_deref(), AvatarSize::Md, Some(if tab == FriendsTab::Blocked { Presence::Offline } else { pres })), who, actions]
-        .spacing(tokens::S3)
-        .align_y(Alignment::Center);
+    let pic = avatar(images, &p.root_id, &p.display_name, p.avatar.as_deref(), AvatarSize::Md, Some(if tab == FriendsTab::Blocked { Presence::Offline } else { pres }));
     let open = if incoming.is_some() || tab == FriendsTab::Blocked { None } else { Some(Msg::Act(Act::Message(p.root_id.clone()))) };
-    let b = button(container(line).center_y(56))
+    let b = ListRow::new(pic, who, ButtonKind::Item { hovered, flat: true })
+        .trail(actions)
+        .height(56.0)
         .padding(iced::Padding { left: tokens::S3, right: tokens::S2, ..iced::Padding::ZERO })
-        .width(Length::Fill)
         .on_press_maybe(open)
-        .style(move |t, st| {
-            let p = Palette::of(t);
-            let hover = hovered || matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style { background: hover.then_some(Background::Color(p.hover)), text_color: p.text, ..button::Style::default() }
-        });
+        .into_button();
     mouse_area(b).on_enter(Msg::Hover(p.root_id.clone(), true)).on_exit(Msg::Hover(p.root_id.clone(), false)).into()
 }
 
 /// The Add Friend form: a contact link or an address, and your own link to share.
 fn add_friend<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     let _ = kit;
-    let input = text_input("dissent://contact/…", &state.add_text)
-        .id(ADD_INPUT)
-        .on_input(Msg::AddText)
-        .on_submit(Msg::AddSubmit)
-        .padding([10.0, 12.0])
-        .size(tokens::FS_UI)
-        .style(style::input::default);
-    let send = button(text("Send Friend Request").size(tokens::FS_UI).font(fonts::SEMIBOLD))
-        .padding([10.0, 16.0])
-        .on_press_maybe((!state.add_text.trim().is_empty() && !state.adding).then_some(Msg::AddSubmit))
-        .style(style::button::primary);
+    let field = input("dissent://contact/…", &state.add_text).id(ADD_INPUT).on_input(Msg::AddText).on_submit(Msg::AddSubmit).line_height(text::LineHeight::default());
+    let send = button_with(text("Send Friend Request").size(tokens::FS_UI).font(fonts::SEMIBOLD), ButtonKind::Primary)
+        .padding([10.0, tokens::S4])
+        .on_press_maybe((!state.add_text.trim().is_empty() && !state.adding).then_some(Msg::AddSubmit));
     let mut col = column![
         text("Add Friend").size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
         text("Paste their contact link or address. They see your request and can accept it.").size(tokens::FS_SM).style(style::text::muted),
-        row![input, send].spacing(tokens::S2).align_y(Alignment::Center),
+        row![field, send].spacing(tokens::S2).align_y(Alignment::Center),
     ]
     .spacing(tokens::S3)
     .padding([tokens::S5, tokens::S6]);
@@ -276,10 +232,9 @@ fn share_yours(state: &State) -> Element<'_, Msg> {
     column![
         text("Share yours").size(tokens::FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
         text(link).size(tokens::FS_SM).font(fonts::MONO).style(style::text::body),
-        button(text("Copy contact link").size(tokens::FS_UI).font(fonts::MEDIUM))
+        button_with(text("Copy contact link").size(tokens::FS_UI).font(fonts::MEDIUM), ButtonKind::Secondary)
             .padding([8.0, 14.0])
-            .on_press_maybe(state.contact_link.value().map(|l| Msg::Copied(Ok(l.to_string()))))
-            .style(style::button::secondary),
+            .on_press_maybe(state.contact_link.value().map(|l| Msg::Copied(Ok(l.to_string())))),
     ]
     .spacing(tokens::S2)
     .into()
@@ -288,14 +243,7 @@ fn share_yours(state: &State) -> Element<'_, Msg> {
 /// The Add contact dialog (the "+" by Direct Messages; `openAddContactDialog`): a line of text, the field, the status
 /// line, and one button. The field is a three-row text box, as the web UI's textarea.
 pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
-    let input = iced::widget::text_editor(&state.add_box)
-        .placeholder("dsu1… or dissent://contact/…")
-        .on_action(Msg::AddEdit)
-        .size(tokens::FS_BODY)
-        .line_height(lh(22.0))
-        .padding([10.0, 12.0])
-        .height(88)
-        .style(style::input::editor);
+    let input = text_area(&state.add_box).placeholder("dsu1… or dissent://contact/…").on_action(Msg::AddEdit);
     let mut d = modal::dialog("Add contact")
         .close(&kit.icons, Msg::CloseDialog)
         .push(text("Paste their address to start a direct conversation. A contact link works too.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
@@ -307,10 +255,6 @@ pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     d.action(modal::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
 }
 
-fn lh(px: f32) -> text::LineHeight {
-    text::LineHeight::Absolute(px.into())
-}
-
 /// Active Now (`FriendsAside`), a card in the right column: friends in a call first, then the rest who are online, or
 /// a quiet note when nobody is.
 fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [ConversationSummary]) -> Element<'a, Msg> {
@@ -320,11 +264,6 @@ fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [
     let in_call = contacts.iter().filter_map(|p| call_of(&p.root_id, conversations).map(|w| (p, format!("In a call · {w}"))));
     let online = contacts.iter().filter(|p| presence(p) != Presence::Offline && call_of(&p.root_id, conversations).is_none()).map(|p| (p, presence_label(presence(p)).to_string()));
     let cards: Vec<(&ContactEntry, String)> = in_call.chain(online).collect();
-    let card_style = |t: &iced::Theme, st: button::Status| {
-        let p = Palette::of(t);
-        let hovered = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style { background: Some(Background::Color(if hovered { p.elevated } else { p.sidebar })), text_color: p.text, border: iced::border::rounded(tokens::R2), ..button::Style::default() }
-    };
     if cards.is_empty() {
         col = col.push(
             container(
@@ -337,53 +276,22 @@ fn active_now<'a>(state: &'a State, images: &'a ImageCache, conversations: &'a [
             )
             .padding(tokens::S4)
             .width(Length::Fill)
-            .style(|t| {
-                let p = Palette::of(t);
-                container::Style { background: Some(Background::Color(p.sidebar)), border: iced::border::rounded(tokens::R2), ..container::Style::default() }
-            }),
+            .style(style::container::patch(|p| p.sidebar, tokens::R2)),
         );
     } else {
         let mut list = Column::new().spacing(tokens::S1);
         for (p, sub) in cards {
-            list = list.push(
-                button(
-                    container(
-                        row![
-                            avatar(images, &p.root_id, &p.display_name, p.avatar.as_deref(), AvatarSize::Md, Some(presence(p))),
-                            column![
-                                text(p.display_name.as_str()).size(tokens::FS_UI).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong),
-                                text(sub).size(tokens::FS_META).wrapping(text::Wrapping::None).line_height(text::LineHeight::Absolute(16.into())).style(style::text::muted),
-                            ]
-                            .width(Length::Fill)
-                        ]
-                        .spacing(tokens::S3)
-                        .align_y(Alignment::Center),
-                    )
-                    .center_y(40)
-                    .clip(true),
-                )
-                .padding(tokens::S2)
-                .width(Length::Fill)
-                .on_press(Msg::Act(Act::Message(p.root_id.clone())))
-                .style(card_style),
+            let who = ListRow::two_line(
+                text(p.display_name.as_str()).size(tokens::FS_UI).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None).style(style::text::strong),
+                text(sub).size(tokens::FS_META).wrapping(text::Wrapping::None).line_height(lh(16.0)).style(style::text::muted),
+                0.0,
             );
+            let pic = avatar(images, &p.root_id, &p.display_name, p.avatar.as_deref(), AvatarSize::Md, Some(presence(p)));
+            list = list.push(ListRow::new(pic, who, ButtonKind::Tile).height(40.0).padding(tokens::S2).on_press(Msg::Act(Act::Message(p.root_id.clone()))));
         }
         col = col.push(list);
     }
     right_card(scroll(col).height(Length::Fill).into(), tokens::RIGHT_WIDE_W)
-}
-
-/// The right column's card (`RightPanel`): rounded, bordered, on the panel colour, 8 px in from the window's right and
-/// bottom edges and 8 px below the header. `width` is the column's, margins included.
-pub fn right_card<'a>(content: Element<'a, Msg>, width: f32) -> Element<'a, Msg> {
-    container(container(content).width(Length::Fill).height(Length::Fill).clip(true).style(|t| {
-        let p = Palette::of(t);
-        container::Style { background: Some(Background::Color(p.panel)), border: iced::border::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..container::Style::default() }
-    }))
-    .width(width)
-    .height(Length::Fill)
-    .padding(iced::Padding { top: tokens::S2, right: tokens::S2, bottom: tokens::S2, left: 0.0 })
-    .into()
 }
 
 /// "My contact link" (`openContactDialog`): the link read-only in mono with Copy beside it, its QR code (scanning it
@@ -395,7 +303,7 @@ pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a
         .size(tokens::FS_META)
         .width(Length::Fill)
         // Read-only, not disabled: the link reads at full strength.
-        .style(|t, st| style::input::default(t, if st == text_input::Status::Disabled { text_input::Status::Active } else { st }));
+        .style(style::input::read_only);
     let copy = modal::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), style::button::Button::Primary);
     let mut d = modal::dialog("My contact link")
         .close(&look.kit.icons, Msg::CloseDialog)
@@ -406,7 +314,7 @@ pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a
     }
     if let Some(me) = look.me {
         let short = if me.chars().count() > 16 { format!("{}…{}", me.chars().take(8).collect::<String>(), me.chars().skip(me.chars().count() - 6).collect::<String>()) } else { me.to_string() };
-        let copy_me = button(look.kit.icons.themed(Icon::Copy, 16.0, |p| p.muted)).padding(4).on_press(Msg::Act(Act::CopyAddress(me.to_string()))).style(style::button::icon);
+        let copy_me = button_with(look.kit.icons.themed(Icon::Copy, tokens::ICON_SM, |p| p.muted), ButtonKind::Icon).padding(tokens::S1).on_press(Msg::Act(Act::CopyAddress(me.to_string())));
         d = d.push(
             row![
                 text("Your address").size(tokens::FS_BODY).style(style::text::muted),

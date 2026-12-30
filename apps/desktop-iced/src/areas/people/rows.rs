@@ -40,7 +40,8 @@ pub fn presence_label(p: Presence) -> &'static str {
 /// The default banner behind a profile: a 135° gradient on the hue of the person's id (`bannerBackground` in
 /// `profile/banner.ts`, without an own banner or theme).
 pub fn banner_background(seed: &str) -> iced::Background {
-    use crate::ui::avatar::{hue_of, oklch};
+    use crate::ui::atoms::avatar::hue_of;
+    use crate::ui::palette::oklch;
     let hue = hue_of(seed) as f32;
     let gradient = iced::gradient::Linear::new(iced::Radians(135f32.to_radians())).add_stop(0.0, oklch(0.45, 0.11, hue)).add_stop(1.0, oklch(0.32, 0.08, hue));
     iced::Background::Gradient(iced::Gradient::Linear(gradient))

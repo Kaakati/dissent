@@ -250,6 +250,71 @@ impl Gallery {
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
 
+        // Batch C: the people pages' buttons (Add Friend's toggle, a friend's round action, a banner's button, a
+        // themed profile's buttons, the gate's choice card, a bare accent link).
+        let people = row![
+            atoms::button_with(text("Add Friend").size(tokens::FS_SM).font(fonts::SEMIBOLD), ButtonKind::Toggle { on: false }).padding([9.0, tokens::S4]).on_press(Msg::Noop),
+            atoms::button_with(text("Add Friend").size(tokens::FS_SM).font(fonts::SEMIBOLD), ButtonKind::Toggle { on: true }).padding([9.0, tokens::S4]).on_press(Msg::Noop),
+            atoms::button::IconButton::new(icons, Icon::MessageCircle, ButtonKind::Round(atoms::Round::Sidebar)).glyph(icons, Icon::MessageCircle, 18.0, |p| p.text).size(36.0).on_press(Msg::Noop),
+            container(atoms::button::IconButton::new(icons, Icon::Ellipsis, ButtonKind::Round(atoms::Round::Banner)).glyph(icons, Icon::Ellipsis, 16.0, |_| palette::THEMED_TEXT).on_press(Msg::Noop))
+                .padding(tokens::S2)
+                .style(style::container::patch(|p| p.accent, tokens::R2)),
+            container(
+                row![
+                    atoms::button_with(text("Message").size(tokens::FS_UI).font(fonts::SEMIBOLD), ButtonKind::Shade).padding([8.0, 14.0]).on_press(Msg::Noop),
+                    atoms::button_with(text("Cancel").size(tokens::FS_UI).color(palette::THEMED_TEXT), ButtonKind::ShadeGhost).padding([8.0, tokens::S3]).on_press(Msg::Noop),
+                    atoms::button_with(text("2 Mutual Servers").size(tokens::FS_CAPTION), ButtonKind::Quiet { themed: true }).padding(0).on_press(Msg::Noop),
+                ]
+                .spacing(tokens::S2)
+                .align_y(Alignment::Center)
+            )
+            .padding(tokens::S2)
+            .style(style::container::fixed(style::container::profile_card(
+                self.kit.palette(),
+                Some((palette::hex_color(0x5b3fd1), palette::hex_color(0x2a1a6e), palette::hex_color(0x7b61ff))),
+                iced::Shadow::default()
+            ))),
+            atoms::button_with(text("Restore from a recovery phrase").size(tokens::FS_BODY), ButtonKind::TextAccent).padding(0).on_press(Msg::Noop),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+        let choice = container(
+            atoms::button_with(column![atoms::body("Use the installed profile"), atoms::muted("Opens the profile of the installed Dissent.")].spacing(tokens::S1), ButtonKind::Choice)
+                .width(Length::Fill)
+                .padding(tokens::S4)
+                .on_press(Msg::Noop),
+        )
+        .width(360);
+        let face = |seed: &'static str, name: &'static str| Avatar::new(seed, name).presence(Some(Presence::Online));
+        let list_rows = column![
+            molecules::ListRow::new(face("maya", "Maya"), text("Maya").size(tokens::FS_UI).font(fonts::MEDIUM), ButtonKind::Item { hovered: false, flat: false })
+                .trail(atoms::pill("Admin", Pill::AccentTint))
+                .height(tokens::ROW_MEMBER)
+                .on_press(Msg::Noop),
+            molecules::ListRow::new(
+                face("jonas", "Jonas"),
+                molecules::ListRow::two_line(text("Jonas").size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong), atoms::muted("Hovered elsewhere").size(tokens::FS_META), 0.0),
+                ButtonKind::Item { hovered: true, flat: true },
+            )
+            .height(56.0)
+            .on_press(Msg::Noop),
+            molecules::ListRow::new(face("omar", "Omar"), atoms::muted("Selected row"), ButtonKind::Row { selected: true }).padding([6.0, tokens::S2]).on_press(Msg::Noop),
+            molecules::ListRow::new(face("leila", "Leila"), atoms::body("A tile"), ButtonKind::Tile).height(40.0).padding(tokens::S2).on_press(Msg::Noop),
+        ]
+        .spacing(tokens::S1)
+        .width(360);
+        let tabs = row![
+            molecules::tab("Online", None, true, Msg::Noop),
+            molecules::tab("All", None, false, Msg::Noop),
+            molecules::tab("Pending", Some("2".into()), false, Msg::Noop),
+        ]
+        .spacing(tokens::S2);
+        let titled = container(organisms::right_card(
+            organisms::titled_card("Members — 2".into(), atoms::muted("The card's body").into(), Some(container(atoms::btn("Leave group", Some(Msg::Noop), ButtonKind::DangerOutline)).padding(tokens::S4).into())),
+            tokens::RIGHT_W,
+        ))
+        .height(220);
+
         // ---- Molecules ----
         let fields = row![
             container(molecules::form_field("Channel name", atoms::input("general", ""), Help::Hint("Lowercase, no spaces."))).width(260),
@@ -355,6 +420,9 @@ impl Gallery {
             glyphs,
             area,
             shell,
+            people,
+            choice,
+            chat,
             caption("Molecules"),
             fields,
             notes,
@@ -362,7 +430,10 @@ impl Gallery {
             row![heads, menu_rows, cards].spacing(tokens::S6).align_y(Alignment::Start),
             shell_molecules,
             strip,
+            row![list_rows, tabs].spacing(tokens::S6).align_y(Alignment::Start),
+            chat_molecules,
             caption("Organisms"),
+            titled,
             bar,
             card,
             rail_items,

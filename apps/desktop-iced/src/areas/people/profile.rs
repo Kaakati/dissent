@@ -5,44 +5,33 @@
 
 use dissent_ui_model::moderation;
 use dissent_ui_model::people::{self, Role};
-use iced::widget::{button, column, container, row, text, text_input, Column, Row};
-use iced::{border, Alignment, Background, Color, Element, Length};
+use iced::widget::{column, container, row, text, Column, Row};
+use iced::{Alignment, Color, Element, Length};
 
 use super::look::{banner, card_style, Ink, ProfileLook};
 use super::rows::{avatar, short_tag};
 use super::{Act, Look, Msg, State};
-use crate::ui::{fonts, modal, pill, style, tokens, AvatarSize, Icon, Kit, Palette, Pill};
+use crate::ui::atoms::{btn_lg, button_with, input, ButtonKind};
+use crate::ui::{fonts, modal, pill, style, tokens, AvatarSize, Icon, Kit, Pill};
 
 fn heading<'a>(ink: Ink, label: &'a str) -> Element<'a, Msg> {
     container(text(label.to_uppercase()).size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).color(ink.muted)).padding([tokens::S3, 0.0]).into()
 }
 
-/// A dark translucent fill for the secondary and ghost buttons on a themed profile (`--elevated`, `--hover`).
-fn themed_button(rest: f32, hover: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, st| {
-        let a = if matches!(st, button::Status::Hovered | button::Status::Pressed) { hover } else { rest };
-        button::Style { background: (a > 0.0).then_some(Background::Color(Color { a, ..Color::BLACK })), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..button::Style::default() }
-    }
-}
-
+/// A button of the profile dialog: the danger or primary look, or on a themed profile a dark translucent fill.
 fn action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
-    let themed = ink.themed && !primary && !danger;
-    let fill = themed_button(0.34, 0.48);
-    let style = move |t: &iced::Theme, st| {
-        if danger {
-            style::button::danger(t, st)
-        } else if primary {
-            style::button::primary(t, st)
-        } else if themed {
-            fill(t, st)
-        } else {
-            style::button::secondary(t, st)
-        }
+    let kind = if danger {
+        ButtonKind::Danger
+    } else if primary {
+        ButtonKind::Primary
+    } else if ink.themed {
+        ButtonKind::Shade
+    } else {
+        ButtonKind::Secondary
     };
-    button(row![kit.icons.view(icon, tokens::ICON_SM, Color::WHITE), text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)].spacing(tokens::S2).align_y(Alignment::Center))
+    button_with(row![kit.icons.themed(icon, tokens::ICON_SM, |p| p.on_accent), text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)].spacing(tokens::S2).align_y(Alignment::Center), kind)
         .padding([8.0, 14.0])
         .on_press(msg)
-        .style(style)
         .into()
 }
 
@@ -94,10 +83,9 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
     } else {
         for c in &view.mutual_communities {
             body = body.push(
-                button(text(c.name.as_str()).size(tokens::FS_UI).color(ink.text))
+                button_with(text(c.name.as_str()).size(tokens::FS_UI).color(ink.text), ButtonKind::Link)
                     .padding([4.0, 0.0])
-                    .on_press(Msg::Out(super::Out::Open(crate::store::Route::Server { community: c.id.clone(), channel: None })))
-                    .style(style::button::link),
+                    .on_press(Msg::Out(super::Out::Open(crate::store::Route::Server { community: c.id.clone(), channel: None }))),
             );
         }
     }
@@ -112,10 +100,7 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
         body = body.push(heading(ink, "Address")).push(
             row![
                 text(short).size(tokens::FS_SM).font(fonts::MONO).color(ink.strong),
-                button(kit.icons.view(Icon::Copy, tokens::ICON_SM, ink.muted))
-                    .padding(4)
-                    .on_press(Msg::Act(Act::CopyAddress(user.to_string())))
-                    .style(style::button::icon),
+                button_with(kit.icons.view(Icon::Copy, tokens::ICON_SM, ink.muted), ButtonKind::Icon).padding(tokens::S1).on_press(Msg::Act(Act::CopyAddress(user.to_string()))),
             ]
             .spacing(tokens::S2)
             .align_y(Alignment::Center),
@@ -131,26 +116,23 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
         if editing {
             body = body.push(
                 row![
-                    text_input("Only visible to you", note).on_input(Msg::NoteText).on_submit(Msg::SaveNote).padding([8.0, 10.0]).size(tokens::FS_UI).style(move |t, st| {
-                        let mut s = style::input::default(t, st);
-                        if ink.themed {
-                            // `--input` and `--input-border` on a themed profile.
-                            s.background = Background::Color(Color { a: 0.34, ..Color::BLACK });
-                            s.border.color = Color { a: 0.28, ..Color::WHITE };
-                            s.value = Color::WHITE;
-                            s.placeholder = ink.muted;
-                        }
-                        s
-                    }),
-                    button(text("Save").size(tokens::FS_UI).font(fonts::SEMIBOLD)).padding([8.0, 12.0]).on_press(Msg::SaveNote).style(style::button::primary),
-                    button(text("Cancel").size(tokens::FS_UI).color(ink.text)).padding([8.0, 12.0]).on_press(Msg::EditNote(false)).style(move |t, st| if ink.themed { themed_button(0.0, 0.22)(t, st) } else { style::button::ghost(t, st) }),
+                    input("Only visible to you", note)
+                        .on_input(Msg::NoteText)
+                        .on_submit(Msg::SaveNote)
+                        .padding([8.0, 10.0])
+                        .line_height(text::LineHeight::default())
+                        .style(if ink.themed { style::input::profile_theme } else { style::input::default }),
+                    button_with(text("Save").size(tokens::FS_UI).font(fonts::SEMIBOLD), ButtonKind::Primary).padding([8.0, tokens::S3]).on_press(Msg::SaveNote),
+                    button_with(text("Cancel").size(tokens::FS_UI).color(ink.text), if ink.themed { ButtonKind::ShadeGhost } else { ButtonKind::Ghost })
+                        .padding([8.0, tokens::S3])
+                        .on_press(Msg::EditNote(false)),
                 ]
                 .spacing(tokens::S2)
                 .align_y(Alignment::Center),
             );
         } else {
             let shown = view.note.as_deref().filter(|n| !n.is_empty()).unwrap_or("Add a note (only visible to you)");
-            body = body.push(button(text(shown).size(tokens::FS_SM).color(ink.text)).padding([4.0, 0.0]).on_press(Msg::EditNote(true)).style(style::button::link));
+            body = body.push(button_with(text(shown).size(tokens::FS_SM).color(ink.text), ButtonKind::Link).padding([4.0, 0.0]).on_press(Msg::EditNote(true)));
         }
         body = body.push(heading(ink, "Safety number")).push(
             text(people::safety_line(&view.display_name, view.verified_ms, view.key_changed_ms, |ms| people::short_date(ms, &chrono::Local)))
@@ -177,7 +159,7 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
             }
         }
     }
-    let close = button(kit.icons.view(Icon::X, tokens::ICON, ink.muted)).padding(6).on_press(Msg::CloseDialog).style(style::button::icon);
+    let close = button_with(kit.icons.view(Icon::X, tokens::ICON, ink.muted), ButtonKind::Icon).padding(6).on_press(Msg::CloseDialog);
     let card = column![
         iced::widget::stack![banner, container(close).align_right(Length::Fill).padding(tokens::S2)],
         container(pic).padding([tokens::S3, tokens::S5]),
@@ -185,15 +167,10 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
         container(actions).padding(tokens::S5),
     ]
     .width(tokens::DIALOG_W);
-    container(card)
-        .style(move |t: &iced::Theme| {
-            let base = style::container::dialog(t);
-            match colors {
-                Some(_) => card_style(Palette::of(t), colors, base.shadow),
-                None => base,
-            }
-        })
-        .into()
+    match colors {
+        Some(_) => container(card).style(style::container::fixed(card_style(kit.palette(), colors, kit.palette().shadow[2]))).into(),
+        None => container(card).style(style::container::dialog).into(),
+    }
 }
 
 pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number: Option<&'a Result<String, String>>) -> Element<'a, Msg> {
@@ -211,7 +188,7 @@ pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number:
                         container(text(g.to_string()).font(fonts::MONO).size(tokens::FS_BODY).style(style::text::strong))
                             .center_x(Length::Fill)
                             .padding([10.0, 0.0])
-                            .style(|t| style::container::surface(Palette::of(t), Palette::of(t).rail))
+                            .style(style::container::fill_of(|p| p.rail))
                             .into()
                     }))
                     .spacing(tokens::S2),
@@ -221,11 +198,8 @@ pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number:
     }
     let header = text(title).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong);
     let buttons = row![
-        button(text("Not now").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::outline),
-        button(text("They match").size(tokens::FS_UI).font(fonts::SEMIBOLD))
-            .padding([10.0, 20.0])
-            .on_press_maybe(number.is_some_and(|n| n.is_ok()).then_some(Msg::SafetyMatch))
-            .style(style::button::primary),
+        button_with(text("Not now").size(tokens::FS_UI).font(fonts::MEDIUM), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::CloseDialog),
+        btn_lg("They match", number.is_some_and(|n| n.is_ok()).then_some(Msg::SafetyMatch), ButtonKind::Primary),
     ]
     .spacing(tokens::S2);
     let _ = kit;
@@ -249,29 +223,26 @@ pub fn nickname_dialog<'a>(kit: &'a Kit, title: &'a str, value: &'a str) -> Elem
 /// A small button of the profile card (`Button size="sm" className="flex-1"`): 32 px, 13 px text, sharing the row. On a
 /// themed card a secondary one is a dark translucent fill.
 fn card_action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
-    let fg = if primary || danger { Color::WHITE } else { ink.strong };
-    let themed = ink.themed && !primary && !danger;
-    button(
+    let fg = if primary || danger { kit.palette().on_accent } else { ink.strong };
+    let kind = if danger {
+        ButtonKind::Danger
+    } else if primary {
+        ButtonKind::Primary
+    } else if ink.themed {
+        ButtonKind::Shade
+    } else {
+        ButtonKind::Secondary
+    };
+    button_with(
         container(row![kit.icons.view(icon, tokens::ICON_SM, fg), text(label).size(tokens::FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center))
             .center_x(Length::Fill)
-            .center_y(32),
+            .center_y(tokens::HIT),
+        kind,
     )
     .padding([0.0, tokens::S3])
-    .height(32)
+    .height(tokens::HIT)
     .width(Length::Fill)
     .on_press(msg)
-    .style(move |t, st| {
-        if danger {
-            style::button::danger(t, st)
-        } else if primary {
-            style::button::primary(t, st)
-        } else if themed {
-            let a = if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.48 } else { 0.34 };
-            button::Style { background: Some(Background::Color(Color { a, ..Color::BLACK })), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..button::Style::default() }
-        } else {
-            style::button::secondary(t, st)
-        }
-    })
     .into()
 }
 
@@ -290,7 +261,7 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
     let shown = state.profile(user).map(ProfileLook::of_user);
     let colors = shown.and_then(|l| l.colors());
     let ink = Ink::new(&p, colors);
-    let frame = move |content: Element<'a, Msg>| -> Element<'a, Msg> { container(content).width(300).clip(true).style(move |_| card_style(&p, colors, p.shadow[1])).into() };
+    let frame = move |content: Element<'a, Msg>| -> Element<'a, Msg> { container(content).width(300).clip(true).style(style::container::fixed(card_style(&p, colors, p.shadow[1]))).into() };
     let (Some(view), Some(shown)) = (state.profile(user), shown) else {
         return frame(container(text("Loading…").size(tokens::FS_SM).style(style::text::muted)).padding(tokens::S4).into());
     };
@@ -299,7 +270,7 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
     let is_me = look.me == Some(user);
 
     let pic = avatar(look.images, &view.root_id, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(ink.ring);
-    let ringed = container(pic).padding(6).style(move |_| container::Style { background: Some(Background::Color(ink.ring)), border: border::rounded(50), ..container::Style::default() });
+    let ringed = container(pic).padding(6).style(style::container::patch_color(ink.ring, 50.0));
 
     let mut body = Column::new().padding(iced::Padding { top: 0.0, left: tokens::S4, right: tokens::S4, bottom: tokens::S4 });
     body = body.push(ink_text(view.display_name.as_str(), tokens::FS_HEAD, ink.strong).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())));
@@ -316,7 +287,7 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
             .height(20)
             .align_y(Alignment::Center)
             .padding([0.0, tokens::S2])
-            .style(move |_| container::Style { background: Some(Background::Color(ink.chip)), border: border::rounded(10), ..container::Style::default() })
+            .style(style::container::patch_color(ink.chip, 10.0))
             .into()
     };
     if let Some(m) = member {

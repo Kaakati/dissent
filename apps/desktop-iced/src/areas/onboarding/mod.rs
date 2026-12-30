@@ -69,11 +69,7 @@ fn brand<'a, M: 'a>() -> iced::Element<'a, M> {
     use crate::ui::{fonts, style};
     use iced::widget::{container, row, text};
     row![
-        container(crate::views::parts::owl(32.0, |p| p.on_accent)).center(56).style(|t: &iced::Theme| iced::widget::container::Style {
-            background: Some(iced::Background::Color(crate::ui::Palette::of(t).accent)),
-            border: iced::border::rounded(16),
-            ..Default::default()
-        }),
+        container(crate::ui::atoms::owl(32.0, |p| p.on_accent)).center(56).style(style::container::patch(|p| p.accent, 16.0)),
         text("Dissent").size(27).line_height(iced::widget::text::LineHeight::Absolute(34.into())).font(fonts::BOLD).style(style::text::strong),
     ]
     .spacing(14)
@@ -81,20 +77,8 @@ fn brand<'a, M: 'a>() -> iced::Element<'a, M> {
     .into()
 }
 
-/// A note with a mark (`Callout` in `gate.tsx`): panel fill, border, 8 px radius, 16 x 14 padding, a 16 px circle-alert
-/// and 14 px text; `warn` colours both in the warning colour, otherwise the mark is accent and the text muted.
+/// A note with a mark (`Callout` in `gate.tsx`); `warn` colours it in the warning colour.
 fn callout<'a, M: 'a>(icons: &crate::ui::icons::Icons, warn: bool, body: &'a str) -> iced::Element<'a, M> {
-    use crate::ui::{style, tokens, Palette};
-    use iced::widget::{container, row, text};
-    let mark = container(icons.themed(crate::ui::icons::Icon::CircleAlert, 16.0, move |p| if warn { p.warn } else { p.accent_text }))
-        .padding(iced::Padding { top: 2.0, ..iced::Padding::ZERO });
-    let body = text(body)
-        .size(tokens::FS_UI)
-        .line_height(iced::widget::text::LineHeight::Absolute(20.into()))
-        .style(move |t: &iced::Theme| {
-            let p = Palette::of(t);
-            iced::widget::text::Style { color: Some(if warn { p.warn } else { p.muted }) }
-        })
-        .width(iced::Length::Fill);
-    container(row![mark, body].spacing(tokens::S3)).padding([14.0, tokens::S4]).width(iced::Length::Fill).style(style::container::card).into()
+    use crate::ui::molecules::{callout, CalloutKind};
+    callout(icons, if warn { CalloutKind::Warn } else { CalloutKind::Info }, body)
 }

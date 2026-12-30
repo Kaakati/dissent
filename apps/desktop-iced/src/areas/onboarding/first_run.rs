@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use dissent_app::Services;
 use dissent_core::{Engine, EngineEvent, MeView};
-use iced::widget::{button, checkbox, column, container, row, text, text_editor, text_input, Space};
+use iced::widget::{button, column, container, row, text, text_editor, Space};
 use iced::{Alignment, Element, Length, Task};
 
 use super::{brand, callout};
 use crate::areas::files::os::{Pick, PickFn};
 use crate::areas::Cx;
 use crate::boot::Booted;
-use crate::ui::avatar::{Avatar, AvatarSize};
+use crate::ui::atoms::{button_with, field_checkbox, input, lh, text_area, tip, Avatar, AvatarSize, ButtonKind, TipPosition};
 use crate::ui::icons::Icon;
 use crate::ui::style::button::Button as B;
 use crate::ui::{fonts, modal, style, tokens, Palette};
@@ -463,7 +463,7 @@ impl State {
         // The React card is one row: avatar, name and tag, help text (`bg-panel px-s-5 py-s-4 gap-s-4`). Here the name
         // is an input that looks like the name line, and the avatar is the button that picks a picture.
         let name = column![
-            text_input("Set a display name later", &self.name)
+            input("Set a display name later", &self.name)
                 .id(iced::widget::Id::new(NAME_ID))
                 .on_input(Msg::Name)
                 .size(17)
@@ -471,14 +471,14 @@ impl State {
                 .font(fonts::SEMIBOLD)
                 .padding([0.0, 0.0])
                 .width(Length::Fill)
-                .style(bare_input),
+                .style(style::input::bare),
             text(tag).size(tokens::FS_UI).line_height(lh(20.0)).font(fonts::MONO).style(style::text::muted),
         ]
         .width(Length::Fill);
-        let avatar = crate::ui::popover::tip(
-            button(Avatar::new(seed, shown).size(AvatarSize::Md)).on_press_maybe((!self.picture_busy).then_some(Msg::ChoosePicture)).padding(0).style(style::button::ghost),
+        let avatar = tip(
+            button_with(Avatar::new(seed, shown).size(AvatarSize::Md), ButtonKind::Ghost).on_press_maybe((!self.picture_busy).then_some(Msg::ChoosePicture)).padding(0),
             if self.picture_busy { "Saving…" } else { "Choose picture" },
-            crate::ui::popover::TipPosition::Top,
+            TipPosition::Top,
         );
         let profile = container(
             row![
@@ -515,25 +515,23 @@ impl State {
                     .height(52)
                     .center_y(52)
                     .width(Length::Fill)
-                    .style(|t: &iced::Theme| surface(Palette::of(t).sidebar))
+                    .style(style::container::patch(|p| p.sidebar, tokens::R2))
                     .into()
                 }))
                 .spacing(10),
             );
         }
-        let grid = container(grid).padding(tokens::S4).width(Length::Fill).style(|t: &iced::Theme| surface(Palette::of(t).ink));
+        let grid = container(grid).padding(tokens::S4).width(Length::Fill).style(style::container::patch(|p| p.ink, tokens::R2));
 
         // The actions (`gap-s-3`): the box and its label take the room left, then 44 px buttons.
         let tall = |b: button::Button<'a, Msg>| b.padding([13.0, tokens::S5]);
         let mut actions = row![
-            checkbox(self.saved)
+            field_checkbox(self.saved)
                 .label("I wrote these words down somewhere safe")
                 .on_toggle(Msg::Saved)
-                .size(20)
                 .spacing(tokens::S3)
                 .text_size(tokens::FS_UI)
                 .text_line_height(lh(20.0))
-                .style(style::checkbox::field)
                 .width(Length::Fill),
             tall(modal::btn_icon(icons, Icon::Copy, "Copy", (!words.is_empty()).then_some(Msg::Copy), B::Outline)),
         ]
@@ -562,7 +560,7 @@ impl State {
         let body = |t: &'a str| text(t).size(tokens::FS_BODY).line_height(lh(22.0));
         // `text-accent-text hover:underline`.
         let link = |t: &'a str, m: Msg| {
-            button(body(t)).on_press(m).padding(0).style(|t: &iced::Theme, _| button::Style { text_color: Palette::of(t).accent_text, ..Default::default() })
+            button_with(body(t), ButtonKind::TextAccent).on_press(m).padding(0)
         };
         right = right.push(
             row![
@@ -580,10 +578,10 @@ impl State {
         let right = container(iced::widget::scrollable(container(right).center_x(Length::Fill).padding([60.0, 0.0])).direction(style::scroll::thin()).style(style::scroll::default))
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(|t: &iced::Theme| panel(t, |p| p.chat));
+            .style(style::container::section(|p| p.chat));
         // `grid-cols-[640px_minmax(0,1fr)] gap-s-2 bg-rail p-s-2`.
-        let left = container(left).width(640).height(Length::Fill).style(|t: &iced::Theme| panel(t, |p| p.sidebar));
-        let page = container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(|t: &iced::Theme| surface_flat(Palette::of(t).rail));
+        let left = container(left).width(640).height(Length::Fill).style(style::container::section(|p| p.sidebar));
+        let page = container(row![left, right].spacing(tokens::S2)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).style(style::container::patch(|p| p.rail, 0.0));
 
         let layers = match &self.dialog {
             Dialog::None => Vec::new(),
@@ -593,14 +591,7 @@ impl State {
                     .description("Replaces the identity on this device with the one from the phrase.")
                     .close(icons, Msg::CloseDialog)
                     .push(
-                        text_editor(phrase)
-                            .placeholder("24 recovery words, separated by spaces")
-                            .on_action(Msg::RestoreEdit)
-                            .size(tokens::FS_BODY)
-                            .line_height(lh(22.0))
-                            .padding([10.0, tokens::S3])
-                            .height(88)
-                            .style(style::input::editor),
+                        text_area(phrase).placeholder("24 recovery words, separated by spaces").on_action(Msg::RestoreEdit),
                     );
                 if let Some(e) = error {
                     d = d.push(text(e).size(tokens::FS_SM).style(style::text::danger));
@@ -631,40 +622,6 @@ impl State {
     }
 }
 
-fn lh(px: f32) -> iced::widget::text::LineHeight {
-    iced::widget::text::LineHeight::Absolute(px.into())
-}
-
-/// A rounded section (`rounded-lg border border-border`) on the palette colour `fill` picks.
-fn panel(t: &iced::Theme, fill: fn(&Palette) -> iced::Color) -> container::Style {
-    let p = Palette::of(t);
-    container::Style { background: Some(iced::Background::Color(fill(p))), text_color: Some(p.text), border: iced::Border { color: p.border, width: 1.0, radius: tokens::R2.into() }, ..Default::default() }
-}
-
-/// A rounded fill with no edge (the phrase box and its cells).
-fn surface(color: iced::Color) -> container::Style {
-    container::Style { background: Some(iced::Background::Color(color)), border: iced::border::rounded(tokens::R2), ..Default::default() }
-}
-
-/// A plain fill (the page behind the two sections).
-fn surface_flat(color: iced::Color) -> container::Style {
-    container::Style { background: Some(iced::Background::Color(color)), ..Default::default() }
-}
-
-/// The name field drawn as the name line: no fill and no edge until focused, then a faint underline-free box.
-fn bare_input(t: &iced::Theme, status: iced::widget::text_input::Status) -> iced::widget::text_input::Style {
-    let p = Palette::of(t);
-    let base = style::input::style(p, status);
-    let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
-    iced::widget::text_input::Style {
-        background: iced::Background::Color(iced::Color::TRANSPARENT),
-        border: iced::Border { color: if focused { p.border_strong } else { iced::Color::TRANSPARENT }, width: 0.0, radius: 0.0.into() },
-        placeholder: p.muted,
-        value: p.text_strong,
-        ..base
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Done,
@@ -675,30 +632,20 @@ enum Step {
 /// One step of the list (`Step` in `onboarding.tsx`): 48 px, the 28 px dot (green and empty when done, accent with the
 /// number when current, a 2 px faint ring when to do), the label 16 px; the current row is selected and semibold.
 fn step<'a>(n: &'a str, label: &'a str, state: Step) -> Element<'a, Msg> {
-    let number = text(if state == Step::Done { "" } else { n }).size(tokens::FS_CAPTION).font(fonts::BOLD).style(move |t: &iced::Theme| {
-        let p = Palette::of(t);
-        iced::widget::text::Style { color: Some(if state == Step::Todo { p.muted } else { iced::Color::WHITE }) }
-    });
-    let dot = container(number).center(28).style(move |t: &iced::Theme| {
-        let p = Palette::of(t);
-        let (fill, ring) = match state {
-            Step::Done => (Some(p.success), None),
-            Step::Current => (Some(p.accent), None),
-            Step::Todo => (None, Some(p.faint)),
-        };
-        container::Style {
-            background: fill.map(iced::Background::Color),
-            border: iced::Border { color: ring.unwrap_or(iced::Color::TRANSPARENT), width: if ring.is_some() { 2.0 } else { 0.0 }, radius: 14.0.into() },
-            ..Default::default()
-        }
-    });
+    let ink: fn(&Palette) -> iced::Color = if state == Step::Todo { |p| p.muted } else { |p| p.on_accent };
+    let number = text(if state == Step::Done { "" } else { n }).size(tokens::FS_CAPTION).font(fonts::BOLD).style(style::text::of(ink));
+    let dot = container(number).center(28);
+    let dot: Element<'a, Msg> = match state {
+        Step::Done => dot.style(style::container::patch(|p| p.success, 14.0)).into(),
+        Step::Current => dot.style(style::container::patch(|p| p.accent, 14.0)).into(),
+        Step::Todo => dot.style(style::container::hoop(|p| p.faint, 2.0, 14.0)).into(),
+    };
     let current = state == Step::Current;
     let label = text(label).size(tokens::FS_BODY).line_height(lh(22.0)).font(if current { fonts::SEMIBOLD } else { fonts::MEDIUM }).style(if current { style::text::strong } else { style::text::muted });
-    container(row![dot, label].spacing(14).align_y(Alignment::Center))
-        .padding([0.0, tokens::S3])
-        .height(48)
-        .center_y(48)
-        .width(Length::Fill)
-        .style(move |t: &iced::Theme| if current { surface(Palette::of(t).selected) } else { container::Style::default() })
-        .into()
+    let line = container(row![dot, label].spacing(14).align_y(Alignment::Center)).padding([0.0, tokens::S3]).height(48).center_y(48).width(Length::Fill);
+    if current {
+        line.style(style::container::patch(|p| p.selected, tokens::R2)).into()
+    } else {
+        line.into()
+    }
 }

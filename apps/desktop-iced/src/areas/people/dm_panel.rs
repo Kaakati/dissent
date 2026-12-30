@@ -4,12 +4,17 @@
 //! [`State::panel`].
 
 use dissent_ui_model::people;
-use iced::widget::{button, column, container, pin, row, stack, text, Column, Space};
-use iced::{border, Alignment, Background, Color, Element, Length};
+use iced::widget::{column, container, pin, row, stack, text, Column, Space};
+use iced::{Alignment, Color, Element, Length};
 
 use super::look::{banner, Ink, ProfileLook};
 use super::rows::{avatar, banner_background, short_tag};
 use super::{Act, Look, Msg, State};
+use crate::ui::atoms::button::IconButton;
+use crate::ui::atoms::{button_with, separator, ButtonKind, Round, ServerAvatar};
+use crate::ui::icons::Icons;
+use crate::ui::organisms::right_column;
+use crate::ui::palette::{Palette, THEMED_TEXT};
 use crate::ui::{fonts, menu, style, tokens, AvatarSize, Icon, Placement};
 
 /// The banner's height (`h-[104px]`).
@@ -38,29 +43,24 @@ fn list_row<'a>(mark: Element<'a, Msg>, name: &'a str, tail: Option<String>, ink
 
 /// `ServerMark`: a 24 px rounded square with the server's picture, or its initials on its hue.
 fn server_mark<'a>(look: &Look<'a>, id: &'a str, name: &'a str) -> Element<'a, Msg> {
-    use crate::ui::avatar::{hue_color, hue_of, initials};
     let icon = look.communities.iter().find(|c| c.id == id).and_then(|c| c.icon.as_deref());
     let pic = icon.and_then(|path| look.images.get(crate::ui::ImageKind::Avatar, std::path::Path::new(path)));
-    let face: Element<'a, Msg> = match pic {
-        Some(h) => iced::widget::image(h.clone()).width(24).height(24).content_fit(iced::ContentFit::Cover).border_radius(6).into(),
-        None => text(initials(name)).size(9).font(fonts::BOLD).color(Color::WHITE).into(),
-    };
-    let fill = hue_color(hue_of(id));
-    container(face).center(24).style(move |_| container::Style { background: Some(Background::Color(fill)), border: border::rounded(6), ..Default::default() }).into()
+    ServerAvatar::new(id, name).picture(pic).size(24.0, 6.0, 9.0).into()
 }
 
-/// A round 32 px button on the banner: white on 50 % black (`BANNER_BUTTON`).
-fn banner_button<'a>(content: Element<'a, Msg>, msg: Option<Msg>) -> Element<'a, Msg> {
-    let b = button(container(content).center(32)).width(32).height(32).padding(0).on_press_maybe(msg).style(|_, s| {
-        let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
-        button::Style { background: Some(Background::Color(Color { a: if hover { 0.7 } else { 0.5 }, ..Color::BLACK })), border: border::rounded(16), ..Default::default() }
-    });
+/// A round 32 px button on the banner, on 50 % black (`BANNER_BUTTON`), its glyph in the card's strong ink.
+fn banner_button<'a>(icons: &Icons, icon: Icon, themed: bool, msg: Option<Msg>) -> Element<'a, Msg> {
+    let ink: fn(&Palette) -> Color = if themed { |_| THEMED_TEXT } else { |p| p.text_strong };
+    let mut b = IconButton::new(icons, icon, ButtonKind::Round(Round::Banner)).glyph(icons, icon, tokens::ICON_SM, ink);
+    if let Some(m) = msg {
+        b = b.on_press(m);
+    }
     b.into()
 }
 
 /// The right column with `peer`'s profile panel.
 pub fn dm_panel_view<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<'a, Msg> {
-    super::members::right_column(dm_panel(state, look, peer), tokens::RIGHT_W)
+    right_column(dm_panel(state, look, peer), tokens::RIGHT_W)
 }
 
 /// The panel itself, inside the right column's card.
@@ -68,7 +68,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     let kit = look.kit;
     let p = *kit.palette();
     let Some(view) = state.profile(peer) else {
-        let band = container(Space::new()).width(Length::Fill).height(BANNER_H).style(move |_| container::Style { background: Some(banner_background(peer)), ..Default::default() });
+        let band = container(Space::new()).width(Length::Fill).height(BANNER_H).style(style::container::background(banner_background(peer)));
         let loading = container(text("Loading profile…").size(tokens::FS_SM).style(style::text::muted)).padding(tokens::S4);
         return column![band, loading].into();
     };
@@ -88,7 +88,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     };
     let mut corner = row![].spacing(tokens::S2);
     if let Some(icon) = status {
-        corner = corner.push(banner_button(kit.icons.view(icon, 16.0, ink.strong).into(), None));
+        corner = corner.push(banner_button(&kit.icons, icon, ink.themed, None));
     }
     let key = format!("dm-panel:{peer}");
     let mut acts = vec![Act::Profile(peer.to_string()), Act::Verify(peer.to_string()), Act::CopyAddress(peer.to_string())];
@@ -96,13 +96,13 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
         acts.push(Act::AskRemove { user: peer.to_string(), name: view.display_name.clone() });
     }
     acts.push(Act::AskBlock { user: peer.to_string(), name: view.display_name.clone() });
-    let more = banner_button(kit.icons.view(Icon::Ellipsis, 16.0, ink.strong).into(), Some(Msg::OpenMenu(key.clone(), acts, iced::Vector::ZERO)));
+    let more = banner_button(&kit.icons, Icon::Ellipsis, ink.themed, Some(Msg::OpenMenu(key.clone(), acts, iced::Vector::ZERO)));
     corner = corner.push(menu::dropdown(more, state.menu_for(&key), &kit.icons, Placement::BELOW, Msg::Menu));
 
     // `ring-panel`: the ring is the panel's colour, or the themed card's.
     let ring = if colors.is_some() { ink.ring } else { p.panel };
     let pic = avatar(look.images, peer, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(ring);
-    let ringed = container(pic).padding(RING).style(move |_| container::Style { background: Some(Background::Color(ring)), border: border::rounded(50), ..Default::default() });
+    let ringed = container(pic).padding(RING).style(style::container::patch_color(ring, 50.0));
     let top = stack![
         column![banner(look.images, &shown, BANNER_H), Space::new().height(AVATAR + RING - OVER)],
         pin(container(corner).align_right(Length::Fill).padding(tokens::S2)).width(Length::Fill),
@@ -121,10 +121,7 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
     let toggle = move |which: Mutuals| Msg::PanelList(if open == Some(which) { None } else { Some(which) });
     let part = |s: String, msg: Option<Msg>| {
         let label = text(s).size(tokens::FS_CAPTION).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
-        button(label).padding(0).on_press_maybe(msg).style(move |_, st| button::Style {
-            text_color: if matches!(st, button::Status::Hovered) { ink.text } else { ink.muted },
-            ..Default::default()
-        })
+        button_with(label, ButtonKind::Quiet { themed: ink.themed }).padding(0).on_press_maybe(msg)
     };
     let mut social = row![].spacing(tokens::S2).align_y(Alignment::Center).height(24);
     if !view.mutual_friends.is_empty() {
@@ -155,26 +152,24 @@ pub fn dm_panel<'a>(state: &'a State, look: Look<'a>, peer: &'a str) -> Element<
         _ => {}
     }
     if let Some(since) = view.contact_since_ms.or(view.first_seen_ms) {
-        let line = container(Space::new()).width(Length::Fill).height(1).style(move |_| container::Style { background: Some(Background::Color(p.border)), ..Default::default() });
         body = body
             .push(Space::new().height(tokens::S4))
-            .push(line)
+            .push(separator())
             .push(Space::new().height(tokens::S4))
             .push(text("Member Since").size(tokens::FS_META).font(fonts::SEMIBOLD).color(ink.strong))
             .push(container(text(people::long_date(since, &chrono::Local)).size(tokens::FS_UI).color(ink.text)).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }));
     }
     body = body.push(Space::new().height(Length::Fill));
-    let full = button(container(text("View Full Profile").size(13).font(fonts::MEDIUM)).center_x(Length::Fill).center_y(40))
+    let full = button_with(container(text("View Full Profile").size(tokens::FS_SM).font(fonts::MEDIUM)).center_x(Length::Fill).center_y(tokens::BTN_H), ButtonKind::Outline)
         .width(Length::Fill)
-        .height(40)
+        .height(tokens::BTN_H)
         .padding(0)
-        .style(style::button::outline)
         .on_press(Msg::ShowProfile { user: peer.to_string(), community: None });
     body = body.push(container(full).padding(iced::Padding { top: tokens::S4, ..iced::Padding::ZERO }));
 
     let content = column![top, body].height(Length::Fill);
     let themed: Element<'a, Msg> = match colors {
-        Some(_) => container(content).width(Length::Fill).height(Length::Fill).style(move |_| super::look::card_style(&p, colors, iced::Shadow::default())).into(),
+        Some(_) => container(content).width(Length::Fill).height(Length::Fill).style(style::container::fixed(super::look::card_style(&p, colors, iced::Shadow::default()))).into(),
         None => content.into(),
     };
     // Not scrolled: the panel is short, and View Full Profile sits at the bottom (`mt-auto`).

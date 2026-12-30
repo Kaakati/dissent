@@ -5,9 +5,10 @@
 use dissent_ui_model::profile_theme::{theme_colors, ProfileTheme, Rgb, ThemeColors};
 use dissent_ui_model::server::BANNER_PRESETS;
 use iced::widget::{container, image, Space};
-use iced::{border, Background, Border, Color, Element, Length};
+use iced::{border, Background, Color, Element, Length};
 
-use crate::ui::{tokens, ImageCache, ImageKind, Palette};
+use crate::ui::palette;
+use crate::ui::{style, tokens, ImageCache, ImageKind, Palette};
 
 /// What a profile shows of itself: the banner fields and the colours of a `UserView` or `MeView`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,8 +41,8 @@ impl<'a> ProfileLook<'a> {
     }
 }
 
-pub fn rgb([r, g, b]: Rgb) -> Color {
-    Color::from_rgb8(r, g, b)
+pub fn rgb(c: Rgb) -> Color {
+    palette::rgb8(c)
 }
 
 /// The colours a card's contents use: the app's own, or on a themed card the ones `[data-profile-theme]` sets.
@@ -62,15 +63,14 @@ pub struct Ink {
 
 impl Ink {
     pub fn new(p: &Palette, colors: Option<ThemeColors>) -> Self {
-        let black = |a: f32| Color { a, ..Color::BLACK };
         match colors {
             Some(c) => Ink {
-                strong: Color::WHITE,
-                text: Color::WHITE,
-                muted: Color::from_rgb8(0xe4, 0xe6, 0xea),
-                link: Color::from_rgb8(0xcf, 0xe3, 0xff),
-                panel: black(0.32),
-                chip: black(0.42),
+                strong: palette::THEMED_TEXT,
+                text: palette::THEMED_TEXT,
+                muted: palette::THEMED_MUTED,
+                link: palette::THEMED_LINK,
+                panel: palette::THEMED_PANEL,
+                chip: palette::THEMED_CHIP,
                 ring: rgb(c.ring),
                 themed: true,
             },
@@ -82,22 +82,13 @@ impl Ink {
 /// The card behind a profile: `bg-ink`, or the theme's gradient top to bottom with its edge colour, rounded, with the
 /// menu shadow.
 pub fn card_style(p: &Palette, colors: Option<ThemeColors>, shadow: iced::Shadow) -> container::Style {
-    match colors {
-        Some(c) => container::Style {
-            background: Some(Background::Gradient(iced::gradient::Linear::new(std::f32::consts::PI).add_stop(0.0, rgb(c.top)).add_stop(1.0, rgb(c.bottom)).into())),
-            border: Border { color: rgb(c.edge_top), width: 1.0, radius: tokens::R2.into() },
-            shadow,
-            ..container::Style::default()
-        },
-        None => container::Style { background: Some(Background::Color(p.ink)), border: border::rounded(tokens::R2), shadow, ..container::Style::default() },
-    }
+    style::container::profile_card(p, colors.map(|c| (rgb(c.top), rgb(c.bottom), rgb(c.edge_top))), shadow)
 }
 
 /// The fill behind a banner without a loaded picture: a preset, the primary colour, or the hue gradient.
 pub fn banner_fill(look: &ProfileLook<'_>) -> Background {
     if let Some((_, a, b)) = look.preset.and_then(|i| BANNER_PRESETS.get(i as usize)) {
-        let hex = |c: u32| Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8);
-        return Background::Gradient(iced::gradient::Linear::new(iced::Radians(135f32.to_radians())).add_stop(0.0, hex(*a)).add_stop(1.0, hex(*b)).into());
+        return Background::Gradient(iced::gradient::Linear::new(iced::Radians(135f32.to_radians())).add_stop(0.0, palette::hex_color(*a)).add_stop(1.0, palette::hex_color(*b)).into());
     }
     if let Some((primary, _)) = look.theme {
         return Background::Color(rgb(primary));
@@ -111,8 +102,7 @@ pub fn banner<'a, M: 'a>(images: &ImageCache, look: &ProfileLook<'_>, height: f3
     if let Some(h) = look.picture().and_then(|p| images.get(ImageKind::Picture, std::path::Path::new(p))) {
         return image(h.clone()).width(Length::Fill).height(height).content_fit(iced::ContentFit::Cover).border_radius(top).into();
     }
-    let fill = banner_fill(look);
-    container(Space::new()).width(Length::Fill).height(height).style(move |_| container::Style { background: Some(fill), border: Border { radius: top, ..Border::default() }, ..container::Style::default() }).into()
+    container(Space::new()).width(Length::Fill).height(height).style(style::container::top_rounded(banner_fill(look), tokens::R2)).into()
 }
 
 #[cfg(test)]
