@@ -208,3 +208,42 @@ async fn shell_themed_profiles() {
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member-theme"));
     engine.shutdown().await.expect("shutdown");
 }
+
+fn audio_devices() -> dissent_app::voice::AudioDevices {
+    use dissent_app::voice::DeviceEntry;
+    let dev = |name: &str, default: bool, kind: &'static str, sub: Option<&str>| DeviceEntry { name: name.into(), is_default: default, subtitle: sub.map(str::to_string), kind };
+    dissent_app::voice::AudioDevices {
+        inputs: vec![dev("Microphone (USB Audio)", true, "other", Some("USB")), dev("Headset Microphone (WH-1000XM4)", false, "headset", Some("Bluetooth"))],
+        outputs: vec![dev("Speakers (Realtek Audio)", true, "other", None), dev("Headphones (WH-1000XM4)", false, "headset", Some("Bluetooth")), dev("DELL U2720Q", false, "display", Some("HDMI"))],
+        default_input: Some("Microphone (USB Audio)".into()),
+        default_output: Some("Speakers (Realtek Audio)".into()),
+        input: None,
+        output: Some("Headphones (WH-1000XM4)".into()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn shell_device_menus() {
+    use crate::ui::MenuMsg;
+    use crate::views::shell::Msg as ShellMsg;
+    let (engine, mut rx, _dir) = engine("shot-devices").await;
+    engine.complete_first_run().expect("first run done");
+    engine.set_display_name("Sami".into()).await.expect("name");
+    let mut app = app_on(&engine).await;
+    assert!(!app.shell.audio, "tests never list a device");
+    pump(&mut app, &mut rx).await;
+    // The listed devices are handed in, as the listing would.
+    send(&mut app, Message::Shell(ShellMsg::DeviceMenu(true))).await;
+    send(&mut app, Message::Shell(ShellMsg::Devices(Ok(Arc::new(audio_devices()))))).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-mic-menu"));
+    send(&mut app, Message::Shell(ShellMsg::Menu(MenuMsg::Hover { level: 0, index: 0 }))).await;
+    send(&mut app, Message::Shell(ShellMsg::Menu(MenuMsg::Press { level: 0, index: 0 }))).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-mic-devices"));
+    send(&mut app, Message::Shell(ShellMsg::Menu(MenuMsg::Dismiss))).await;
+    send(&mut app, Message::Shell(ShellMsg::DeviceMenu(false))).await;
+    send(&mut app, Message::Shell(ShellMsg::Devices(Ok(Arc::new(audio_devices()))))).await;
+    send(&mut app, Message::Shell(ShellMsg::Menu(MenuMsg::Press { level: 0, index: 0 }))).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-output-devices"));
+    engine.shutdown().await.expect("shutdown");
+}

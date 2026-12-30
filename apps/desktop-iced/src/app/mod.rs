@@ -143,6 +143,7 @@ impl App {
         app.desktop.listen_for_links();
         app.os = true;
         app.settings = settings::State::new(settings::Hooks { set_start_at_login: crate::os::autostart::set_start_at_login, audio: true });
+        app.shell.audio = true;
         // The disclaimer comes first: the engine starts once it was accepted (now or before).
         let first = match dissent_app::profile::data_dir(dissent_app::profile::mode()) {
             Ok(data_dir) => Task::done(Message::Dialogs(dialogs::Msg::RequireDisclaimer { data_dir })),

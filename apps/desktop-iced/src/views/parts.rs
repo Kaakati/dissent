@@ -737,7 +737,8 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
 pub const PANEL_NAME_W: f32 = 100.0;
 
 /// A split button on the user panel: the control (32 px, 20 px icon) flush with its 16 px options chevron.
-fn split_button<'a>(kit: &Kit, icon: Icon, label: &'a str, on: Option<Msg>, pressed: bool, options: &'a str) -> Element<'a, Msg> {
+fn split_button<'a>(state: &'a State, kit: &'a Kit, icon: Icon, label: &'a str, on: Option<Msg>, pressed: bool, input: bool) -> Element<'a, Msg> {
+    let options = if input { "Microphone options" } else { "Output options" };
     let enabled = on.is_some();
     // Outside a call the control is disabled, at half strength (`disabled:opacity-50`).
     let main = button(container(kit.icons.themed(icon, ICON, move |p| if pressed { p.text_strong } else if enabled { p.text } else { Color { a: 0.5, ..p.text } })).center(HIT))
@@ -767,8 +768,44 @@ fn split_button<'a>(kit: &Kit, icon: Icon, label: &'a str, on: Option<Msg>, pres
                 ..button::Style::default()
             }
         })
-        .on_press(Msg::Act(Act::Ask(Ask::UserSettings)));
-    row![tip(main, label, TipPosition::Top), tip(chevron, options, TipPosition::Top)].into()
+        .on_press(Msg::DeviceMenu(input));
+    let for_ = if input { MenuFor::Mic } else { MenuFor::Output };
+    let chevron: Element<'a, Msg> = match (state.menu_for(&for_), &state.voice) {
+        (Some(m), Some(v)) => {
+            let mut panels = menu::panels(m, &kit.icons, Msg::Menu);
+            panels[0].0 = device_panel(kit, m, if input { v.settings.input_volume } else { v.settings.output_volume }, input);
+            crate::ui::anchored::Anchored::new(tip(chevron, options, TipPosition::Top))
+                .panels(panels)
+                .placement(Placement::Side { side: crate::ui::Side::Above, align: crate::ui::Align::Start, gap: 6.0 })
+                .on_dismiss(Msg::Menu(MenuMsg::Dismiss))
+                .on_key(|key, modifiers| crate::ui::menu::Nav::from_key(key, modifiers).map(|n| Msg::Menu(MenuMsg::Key(n))))
+                .into()
+        }
+        _ => tip(chevron, options, TipPosition::Top),
+    };
+    row![tip(main, label, TipPosition::Top), chevron].into()
+}
+
+/// A device menu's panel (`voice-menus.tsx`): its rows, with the volume slider (`SliderRow` in `menu-items.tsx`: the
+/// label and the percentage over a 0 to 200 range) in the empty header slot.
+fn device_panel<'a>(kit: &'a Kit, m: &'a crate::ui::Menu<Act>, volume: u32, input: bool) -> Element<'a, Msg> {
+    let label = if input { "Input Volume" } else { "Output Volume" };
+    let rows = menu::rows(m, 0, &kit.icons, Msg::Menu).into_iter().zip(m.level(0)).map(|(row, entry)| match entry {
+        crate::ui::Entry::Header(h) if h.is_empty() => column![
+            container(row![text(label).size(FS_UI).font(fonts::MEDIUM).width(Length::Fill), text(format!("{volume}%")).size(FS_META).font(fonts::MONO).style(style::text::muted)].align_y(Alignment::End))
+                .padding(iced::Padding { top: 6.0, left: S2, right: S2, bottom: 0.0 }),
+            container(
+                iced::widget::slider(0..=dissent_app::voice_settings::MAX_VOLUME, volume, move |v| Msg::Volume(input, v))
+                    .on_release(Msg::VolumeDone)
+                    .style(style::slider::default)
+                    .width(Length::Fill)
+            )
+            .padding(iced::Padding { top: 4.0, left: S2, right: S2, bottom: S2 }),
+        ]
+        .into(),
+        _ => row,
+    });
+    container(column(rows)).width(crate::ui::tokens::MENU_W).padding(crate::ui::tokens::MENU_PAD).style(style::container::menu).into()
 }
 
 /// The user panel (`user-bar.tsx`): a rounded card with the voice strip while in a call, then your avatar, name and
@@ -858,8 +895,8 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
     let settings = button(container(kit.icons.themed(Icon::Settings, ICON, |p| p.text)).center(HIT)).width(HIT).height(HIT).padding(0).style(style::button::icon).on_press(Msg::Act(Act::Ask(Ask::UserSettings)));
     let controls: Element<'a, Msg> = row![
         who,
-        split_button(kit, mic_icon, mic_label, has_call.then_some(Msg::ToggleMute), call.is_some_and(|c| c.muted), "Input options"),
-        split_button(kit, Icon::Headphones, deaf_label, has_call.then_some(Msg::ToggleDeafen), call.is_some_and(|c| c.deafened), "Output options"),
+        split_button(state, kit, mic_icon, mic_label, has_call.then_some(Msg::ToggleMute), call.is_some_and(|c| c.muted), true),
+        split_button(state, kit, Icon::Headphones, deaf_label, has_call.then_some(Msg::ToggleDeafen), call.is_some_and(|c| c.deafened), false),
         tip(settings, "User Settings", TipPosition::Top),
     ]
     .spacing(S1)

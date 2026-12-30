@@ -10,7 +10,10 @@ use dissent_ui_model::time::Locale;
 use super::shell::{conv_key, Act, Around, Ask, MenuFor};
 use super::snapshot::Snapshot;
 use crate::areas::people;
+use crate::areas::settings::voice as settings_voice;
 use crate::ui::{Entry, Icon, Item};
+use dissent_app::voice::{AudioDevices, DeviceEntry};
+use dissent_app::voice_settings::VoiceSettings;
 
 fn ask(a: Ask) -> Act {
     Act::Ask(a)
@@ -28,7 +31,57 @@ pub fn entries(for_: &MenuFor, around: Around<'_>, snap: Option<&Snapshot>, now:
             Item::new("Create a group", Act::NewGroup).icon(Icon::Users).into(),
         ],
         MenuFor::Status => status(snap),
+        // Built from the devices and voice settings the shell reads when the chevron is pressed: [`devices`].
+        MenuFor::Mic | MenuFor::Output => Vec::new(),
     }
+}
+
+/// A device's icon (`deviceIcon` in `voice-menus.tsx`): a headset gets headphones and a display a monitor; anything
+/// else the microphone or speaker of its direction.
+fn device_icon(kind: Option<&str>, input: bool) -> Icon {
+    match kind {
+        Some("headset") => Icon::Headphones,
+        Some("display") => Icon::Monitor,
+        _ if input => Icon::Mic,
+        _ => Icon::Volume2,
+    }
+}
+
+/// The microphone or output menu (`openInputMenu`, `openOutputMenu` in `voice-menus.tsx`): the device picker (the
+/// system default first, then each device, as radios), for the microphone the input profile, then a slot for the
+/// volume slider the panel draws, and Voice Settings. `devices` is `None` until listed (or in tests, where no device
+/// is ever listed).
+pub fn devices(input: bool, devices: Option<&AudioDevices>, settings: &VoiceSettings) -> Vec<Entry<Act>> {
+    let (list, chosen, default_name): (&[DeviceEntry], Option<&String>, Option<&String>) = match devices {
+        Some(d) if input => (&d.inputs, d.input.as_ref(), d.default_input.as_ref()),
+        Some(d) => (&d.outputs, d.output.as_ref(), d.default_output.as_ref()),
+        None => (&[], None, None),
+    };
+    let default_entry = list.iter().find(|d| d.is_default);
+    let mut picker: Vec<Entry<Act>> = Vec::new();
+    let system = Item::new(settings_voice::system_label(None), Act::Device { input, name: None }).icon(device_icon(default_entry.map(|d| d.kind), input)).radio(chosen.is_none());
+    picker.push(match default_entry.map(|d| d.name.as_str()).or(default_name.map(String::as_str)) {
+        Some(n) => system.subtitle(n).into(),
+        None => system.into(),
+    });
+    for d in list {
+        let item = Item::new(d.name.as_str(), Act::Device { input, name: Some(d.name.clone()) }).icon(device_icon(Some(d.kind), input)).radio(chosen == Some(&d.name));
+        picker.push(match &d.subtitle {
+            Some(sub) => item.subtitle(sub.as_str()).into(),
+            None => item.into(),
+        });
+    }
+    let shown = chosen.cloned().or_else(|| default_entry.map(|d| d.name.clone())).unwrap_or_else(|| settings_voice::system_label(None));
+    let mut out: Vec<Entry<Act>> = vec![Item::submenu(if input { "Input Device" } else { "Output Device" }, picker).subtitle(shown).icon(if input { Icon::Mic } else { Icon::Headphones }).into()];
+    if input {
+        let profiles = settings_voice::PROFILES.iter().map(|(p, label, sub)| Item::new(*label, Act::InputProfile(*p)).subtitle(*sub).radio(settings.profile == *p).into()).collect();
+        let current = settings_voice::PROFILES.iter().find(|(p, ..)| *p == settings.profile).map_or("Voice Isolation", |(_, l, _)| *l);
+        out.push(Item::submenu("Input Profile", profiles).subtitle(current).icon(Icon::Mic).into());
+    }
+    out.push(Entry::header(""));
+    out.push(Entry::Separator);
+    out.push(Item::new("Voice Settings", ask(Ask::VoiceSettings)).icon(Icon::Settings).into());
+    out
 }
 
 fn can_manage(role: &str) -> bool {

@@ -116,6 +116,7 @@ impl App {
                 Message::People(people::Msg::OpenNickname { user: peer, name })
             }
             Ask::UserSettings => Message::Settings(settings::Msg::Open(None)),
+            Ask::VoiceSettings => Message::Settings(settings::Msg::Open(Some(settings::Page::Voice))),
             Ask::EditProfile => Message::Settings(settings::Msg::Open(Some(settings::Page::Account))),
             Ask::InviteLinks => Message::People(people::Msg::OpenContactLink),
             Ask::Transfers => Message::Files(files::Msg::Show(Some(files::Page::Transfers))),

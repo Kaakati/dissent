@@ -56,6 +56,8 @@ pub enum Ask {
     /// A DM's "Set nickname" (the dialogs area).
     Nickname(String),
     UserSettings,
+    /// Settings › Voice.
+    VoiceSettings,
     EditProfile,
     InviteLinks,
     Transfers,
@@ -89,6 +91,9 @@ pub enum MenuFor {
     Conversation(String),
     NewConversation,
     Status,
+    /// The chevrons beside the microphone and headphone buttons.
+    Mic,
+    Output,
 }
 
 /// What a menu row does.
@@ -114,6 +119,9 @@ pub enum Act {
     People(people::Act),
     OpenAddContact,
     NewGroup,
+    /// A device picked in a device menu: the microphone or the output, `None` for the system default.
+    Device { input: bool, name: Option<String> },
+    InputProfile(dissent_app::voice_settings::Profile),
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +146,19 @@ pub enum Msg {
     ToggleDeafen,
     Disconnect,
     Done(Result<Option<String>, String>, Vec<Out>),
+    /// A device menu's chevron; its devices once listed; its volume slider moving and let go.
+    DeviceMenu(bool),
+    Devices(Result<Arc<dissent_app::voice::AudioDevices>, String>),
+    Volume(bool, u32),
+    VolumeDone,
     Out(Out),
+}
+
+/// What the device menus show: the devices (listed only with real audio) and the voice settings.
+#[derive(Clone, Debug)]
+pub struct VoiceMenu {
+    pub devices: Option<Arc<dissent_app::voice::AudioDevices>>,
+    pub settings: dissent_app::voice_settings::VoiceSettings,
 }
 
 /// A rail press, and the tile the pointer is over while it is held.
@@ -168,6 +188,9 @@ pub struct State {
     pub menu: Option<(MenuFor, Menu<Act>)>,
     pub confirm: Option<Confirm<Act>>,
     pub drag: Option<Drag>,
+    /// The device menus list the system's audio devices. Off in tests, which never touch a device.
+    pub audio: bool,
+    pub voice: Option<VoiceMenu>,
 }
 
 pub fn now_ms() -> u64 {
@@ -363,6 +386,43 @@ impl State {
                 let engine = cx.engine.clone();
                 Task::perform(async move { engine.leave_call().await.map(|_| None).map_err(|e| e.to_string()) }, |r| Msg::Done(r, Vec::new()))
             }
+            Msg::DeviceMenu(input) => {
+                let services = cx.services.cloned();
+                let settings = services.as_ref().map(|s| dissent_app::voice_settings::voice_settings(s.voice())).unwrap_or_default();
+                let devices = self.voice.as_ref().and_then(|v| v.devices.clone());
+                let for_ = if input { MenuFor::Mic } else { MenuFor::Output };
+                self.menu = Some((for_, Menu::new(super::menus::devices(input, devices.as_deref(), &settings))));
+                self.voice = Some(VoiceMenu { devices, settings });
+                let Some(services) = services.filter(|_| self.audio) else { return Task::none() };
+                Task::perform(async move { services.voice().audio_devices().await.map(Arc::new).map_err(|e| e.to_string()) }, Msg::Devices)
+            }
+            Msg::Devices(r) => {
+                match r {
+                    Ok(d) => {
+                        if let Some(v) = &mut self.voice {
+                            v.devices = Some(d);
+                        }
+                        self.refresh_device_menu();
+                        Task::none()
+                    }
+                    Err(e) => out(Out::Toast(e)),
+                }
+            }
+            Msg::Volume(input, value) => {
+                if let Some(v) = &mut self.voice {
+                    let value = value.min(dissent_app::voice_settings::MAX_VOLUME);
+                    if input {
+                        v.settings.input_volume = value;
+                    } else {
+                        v.settings.output_volume = value;
+                    }
+                }
+                Task::none()
+            }
+            Msg::VolumeDone => match (&self.voice, cx.services) {
+                (Some(v), Some(services)) => self.save_voice(services, v.settings.clone()),
+                _ => Task::none(),
+            },
             Msg::Done(r, then) => {
                 self.snapshot.invalidate();
                 let mut tasks = vec![self.flush(cx, around.store, &[], &[])];
@@ -410,9 +470,56 @@ impl State {
         write(cx, move |e| e.set_server_prefs(cid(&community)?, prefs).map(|_| None).map_err(|e| e.to_string()), vec![Out::CountsChanged])
     }
 
+    /// The open device menu built again from what is known now (a device list that landed).
+    fn refresh_device_menu(&mut self) {
+        let (Some((for_, menu)), Some(v)) = (&mut self.menu, &self.voice) else { return };
+        let input = match for_ {
+            MenuFor::Mic => true,
+            MenuFor::Output => false,
+            _ => return,
+        };
+        *menu = Menu::new(super::menus::devices(input, v.devices.as_deref(), &v.settings));
+    }
+
+    /// Saves the voice settings (`set_voice_settings`); the running call takes them on its next tick.
+    fn save_voice(&self, services: &Arc<dissent_app::Services>, settings: dissent_app::voice_settings::VoiceSettings) -> Task<Msg> {
+        let services = services.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || dissent_app::voice_settings::set_voice_settings(services.voice(), settings).map(|_| None).map_err(|e| e.to_string()))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r)
+            },
+            |r| Msg::Done(r, Vec::new()),
+        )
+    }
+
     fn act(&mut self, a: Act, cx: &Cx, around: Around<'_>) -> Task<Msg> {
         let now = now_ms();
         match a {
+            Act::Device { input, name } => {
+                let (Some(services), Some(v)) = (cx.services.cloned(), &self.voice) else { return Task::none() };
+                // The other direction keeps its saved device (`chooseDevice` in `lib/voice.ts`).
+                let d = v.devices.clone();
+                let (i, o) = match &d {
+                    Some(d) if input => (name, d.output.clone()),
+                    Some(d) => (d.input.clone(), name),
+                    None if input => (name, None),
+                    None => (None, name),
+                };
+                let engine = cx.engine.clone();
+                Task::perform(
+                    async move { services.voice().set_audio_devices(Some(engine), i, o).await.map(|()| None).map_err(|e| e.to_string()) },
+                    |r| Msg::Done(r, Vec::new()),
+                )
+            }
+            Act::InputProfile(p) => {
+                let (Some(services), Some(v)) = (cx.services, &mut self.voice) else { return Task::none() };
+                v.settings.profile = p;
+                let settings = v.settings.clone();
+                self.save_voice(services, settings)
+            }
             Act::MarkServerRead(c) => write(
                 cx,
                 move |e| {

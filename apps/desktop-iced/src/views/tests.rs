@@ -238,3 +238,28 @@ async fn the_server_menu_mutes_sets_notifications_and_the_rail_reorders() {
     assert_ne!(first.id, second.id);
     engine.shutdown().await.expect("shutdown");
 }
+
+#[test]
+fn the_device_menus_list_the_default_then_each_device_and_keep_the_other_side() {
+    use dissent_app::voice::{AudioDevices, DeviceEntry};
+    let dev = |name: &str, default: bool| DeviceEntry { name: name.into(), is_default: default, subtitle: None, kind: "other" };
+    let d = AudioDevices {
+        inputs: vec![dev("Mic A", true), dev("Mic B", false)],
+        outputs: vec![dev("Out A", true)],
+        default_input: Some("Mic A".into()),
+        default_output: Some("Out A".into()),
+        input: Some("Mic B".into()),
+        output: None,
+    };
+    let settings = dissent_app::voice_settings::VoiceSettings::default();
+    let mic = menus::devices(true, Some(&d), &settings);
+    assert_eq!(labels(&mic), ["Input Device", "Input Profile", "Voice Settings"]);
+    let Entry::Item(picker) = &mic[0] else { panic!("the device row") };
+    assert_eq!(picker.sub.as_deref(), Some("Mic B"), "the chosen device shows under the row");
+    let picks: Vec<_> = picker.submenu.iter().filter_map(|e| if let Entry::Item(i) = e { Some((i.label.clone(), i.mark, i.action.clone())) } else { None }).collect();
+    assert_eq!(picks.len(), 3, "the system default, then each device");
+    assert_eq!(picks[2], ("Mic B".into(), crate::ui::menu::Mark::Radio(true), Some(Act::Device { input: true, name: Some("Mic B".into()) })));
+    assert_eq!(picks[0].2, Some(Act::Device { input: true, name: None }));
+    let output = menus::devices(false, None, &settings);
+    assert_eq!(labels(&output), ["Output Device", "Voice Settings"], "no input profile on the output menu, and no list before one is read");
+}
