@@ -117,7 +117,11 @@ pub fn snapshot_png(app: &App, width: f32, height: f32, path: &std::path::Path) 
     };
     let mut ui = iced_test::Simulator::with_size(settings, (width, height), app.view(app.main_window));
     let shot = ui.snapshot(&app.theme(app.main_window)).expect("snapshot");
-    let _ = std::fs::remove_file(path);
+    // matches_image keeps an existing file (it compares instead) and adds the renderer's name: "<name>-wgpu.png".
+    let stem = path.with_extension("");
+    for renderer in ["", "-wgpu", "-tiny-skia"] {
+        let _ = std::fs::remove_file(format!("{}{renderer}.png", stem.display()));
+    }
     shot.matches_image(path).expect("write the snapshot");
 }
 
