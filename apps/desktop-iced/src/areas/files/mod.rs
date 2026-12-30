@@ -6,6 +6,7 @@
 //! and is read again when it is shown. What the area cannot do itself (go to a message, hand picked files to the
 //! composer, show a toast) leaves it as [`Msg::Out`].
 
+pub mod adding;
 pub mod os;
 pub mod saved;
 pub mod tracker;
@@ -117,6 +118,8 @@ pub enum Msg {
     Done(Result<(), String>),
     /// Once a second while the Transfers page shows a running transfer, for its rate.
     Tick,
+    /// The Files page's adds: a new category, Add files, Add folder.
+    Add(adding::Msg),
     Out(Out),
 }
 
@@ -141,6 +144,10 @@ pub struct State {
     picker: PickFn,
     /// The icons the pages draw (the row actions), parsed once.
     icons: crate::ui::Icons,
+    /// The open add dialog (new category, Add files, Add folder).
+    adding: Option<adding::Adding>,
+    /// The newest file check, so a stale one's results are dropped.
+    add_check: u64,
 }
 
 impl Default for State {
@@ -187,6 +194,8 @@ impl State {
             opener,
             picker,
             icons: crate::ui::Icons::new(),
+            adding: None,
+            add_check: 0,
         }
     }
 
@@ -438,6 +447,7 @@ impl State {
             Msg::Show(page) => {
                 if page != self.page {
                     self.ask = None;
+                    self.adding = None;
                     self.error = None;
                     if let Some(Page::Tracker { community }) = &page {
                         if !matches!(&self.page, Some(Page::Tracker { community: c }) if c == community) {
@@ -637,6 +647,7 @@ impl State {
                 self.transfers.invalidate();
                 self.flush(cx)
             }
+            Msg::Add(m) => self.update_add(m, engine),
             Msg::Out(_) => Task::none(),
         }
     }

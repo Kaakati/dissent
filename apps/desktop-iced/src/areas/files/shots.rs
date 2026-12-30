@@ -70,6 +70,23 @@ async fn transfers_and_the_file_tracker() {
     send(&mut app, Message::Files(Msg::Show(Some(Page::Tracker { community: s.id.clone() })))).await;
     shoot(&app, "iced-files");
 
+    // The add flow: a new category, then Add files with two real files checked against it.
+    use super::adding::Msg as Add;
+    send(&mut app, Message::Files(Msg::Add(Add::NewCategory))).await;
+    send(&mut app, Message::Files(Msg::Add(Add::Name("Releases".into())))).await;
+    send(&mut app, Message::Files(Msg::Add(Add::Tags("#stable #signed".into())))).await;
+    shoot(&app, "iced-newcategory");
+    send(&mut app, Message::Files(Msg::Add(Add::SaveCategory))).await;
+    let files: Vec<PathBuf> = ["shop-inventory.xlsx", "printer-profiles.zip"].iter().map(|n| _dir.join(n)).collect();
+    for (i, f) in files.iter().enumerate() {
+        std::fs::write(f, vec![b'x'; 1000 * (i + 1)]).unwrap();
+    }
+    let found = engine.describe_paths(&files);
+    send(&mut app, Message::Files(Msg::Add(Add::Described(found)))).await;
+    shoot(&app, "iced-addfiles");
+    send(&mut app, Message::Files(Msg::Add(Add::Submit))).await;
+    shoot(&app, "iced-files-listed");
+
     send(&mut app, Message::Files(Msg::Show(Some(Page::Saved)))).await;
     shoot(&app, "iced-saved");
     engine.shutdown().await.expect("shutdown");

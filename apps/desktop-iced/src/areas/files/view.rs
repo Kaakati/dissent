@@ -23,6 +23,12 @@ fn primary<'a>(label: impl text::IntoFragment<'a>, msg: Option<Msg>) -> Element<
     button(text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)).on_press_maybe(msg).padding([10.0, tokens::S5]).style(style::button::primary).into()
 }
 
+/// A tooltip under `content` whose text is made here (the shared `tip` borrows its label).
+fn tip_below<'a>(content: impl Into<Element<'a, Msg>>, label: impl Into<String>) -> Element<'a, Msg> {
+    let bubble = container(text(label.into()).size(tokens::FS_SM).font(fonts::SEMIBOLD)).padding([6.0, 12.0]).style(style::container::tooltip);
+    iced::widget::tooltip(content, bubble, iced::widget::tooltip::Position::Bottom).gap(4.0).into()
+}
+
 fn head<'a>(label: &'a str) -> Element<'a, Msg> {
     text(label.to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted).into()
 }
@@ -46,7 +52,8 @@ pub fn view(state: &State) -> Element<'_, Msg> {
         );
     }
     body = body.push(page);
-    let layers = state.ask.as_ref().map(|c| vec![c.layer(|_| Msg::Confirm, Msg::Dismiss)]).unwrap_or_default();
+    let mut layers: Vec<modal::Layer<'_, Msg>> = super::adding::layer(state).into_iter().collect();
+    layers.extend(state.ask.as_ref().map(|c| c.layer(|_| Msg::Confirm, Msg::Dismiss)));
     modal::host(body, layers)
 }
 
@@ -367,12 +374,12 @@ fn tracker_page<'a>(state: &'a State, community: &'a str) -> Element<'a, Msg> {
     let tabs = row(tracker::Tab::ALL.map(|t| header_tab(t.label(), tracker::tab_count(view, t), t == f.tab, Msg::Filter(Change::Tab(t))))).spacing(tokens::S2);
     let body: Element<'a, Msg> = match f.open.as_ref().and_then(|id| view.listings.iter().find(|l| &l.id == id)) {
         Some(l) => file_page(state, view, l, community),
-        None => row![filters(view, f), listings(view, f), standing(view)].height(Length::Fill).into(),
+        None => row![filters(view, f, &state.icons), listings(view, f, &state.icons), standing(view)].height(Length::Fill).into(),
     };
     column![page_header("Files", tabs.into()), body].height(Length::Fill).into()
 }
 
-fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg> {
+fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) -> Element<'a, Msg> {
     let pick = |label: String, count: Option<usize>, on: bool, msg: Msg| -> Element<'a, Msg> {
         let mut r = row![text(label).size(tokens::FS_UI).width(Length::Fill)];
         if let Some(c) = count {
@@ -380,7 +387,14 @@ fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg>
         }
         button(r).on_press(msg).width(Length::Fill).padding([6.0, tokens::S2]).style(style::button::row(on)).into()
     };
-    let mut col = column![head("Categories"), pick("All files".into(), Some(view.listings.len()), f.category.is_none(), Msg::Filter(Change::Category(None)))].spacing(tokens::S1);
+    let mut categories = row![container(head("Categories")).width(Length::Fill)].align_y(Alignment::Center);
+    if view.can_manage {
+        categories = categories.push(tip_below(
+            button(container(icons.themed(ui::Icon::Plus, 16.0, |p| p.muted)).center(24)).on_press(Msg::Add(super::adding::Msg::NewCategory)).padding(0).style(style::button::icon),
+            "New category",
+        ));
+    }
+    let mut col = column![categories, pick("All files".into(), Some(view.listings.len()), f.category.is_none(), Msg::Filter(Change::Category(None)))].spacing(tokens::S1);
     for c in &view.categories {
         let name = if c.readable { c.name.clone() } else { "Locked category".into() };
         col = col.push(pick(name, Some(c.files as usize), f.category.as_deref() == Some(&c.id), Msg::Filter(Change::Category(Some(c.id.clone())))));
@@ -408,9 +422,15 @@ fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg>
     ui::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
 }
 
-fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg> {
+fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) -> Element<'a, Msg> {
     let rows = f.rows(view);
     let total = rows.len();
+    // Add files goes to the category filtered to, or the first that takes files when none is (`target` on the web).
+    let add_files = match f.category.as_deref() {
+        Some(c) => super::adding::targets(view).into_iter().find(|t| t.id == c),
+        None => super::adding::add_target(view, None),
+    };
+    let can_add_any = !super::adding::targets(view).is_empty();
     let pages = tracker::pages(total, f.page_size);
     let page = f.page.min(pages);
     let range = tracker::page_range(total, page, f.page_size);
@@ -426,7 +446,15 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg
     .join(" · ");
     let top = row![
         text_input("Search files", &f.query).on_input(|q| Msg::Filter(Change::Query(q))).width(280).padding(8).style(style::input::default),
-        text(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" })).size(tokens::FS_SM).style(style::text::muted),
+        container(text(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" })).size(tokens::FS_SM).style(style::text::muted).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        tip_below(
+            modal::btn_icon(icons, ui::Icon::Plus, "Add files", add_files.as_ref().map(|_| Msg::Add(super::adding::Msg::AddFiles)), style::button::Button::Primary),
+            match &add_files { Some(t) => format!("Add files to {}", t.name), None if view.categories.is_empty() => "No categories yet".into(), None => "You cannot add to this category".into() },
+        ),
+        tip_below(
+            modal::btn_icon(icons, ui::Icon::FolderPlus, "Add folder", can_add_any.then_some(Msg::Add(super::adding::Msg::AddFolder)), style::button::Button::Secondary),
+            if can_add_any { "Add a whole folder, seeded where it is" } else { "No category you can add to" },
+        ),
     ]
     .spacing(tokens::S3)
     .align_y(Alignment::Center);
@@ -472,9 +500,17 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters) -> Element<'a, Msg
         } else if !view.categories.is_empty() || !view.can_manage {
             "No files listed yet."
         } else {
-            "Create the first category in Server Settings › Files."
+            ""
         };
-        table = table.push(container(muted(note)).center_x(Length::Fill).padding(tokens::S8));
+        if !note.is_empty() {
+            table = table.push(container(text(note).size(tokens::FS_BODY).style(style::text::muted)).center_x(Length::Fill).padding(tokens::S8));
+        } else {
+            table = table.push(
+                container(modal::btn_icon(icons, ui::Icon::Plus, "Create the first category", Some(Msg::Add(super::adding::Msg::NewCategory)), style::button::Button::Primary))
+                    .center_x(Length::Fill)
+                    .padding(tokens::S8),
+            );
+        }
     }
     if view.locked > 0 {
         table = table.push(muted(format!("{} more are locked until a member shares this server’s files key.", view.locked)));

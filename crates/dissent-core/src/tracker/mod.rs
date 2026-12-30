@@ -11,7 +11,9 @@
 //!   files: linked folders, auto-import, what it seeds, and the secret its receipt tags are keyed with.
 
 pub(crate) mod bodies;
-pub use bodies::FileType;
+pub use bodies::{DownloadRules, FileType};
+/// A file category's id, for the UI's calls that take one.
+pub use dissent_events::CategoryId;
 pub mod adding;
 pub mod catalog;
 pub mod drops;
@@ -30,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-use dissent_events::{CategoryId, EventId};
+use dissent_events::EventId;
 use dissent_identity::{CommunityId, DeviceId};
 use serde::{Deserialize, Serialize};
 use tracing::warn;

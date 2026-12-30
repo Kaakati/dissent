@@ -431,3 +431,89 @@ async fn files_sf6_only_saved_files_open_and_checked_paths_reach_the_opener() {
     assert!(fake::opened(|o| o == &Open::Reveal(checked.clone())), "an already checked path goes to the OS");
     engine.shutdown().await.expect("shutdown");
 }
+
+// ---- Adding from the Files page ----
+
+#[test]
+fn a_new_category_form_becomes_the_engines_input() {
+    use super::adding::{tags_of, CategoryDraft, WHO};
+    assert_eq!(tags_of("#stable #win, linux"), vec!["stable", "win", "linux"]);
+    let mut d = CategoryDraft::default();
+    assert!(d.input().is_err(), "a category needs a name");
+    d.name = "  Releases ".into();
+    d.types.insert("Archive".into());
+    d.who = WHO[0];
+    d.ratio_on = true;
+    d.ratio = "0.8".into();
+    d.after_gb = "2".into();
+    d.seed_on = true;
+    d.hours = "0".into();
+    let input = d.input().expect("ready");
+    assert_eq!(input.name, "Releases");
+    assert_eq!(input.types, vec!["Archive"]);
+    assert_eq!(input.add.min_rank, "member");
+    assert_eq!(input.rules.min_ratio_milli, Some(800));
+    assert_eq!(input.rules.ratio_after_bytes, 2_000_000_000);
+    assert_eq!(input.rules.seed_hours, Some(1), "at least an hour");
+    d.ratio = "lots".into();
+    assert!(d.input().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn files_adds_a_category_files_and_a_folder_from_the_files_page() {
+    use super::adding::{Form, Msg as Add};
+    let (engine, _rx, dir) = testing::engine("files-adds").await;
+    let mut s = State::with_os(fake::opener(), fake::next);
+    let id = engine.create_community("Riverside".into()).await.expect("community").id;
+    act(&mut s, &engine, Msg::Show(Some(Page::Tracker { community: id.clone() }))).await;
+    {
+        let mut ui = iced_test::simulator(view::view(&s));
+        assert!(ui.find("Create the first category").is_ok(), "a manager with no categories is offered one");
+    }
+
+    // The first category, from the empty page.
+    act(&mut s, &engine, Msg::Add(Add::NewCategory)).await;
+    act(&mut s, &engine, Msg::Add(Add::Name("Releases".into()))).await;
+    let outs = act(&mut s, &engine, Msg::Add(Add::SaveCategory)).await;
+    assert!(outs.contains(&Out::Toast("Category saved".into())), "{outs:?}");
+    assert!(s.adding.is_none(), "the dialog closes");
+    let view = s.catalog().expect("catalog");
+    let releases = view.categories.iter().find(|c| c.name == "Releases").expect("the category is made").id.clone();
+    assert_eq!(s.filters.category.as_deref(), Some(releases.as_str()), "the new category becomes the filter");
+
+    // Add files: the picked files are checked, then listed.
+    let (a, b) = (dir.join("notes.txt"), dir.join("plan.txt"));
+    std::fs::write(&a, b"first file").unwrap();
+    std::fs::write(&b, b"second file").unwrap();
+    *fake::NEXT_PICK.lock().unwrap() = Some(vec![a.clone(), b.clone()]);
+    act(&mut s, &engine, Msg::Add(Add::AddFiles)).await;
+    let Some(Form::Files(f)) = s.adding.as_ref().map(|a| &a.form) else { panic!("the Add files dialog opens") };
+    assert_eq!(s.adding.as_ref().unwrap().title, "Add files to Releases");
+    assert_eq!(f.cta(), "Add 2 files", "both checked and ready");
+    {
+        let mut ui = iced_test::simulator(view::view(&s));
+        assert!(ui.find("notes.txt").is_ok() && ui.find("Add 2 files").is_ok());
+    }
+    act(&mut s, &engine, Msg::Add(Add::Tags("#docs".into()))).await;
+    let outs = act(&mut s, &engine, Msg::Add(Add::Submit)).await;
+    assert!(outs.contains(&Out::Toast("2 files added".into())), "{outs:?}");
+    let view = s.catalog().expect("catalog");
+    assert_eq!(view.listings.len(), 2);
+    assert!(view.listings.iter().all(|l| l.tags == vec!["docs".to_string()]));
+
+    // Add folder: listed whole, seeded where it is.
+    let photos = dir.join("photos");
+    std::fs::create_dir_all(&photos).unwrap();
+    std::fs::write(photos.join("x.txt"), b"x").unwrap();
+    std::fs::write(photos.join("y.txt"), b"y").unwrap();
+    *fake::NEXT_PICK.lock().unwrap() = Some(vec![photos.clone()]);
+    act(&mut s, &engine, Msg::Add(Add::AddFolder)).await;
+    let Some(Form::Folder(f)) = s.adding.as_ref().map(|a| &a.form) else { panic!("the Add folder dialog opens") };
+    assert!(f.scan.is_some(), "the folder was read: {:?}", s.adding.as_ref().unwrap().error);
+    assert_eq!(f.cta(), "List folder \u{b7} 2 files");
+    let outs = act(&mut s, &engine, Msg::Add(Add::Submit)).await;
+    assert!(outs.iter().any(|o| matches!(o, Out::Toast(t) if t.starts_with("Folder listed"))), "{outs:?}");
+    assert_eq!(s.catalog().expect("catalog").listings.len(), 3, "the folder is one listing");
+    engine.shutdown().await.expect("shutdown");
+}
