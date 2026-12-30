@@ -77,9 +77,10 @@ Everything listed here is in the app today. There is no paid tier.
 
 - Create servers, join them from invite links, and reorder them on the side rail.
 - Text and voice channels, grouped into categories, with slow mode and per-channel settings. Unread markers and a "New messages" line.
+- The title bar has Back and Forward (also Alt+Left and Alt+Right) through the places you've visited, and a live network line showing the DHT, your peers and their latency.
 - Voice channels join with one click and open straight into the call, with no text pane.
 - Private channels visible only to chosen members and roles, sealed under the channel's own key.
-- Server profile: name, icon, banner (image or looping GIF), traits and description. Invite links render as cards with the banner, icon, member and online counts.
+- Server profile: name, icon, banner (image or looping GIF), traits and description. Invite links render as cards with the banner, icon, member and online counts, and you can join, or open a server you're already in, straight from the card. A card loads its preview only when you click it, since loading one contacts the devices the link names.
 - History for new members follows the server's setting: only messages after they joined, or the full history.
 - A right-click menu on any member (also Shift+F10 or the Menu key) opens their profile and the same actions as their profile card, under the same permission rules.
 - Earned boost levels: a server's level rises with the number of members who host a working relay for it, verified by each member's own app. Levels raise call quality ceilings; nothing is ever locked or sold. See [`docs/design/12-boosts.md`](docs/design/12-boosts.md).
@@ -90,6 +91,7 @@ Everything listed here is in the app today. There is no paid tier.
 - Link previews fetched by the sender, so readers never contact the website.
 - External links open in your default browser only after a confirmation that shows the full address, with its host in bold and a stronger warning when a link's text names another site. Only `http`, `https` and `mailto` links are opened.
 - Saved messages, reminders, full scroll-back history and per-server notification levels.
+- A message you send shows in grey until it's sent, then in normal text in the same place. The emoji and reaction pickers open over the chat without moving it.
 
 ### Direct and group messages
 
@@ -97,6 +99,7 @@ Everything listed here is in the app today. There is no paid tier.
 - Messages to someone offline are held and retried, or left at an offline inbox.
 - Friends, friend requests, blocking, contact links and `dissent://` links that always ask before acting.
 - Profiles with avatar, banner, status and mutual servers; safety numbers with a warning when a contact's key changes.
+- Avatar decorations you upload show around your avatar everywhere it appears, animated where the avatar is large.
 
 ### Voice, video and screen share
 
