@@ -733,6 +733,14 @@ pub mod progress {
     pub fn large(theme: &Theme) -> Style {
         Style { border: border::rounded(4.0), ..style(Palette::of(theme)) }
     }
+
+    /// A file moving in a message: the strong border colour as the track, the accent fill, muted while `paused`.
+    pub fn transfer(paused: bool) -> impl Fn(&Theme) -> Style {
+        move |theme| {
+            let p = Palette::of(theme);
+            Style { background: Background::Color(p.border_strong), bar: Background::Color(if paused { p.muted } else { p.accent }), border: border::rounded(3.0) }
+        }
+    }
 }
 
 pub mod scroll {
@@ -944,6 +952,45 @@ pub mod container {
     /// A toast: like a menu panel.
     pub fn toast(theme: &Theme) -> Style {
         menu(theme)
+    }
+
+    /// A plain fill and nothing else: a bar, a 1 px rule, a tint behind a row.
+    pub fn fill(color: Color) -> impl Fn(&Theme) -> Style + Copy {
+        move |_| Style { background: bg(color), ..Default::default() }
+    }
+
+    /// A fill that may be a gradient (a server banner).
+    pub fn background(fill: Background) -> impl Fn(&Theme) -> Style + Copy {
+        move |_| Style { background: Some(fill), ..Default::default() }
+    }
+
+    /// A fill with rounded corners and a 1 px edge.
+    pub fn outlined(color: Color, radius: impl Into<border::Radius> + Copy, edge: Color) -> impl Fn(&Theme) -> Style + Copy {
+        move |_| Style { background: bg(color), border: Border { color: edge, width: 1.0, radius: radius.into() }, ..Default::default() }
+    }
+
+    /// A long text to read (`rounded-md border bg-sidebar`): sidebar fill, body text, 1 px border, 6 px radius.
+    pub fn sunken(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.sidebar), text_color: Some(p.text), border: Border { color: p.border, width: 1.0, radius: R3.into() }, ..Default::default() }
+    }
+
+    /// A large card (`rounded-xl border bg-panel`, the server card): like [`card`] with 12 px corners.
+    pub fn card_round(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.panel), border: Border { color: p.border, width: 1.0, radius: 12.0.into() }, ..Default::default() }
+    }
+
+    /// A message's hover toolbar (`.msg-actions`): elevated fill, a strong 1 px edge, 4 px corners, a small shadow.
+    pub fn toolbar(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.elevated), border: Border { color: p.border_strong, width: 1.0, radius: R1.into() }, shadow: TOOLBAR_SHADOW, ..Default::default() }
+    }
+
+    /// A danger note (`border-danger-text bg-danger-tint rounded-md`).
+    pub fn danger_note(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.danger_tint), border: Border { color: p.danger_text, width: 1.0, radius: R3.into() }, ..Default::default() }
     }
 
     /// A level meter's track (Input Sensitivity): the field fill and edge, 4 px corners.

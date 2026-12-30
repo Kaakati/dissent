@@ -78,7 +78,9 @@ They land in `target/ui-shots/atomic/` (`atoms-dark`, `atoms-light` for the whol
 2. Raw widgets (`raw`): files in `areas/` and `views/` count calls to `button(`, `text_input(`, `text_editor(`,
    `checkbox(`, `toggler(`, `slider(`, `pick_list(`, `radio(`, `progress_bar(`, `tooltip(`, and inline styling
    `.style(|`, `.style(move |`, `Border {`, `Style {`. Method calls (`.radio(`), longer names (`icon_button(`) and
-   return types (`-> Style {`) do not count.
+   return types (`-> Style {`) do not count, nor do calls through the kit: `atoms::checkbox(`, or a bare `checkbox(`
+   in a file that imports `checkbox` from `crate::ui::atoms` (so import atoms by their own names, never aliased to
+   dodge the count).
 3. Literal colours (`colour`): every file except `ui/palette.rs` and `ui/tokens.rs` counts `Color::from_rgb*`,
    `Color {`, `Color::WHITE`, `Color::BLACK`.
 

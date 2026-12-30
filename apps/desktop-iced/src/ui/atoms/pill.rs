@@ -20,11 +20,6 @@ pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Elemen
         .into()
 }
 
-/// A pill 18 px high (`ActiveBadge`, "2 active"): 6 px sides, a 10 px semibold label.
-pub fn pill_tall<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
-    container(text(label).size(FS_TINY).font(fonts::SEMIBOLD)).height(18).padding([0.0, 6.0]).align_y(iced::Alignment::Center).style(style::container::pill_of(kind)).into()
-}
-
 /// The heights of a [`tag`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TagSize {
@@ -75,4 +70,9 @@ pub fn badge<'a, M: 'a>(content: impl Into<Element<'a, M>>, look: Badge) -> Elem
 /// The red "LIVE" label of someone streaming their screen: 11 px bold white on danger, 4 px corners.
 pub fn live_badge<'a, M: 'a>() -> Element<'a, M> {
     container(text("LIVE").size(FS_META).font(fonts::BOLD)).padding([2.0, 6.0]).style(style::container::live).into()
+}
+
+/// A pill 18 px high (`ActiveBadge`, "2 active"): 6 px sides, a 10 px semibold label.
+pub fn pill_tall<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
+    container(text(label).size(FS_TINY).font(fonts::SEMIBOLD)).height(18).padding([0.0, 6.0]).align_y(iced::Alignment::Center).style(style::container::pill_of(kind)).into()
 }

@@ -127,6 +127,15 @@ impl<'a, M: Clone + 'a> IconButton<'a, M> {
     }
 
     /// The glyph at `size` px in the kind's label colour, hovered while the pointer is on it (the composer's Send goes
+    /// white on its accent fill).
+    pub fn glyph_ink(mut self, icons: &Icons, icon: Icon, size: f32) -> Self {
+        let kind = self.kind;
+        self.glyph = svg(icons.handle(icon)).width(size).height(size).style(move |t, s| {
+            let b = style::button::style(Palette::of(t), kind, if s == svg::Status::Hovered { button::Status::Hovered } else { button::Status::Active });
+            svg::Style { color: Some(b.text_color) }
+        });
+        self
+    }
 
     /// The box's side.
     pub fn size(mut self, px: f32) -> Self {

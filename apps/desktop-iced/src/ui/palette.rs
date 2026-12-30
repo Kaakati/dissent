@@ -257,6 +257,24 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 /// The ink of initials and marks drawn on a hue fill ([`hue_color`]) or a danger dot: white in both modes.
 pub const ON_HUE: Color = Color::WHITE;
 
+// Media surfaces: video tiles, shared screens and the labels over them look the same in both modes.
+/// Letterboxing behind a video or shared screen.
+pub const MEDIA: Color = Color::BLACK;
+/// Text and glyphs over a video or a dark overlay.
+pub const ON_MEDIA: Color = Color::WHITE;
+/// A label or button over a video (`bg-black/55`), and hovered (`/75`).
+pub const OVERLAY: Color = rgba(0x000000, 0.55);
+pub const OVERLAY_HOVER: Color = rgba(0x000000, 0.75);
+/// The caption over the call lobby's camera preview (`bg-black/60`).
+pub const OVERLAY_CAPTION: Color = rgba(0x000000, 0.6);
+/// The call lobby's camera preview while the camera is off.
+pub const PREVIEW: Color = hex(0x0f1012);
+/// The mic meter's loud bars.
+pub const METER_HOT: Color = hex(0xe0a030);
+/// The ringing dialog's Decline button (`bg-[#d9302c]`).
+pub const DECLINE: Color = hex(0xd9302c);
+/// The ringing dialog's shadow (`0 24px 64px rgba(0,0,0,.45)`).
+pub const RINGING_SHADOW: Shadow = shadow(24.0, 64.0, 0.45);
 /// A transfer's route tag (`bg-white/[.06]`), the same in both modes.
 pub const TAG_FILL: Color = rgba(0xffffff, 0.06);
 /// The file store meter's segments (the web UI's): accent for shared files, blue for downloads, grey for partials.

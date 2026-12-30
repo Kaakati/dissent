@@ -7,7 +7,7 @@ use iced::widget::{button, column, container, row, text, text_editor, Space};
 use iced::{keyboard, mouse, Alignment, Element, Event, Length, Point, Size};
 use iced_test::simulator::Simulator;
 
-use super::atoms::{self, Avatar, AvatarSize, ButtonKind, Pill, Presence, TipPosition};
+use super::atoms::{self, Avatar, AvatarSize, ButtonKind, Compact, Native, Pill, Presence, TipPosition};
 use super::icons::Icon;
 use super::molecules::{self, CalloutKind, Help, Mark, MenuRow, ToastKind};
 use super::organisms::{self, menu, Confirm, Entry, Item, Layer, Menu, MenuMsg, Outcome, ToastMsg, Toasts};
@@ -204,6 +204,8 @@ impl Gallery {
             atoms::heading("Heading"),
             atoms::body("Body text"),
             atoms::muted("Muted text"),
+            atoms::body_lg("Large text"),
+            atoms::muted_lg("Large muted"),
             atoms::overline("Overline"),
             atoms::mono("mono 0x1f"),
         ]
@@ -262,10 +264,10 @@ impl Gallery {
         // Batch D: the settings pages' controls (native checkbox and radio, the dropdown box, tiles, swatches, segments).
         let settings = row![
             atoms::btn("Remove", Some(Msg::Noop), ButtonKind::DangerOutline),
-            atoms::btn_compact_icon(icons, Icon::RefreshCw, "Refresh", Some(Msg::Noop), ButtonKind::Outline),
-            atoms::btn_compact("Pin", Some(Msg::Noop), ButtonKind::Outline),
-            atoms::native_checkbox(self.check).on_toggle(Msg::Check),
-            atoms::native_radio(1u8, self.radio, Msg::Radio),
+            atoms::btn_icon(icons, Icon::RefreshCw, "Refresh", Some(Msg::Noop), ButtonKind::Outline).compact(),
+            atoms::btn("Pin", Some(Msg::Noop), ButtonKind::Outline).compact(),
+            atoms::checkbox(self.check).native().on_toggle(Msg::Check),
+            atoms::radio("", 1u8, self.radio, Msg::Radio).native(),
             atoms::dropdown_box(icons, "Standard", Msg::Noop, Length::Shrink),
             atoms::segment("1 of 2", false, Msg::Noop),
             atoms::segment("2 of 2", true, Msg::Noop),
@@ -383,6 +385,7 @@ impl Gallery {
         let notes = row![
             container(molecules::callout(icons, CalloutKind::Info, "Your recovery phrase never leaves this device.")).width(360),
             container(molecules::callout(icons, CalloutKind::Warn, "Anyone with this phrase can take over the account.")).width(360),
+            container(molecules::callout(icons, CalloutKind::Safety, "Approve only when you have heard from them yourself.")).width(360),
         ]
         .spacing(tokens::S4);
         let copy = container(molecules::copy_field(icons, "dissent://invite/abc123", Msg::Noop)).width(480);
@@ -418,8 +421,8 @@ impl Gallery {
             molecules::radio_row_with("Studio", "No processing, for a good microphone.", 1u8, self.radio, Msg::Radio),
             molecules::NavRow::new("Voice & Video", Msg::Noop).lead(icons.themed(Icon::Mic, tokens::ICON_SM, |p| p.text_strong)).selected(true).height(36.0).padding([0.0, 10.0]),
             molecules::NavRow::new("Members", Msg::Noop),
-            molecules::NavRow::new("Leave Server", Msg::Noop).danger(),
-            molecules::banner(atoms::body("Careful — you have unsaved changes!"), vec![atoms::btn("Save Changes", Some(Msg::Noop), ButtonKind::Primary).into()]),
+            molecules::NavRow::new("Delete Channel", Msg::Noop).danger(),
+            molecules::banner(molecules::BannerKind::Notice, "Careful — you have unsaved changes!", vec![atoms::btn("Save Changes", Some(Msg::Noop), ButtonKind::Primary).into()]),
         ]
         .spacing(tokens::S1)
         .width(420);
@@ -439,7 +442,7 @@ impl Gallery {
         ]
         .spacing(tokens::S3)
         .align_y(Alignment::Center);
-        let strip = container(molecules::error_strip("Could not read the folder.", Msg::Noop)).width(480).style(style::container::card);
+        let strip = container(molecules::banner(molecules::BannerKind::Error, "Could not read the folder.", vec![atoms::btn_sm("Dismiss", Some(Msg::Noop), ButtonKind::Ghost).into()])).width(480).style(style::container::card);
 
         let cards = column![
             molecules::toast_card(icons, ToastKind::Info, "Saved to Downloads", vec![("Open", Msg::Noop)]),
@@ -479,6 +482,36 @@ impl Gallery {
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
         let rail_items = container(rail_items).style(style::container::fill_of(|p| p.rail));
+
+        // Chat and dialogs: tags, dots, server icons, the transfer bar and the chat's own button kinds.
+        let chat: iced::widget::Row<'_, Msg> = row![
+            atoms::chip("🎮  Gaming"),
+            atoms::Chip::new("notes.pdf").icon(icons, Icon::FileText).detail("1.2 MB").removable(icons, Msg::Noop),
+            atoms::Chip::new("huge.iso").icon(icons, Icon::File).detail("over 100 MB").danger(true).removable(icons, Msg::Noop),
+            atoms::file_type_tile("PDF", atoms::TileSize::Tag { danger: false }),
+            atoms::file_type_tile("EXE", atoms::TileSize::Tag { danger: true }),
+            atoms::dot(8.0, |p| p.success),
+            atoms::dot(8.0, |p| p.offline),
+            atoms::ServerAvatar::new("dissent-hq", "Dissent HQ"),
+            container(atoms::ServerAvatar::new("dissent-hq", "Dissent HQ").size(72.0, 20.0, 24.0).ring(4.0, |p| p.panel)).style(style::container::fill_of(|p| p.chat)),
+            container(atoms::progress_transfer(0.4, false)).width(120),
+            container(atoms::progress_transfer(0.4, true)).width(120),
+            atoms::button_with(row![text("👍").size(15), text("3").size(13).font(fonts::MEDIUM)].spacing(6), ButtonKind::Reaction { mine: true }).padding([0, 8]).height(24).on_press(Msg::Noop),
+            atoms::button_with(row![text("🎉").size(15), text("1").size(13).font(fonts::MEDIUM)].spacing(6), ButtonKind::Reaction { mine: false }).padding([0, 8]).height(24).on_press(Msg::Noop),
+            atoms::IconButton::new(icons, Icon::Pin, ButtonKind::IconToggle { on: true }).glyph(icons, Icon::Pin, 20.0, |p| p.text_strong).on_press(Msg::Noop),
+            atoms::IconButton::new(icons, Icon::SendHorizontal, ButtonKind::AccentIcon).glyph_ink(icons, Icon::SendHorizontal, 24.0).on_press(Msg::Noop),
+            atoms::IconButton::new(icons, Icon::Download, ButtonKind::Round(atoms::Round::Download)).glyph(icons, Icon::Download, 18.0, |p| p.success).on_press(Msg::Noop),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+        let chat_molecules: iced::widget::Row<'_, Msg> = row![
+            container(molecules::labelled_rule("Today", self.kit.palette().muted, self.kit.palette().border_strong)).width(360),
+            container(molecules::callout(icons, CalloutKind::Danger, "This link says one site but goes to another.")).width(360),
+            container(molecules::read_only_box(atoms::mono("https://example.com/page"), molecules::ReadOnly::Value)).width(280),
+            container(molecules::bullet_list_with(vec![atoms::body("No servers").into(), atoms::body("Your key is you").into()], 20.0, molecules::Bullets { color: |p| p.text, size: 5.0, inset: 6.0, gap: tokens::S1 })).width(200),
+        ]
+        .spacing(tokens::S6)
+        .align_y(Alignment::Center);
 
         let page = column![
             atoms::title("Dissent UI kit"),
