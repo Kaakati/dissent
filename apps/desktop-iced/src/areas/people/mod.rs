@@ -12,6 +12,7 @@
 mod friends;
 pub mod group;
 pub mod members;
+pub mod look;
 mod profile;
 pub mod rows;
 pub mod switcher;
@@ -737,6 +738,16 @@ impl State {
             }
         }
         out
+    }
+
+    /// The banner pictures on screen: the open profile card's and the profile dialog's.
+    pub fn wanted_banners(&self) -> Vec<String> {
+        let dialog = match &self.dialog {
+            Some(Dialog::Profile { user, .. }) => Some(user),
+            _ => None,
+        };
+        let card = self.card.as_ref().map(|(u, _)| u);
+        dialog.into_iter().chain(card).filter_map(|u| self.profile(u)).filter_map(|v| look::ProfileLook::of_user(v).picture().map(str::to_string)).collect()
     }
 
     /// Ctrl+K, and the switcher's keys while it is open.

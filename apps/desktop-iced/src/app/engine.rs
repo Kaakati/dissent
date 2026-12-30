@@ -131,7 +131,7 @@ impl App {
     pub(super) fn flush_areas(&mut self) -> Task<Message> {
         self.flush_pending = false;
         let d = std::mem::take(&mut self.dirty);
-        let extra = if d.shell { self.people.wanted_avatars() } else { Vec::new() };
+        let (extra, banners) = if d.shell { (self.people.wanted_avatars(), self.people.wanted_banners()) } else { Default::default() };
         with_cx!(self, cx => {
             let mut tasks = Vec::new();
             if d.chat {
@@ -162,15 +162,21 @@ impl App {
                 tasks.push(self.recovery.flush(&cx).map(Message::Recovery));
             }
             if d.shell {
-                tasks.push(self.shell.flush(&cx, &self.store, &extra).map(Message::Shell));
+                tasks.push(self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell));
             }
             Task::batch(tasks)
         })
     }
 
+    /// The shell loads the pictures on screen that are not cached: its own, and the people area's avatars and banners.
+    pub(super) fn flush_shell(&mut self) -> Task<Message> {
+        let (extra, banners) = (self.people.wanted_avatars(), self.people.wanted_banners());
+        with_cx!(self, cx => self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell))
+    }
+
     /// Nothing read before can be trusted (a lagged stream, a new engine): every area reads what it shows again.
     pub(super) fn resync_areas(&mut self) -> Task<Message> {
-        let extra = self.people.wanted_avatars();
+        let (extra, banners) = (self.people.wanted_avatars(), self.people.wanted_banners());
         with_cx!(self, cx => {
             self.people.contacts.invalidate();
             Task::batch([
@@ -181,7 +187,7 @@ impl App {
                 self.people.flush(&cx).map(Message::People),
                 self.alerts.flush(&cx).map(Message::Alerts),
                 self.settings.flush(&cx).map(Message::Settings),
-                self.shell.resync(&cx, &self.store, &extra).map(Message::Shell),
+                self.shell.resync(&cx, &self.store, &extra, &banners).map(Message::Shell),
             ])
         })
     }
@@ -197,8 +203,7 @@ impl App {
         let engine = self.engine().cloned();
         let task = self.store.update(msg, engine.as_ref()).map(Message::Store);
         let Some(community) = landed else { return task };
-        let extra = self.people.wanted_avatars();
-        let mut tasks = vec![task, with_cx!(self, cx => self.shell.flush(&cx, &self.store, &extra).map(Message::Shell)), self.badge()];
+        let mut tasks = vec![task, self.flush_shell(), self.badge()];
         if community {
             tasks.push(self.update(Message::Calls(calls::Msg::Navigated)));
         }

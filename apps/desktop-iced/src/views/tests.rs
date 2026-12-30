@@ -203,7 +203,7 @@ async fn the_server_menu_mutes_sets_notifications_and_the_rail_reorders() {
     fill(&mut p.store, &engine).await;
     let mut state = State::default();
     let cx = Cx { engine: &engine, services: None, route: &p.store.route };
-    let t = state.flush(&cx, &p.store, &[]);
+    let t = state.flush(&cx, &p.store, &[], &[]);
     settle(&mut state, &p, &engine, t).await;
     assert!(state.snapshot().is_some(), "the snapshot landed");
 

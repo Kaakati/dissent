@@ -247,7 +247,16 @@ impl App {
             Message::Chat(chat::Msg::Out(out)) => self.chat_out(out),
             Message::Chat(msg) => with_cx!(self, cx => self.chat.update(msg, &cx).map(Message::Chat)),
             Message::People(people::Msg::Out(out)) => self.people_out(out),
-            Message::People(msg) => with_cx!(self, cx => self.people.update(msg, &cx).map(Message::People)),
+            Message::People(msg) => {
+                // A profile that lands may show pictures (its avatar, its banner) the shell loads.
+                let landed = matches!(msg, people::Msg::Profile(..));
+                let task = with_cx!(self, cx => self.people.update(msg, &cx).map(Message::People));
+                if landed {
+                    Task::batch([task, self.flush_shell()])
+                } else {
+                    task
+                }
+            }
             Message::Alerts(alerts::Msg::Out(out)) => self.alerts_out(out),
             Message::Alerts(msg) => {
                 let focus = matches!(msg, alerts::Msg::Focus(_));

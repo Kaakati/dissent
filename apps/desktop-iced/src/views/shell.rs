@@ -230,15 +230,15 @@ impl State {
     }
 
     /// After a lagged event stream or an engine restart: the snapshot is read again, and the pictures on screen.
-    pub fn resync(&mut self, cx: &Cx, store: &Store, extra: &[String]) -> Task<Msg> {
+    pub fn resync(&mut self, cx: &Cx, store: &Store, extra: &[String], banners: &[String]) -> Task<Msg> {
         self.snapshot.invalidate();
         self.shown = None;
-        self.flush(cx, store, extra)
+        self.flush(cx, store, extra, banners)
     }
 
     /// Reads the snapshot when stale, and loads the pictures on screen that are not cached (with `extra`, the
-    /// people area's `wanted_avatars`).
-    pub fn flush(&mut self, cx: &Cx, store: &Store, extra: &[String]) -> Task<Msg> {
+    /// people area's `wanted_avatars`), and the banners on profile cards (with `banners`, the people area's).
+    pub fn flush(&mut self, cx: &Cx, store: &Store, extra: &[String], banners: &[String]) -> Task<Msg> {
         let mut tasks = Vec::new();
         if self.snapshot.needs_fetch() {
             tasks.push(store::fetch(&mut self.snapshot, cx.engine, |e| Ok(Arc::new(snapshot::read(&e))), Msg::Snapshot, Msg::SnapshotFailed));
@@ -247,6 +247,13 @@ impl State {
             let p = std::path::PathBuf::from(path);
             if self.images.wants(ImageKind::Avatar, &p) {
                 tasks.push(self.images.load(cx.engine, ImageKind::Avatar, p).map(Msg::Image));
+            }
+        }
+        let mine = store.me.value().and_then(|m| crate::areas::people::look::ProfileLook::of_me(m).picture().map(str::to_string));
+        for path in mine.into_iter().chain(banners.iter().cloned()) {
+            let p = std::path::PathBuf::from(path);
+            if self.images.wants(ImageKind::Picture, &p) {
+                tasks.push(self.images.load(cx.engine, ImageKind::Picture, p).map(Msg::Image));
             }
         }
         Task::batch(tasks)
@@ -358,7 +365,7 @@ impl State {
             }
             Msg::Done(r, then) => {
                 self.snapshot.invalidate();
-                let mut tasks = vec![self.flush(cx, around.store, &[])];
+                let mut tasks = vec![self.flush(cx, around.store, &[], &[])];
                 match r {
                     Ok(Some(t)) => tasks.push(out(Out::Toast(t))),
                     Ok(None) => {}

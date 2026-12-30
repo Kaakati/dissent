@@ -8,9 +8,9 @@ use dissent_ui_model::people::{self, Role};
 use iced::widget::{button, column, container, row, text, text_input, Column, Row};
 use iced::{border, Alignment, Background, Color, Element, Length};
 
+use super::look::{banner, card_style, Ink, ProfileLook};
 use super::rows::{avatar, short_tag};
 use super::{Act, Look, Msg, State};
-use crate::ui::avatar::{hue_color, hue_of};
 use crate::ui::{fonts, modal, pill, style, tokens, AvatarSize, Icon, Kit, Palette, Pill};
 
 fn heading<'a>(label: &'a str) -> Element<'a, Msg> {
@@ -41,13 +41,12 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
     let me = look.me.unwrap_or("");
     let is_me = me == user;
 
-    let hue = hue_of(user);
-    let banner = container(text("")).width(Length::Fill).height(96).style(move |_| container::Style {
-        background: Some(Background::Color(Color { a: 0.85, ..hue_color(hue) })),
-        border: border::rounded(border::top(tokens::R2)),
-        ..Default::default()
-    });
-    let pic = avatar(look.images, &view.root_id, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(kit.palette().chat);
+    // Their banner and, with profile colours, the dialog drawn in them (`surface: themeProps(view.theme)`).
+    let shown = ProfileLook::of_user(view);
+    let colors = shown.colors();
+    let ink = Ink::new(kit.palette(), colors);
+    let banner = banner(look.images, &shown, 96.0);
+    let pic = avatar(look.images, &view.root_id, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(if ink.themed { ink.ring } else { kit.palette().chat });
 
     let mut tags = Row::new().spacing(tokens::S1);
     if let Some(m) = member {
@@ -161,7 +160,15 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
         container(actions).padding(tokens::S5),
     ]
     .width(tokens::DIALOG_W);
-    container(card).style(style::container::dialog).into()
+    container(card)
+        .style(move |t: &iced::Theme| {
+            let base = style::container::dialog(t);
+            match colors {
+                Some(_) => card_style(Palette::of(t), colors, base.shadow),
+                None => base,
+            }
+        })
+        .into()
 }
 
 pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number: Option<&'a Result<String, String>>) -> Element<'a, Msg> {
@@ -221,16 +228,11 @@ pub fn nickname_dialog<'a>(kit: &'a Kit, title: &'a str, value: &'a str) -> Elem
         .into()
 }
 
-/// A small button of the profile card (`Button size="sm" className="flex-1"`): 32 px, 13 px text, sharing the row.
-fn card_action<'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
-    let style = if danger {
-        style::button::danger
-    } else if primary {
-        style::button::primary
-    } else {
-        style::button::secondary
-    };
-    let fg = if primary || danger { Color::WHITE } else { kit.palette().text };
+/// A small button of the profile card (`Button size="sm" className="flex-1"`): 32 px, 13 px text, sharing the row. On a
+/// themed card a secondary one is a dark translucent fill.
+fn card_action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
+    let fg = if primary || danger { Color::WHITE } else { ink.strong };
+    let themed = ink.themed && !primary && !danger;
     button(
         container(row![kit.icons.view(icon, tokens::ICON_SM, fg), text(label).size(tokens::FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center))
             .center_x(Length::Fill)
@@ -240,113 +242,102 @@ fn card_action<'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Msg, primary: 
     .height(32)
     .width(Length::Fill)
     .on_press(msg)
-    .style(style)
+    .style(move |t, st| {
+        if danger {
+            style::button::danger(t, st)
+        } else if primary {
+            style::button::primary(t, st)
+        } else if themed {
+            let a = if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.48 } else { 0.34 };
+            button::Style { background: Some(Background::Color(Color { a, ..Color::BLACK })), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..button::Style::default() }
+        } else {
+            style::button::secondary(t, st)
+        }
+    })
     .into()
+}
+
+/// A text line of the card in one of its ink colours.
+fn ink_text<'a>(s: impl text::IntoFragment<'a>, size: f32, color: Color) -> iced::widget::Text<'a> {
+    text(s).size(size).color(color)
 }
 
 /// The compact profile card beside a clicked member (`ProfileCardBody` in `profile/profile-card.tsx`): the banner,
 /// the 88 px avatar over its edge, the name and tag, the handle in this server, the role, relay hosting, mutual
-/// friends and servers, then Message, Verify safety number and the moderation the viewer may use.
+/// friends and servers, then Message, Verify safety number and the moderation the viewer may use. A profile with its
+/// own colours draws the card in them.
 pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, community: Option<&'a str>) -> Element<'a, Msg> {
     let kit = look.kit;
-    let frame = |content: Element<'a, Msg>| -> Element<'a, Msg> {
-        container(content)
-            .width(300)
-            .clip(true)
-            .style(|t: &iced::Theme| {
-                let p = Palette::of(t);
-                container::Style { background: Some(Background::Color(p.ink)), border: border::rounded(tokens::R2), shadow: p.shadow[1], ..container::Style::default() }
-            })
-            .into()
-    };
-    let Some(view) = state.profile(user) else {
+    let p = *kit.palette();
+    let shown = state.profile(user).map(ProfileLook::of_user);
+    let colors = shown.and_then(|l| l.colors());
+    let ink = Ink::new(&p, colors);
+    let frame = move |content: Element<'a, Msg>| -> Element<'a, Msg> { container(content).width(300).clip(true).style(move |_| card_style(&p, colors, p.shadow[1])).into() };
+    let (Some(view), Some(shown)) = (state.profile(user), shown) else {
         return frame(container(text("Loading…").size(tokens::FS_SM).style(style::text::muted)).padding(tokens::S4).into());
     };
     let open = look.community.filter(|c| Some(c.id.as_str()) == community);
     let member = open.and_then(|c| c.members.iter().find(|m| m.root_id == user));
     let is_me = look.me == Some(user);
 
-    let banner = container(iced::widget::Space::new()).width(Length::Fill).height(105).style(move |_| container::Style {
-        background: Some(super::rows::banner_background(user)),
-        border: border::rounded(border::top(tokens::R2)),
-        ..Default::default()
-    });
-    let pic = avatar(look.images, &view.root_id, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status));
-    let ringed = container(pic).padding(6).style(|t: &iced::Theme| container::Style { background: Some(Background::Color(Palette::of(t).ink)), border: border::rounded(50), ..container::Style::default() });
+    let pic = avatar(look.images, &view.root_id, &view.display_name, view.avatar.as_deref(), AvatarSize::Xl, Some(view.status)).ring(ink.ring);
+    let ringed = container(pic).padding(6).style(move |_| container::Style { background: Some(Background::Color(ink.ring)), border: border::rounded(50), ..container::Style::default() });
 
     let mut body = Column::new().padding(iced::Padding { top: 0.0, left: tokens::S4, right: tokens::S4, bottom: tokens::S4 });
-    body = body.push(text(view.display_name.as_str()).size(tokens::FS_HEAD).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).style(style::text::strong));
+    body = body.push(ink_text(view.display_name.as_str(), tokens::FS_HEAD, ink.strong).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())));
     body = body.push(
-        container(text(format!("{}·{}", view.display_name, short_tag(user))).size(tokens::FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).style(style::text::muted))
+        container(ink_text(format!("{}·{}", view.display_name, short_tag(user)), tokens::FS_SM, ink.muted).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())))
             .padding(iced::Padding { top: 2.0, ..iced::Padding::ZERO }),
     );
     let gap = |e: Element<'a, Msg>| -> Element<'a, Msg> { container(e).padding(iced::Padding { top: tokens::S2, ..iced::Padding::ZERO }).into() };
     if let (Some(h), Some(c)) = (member.and_then(|m| m.handle.as_deref()), open) {
-        body = body.push(gap(text(format!("@{h} in {}", c.name)).size(tokens::FS_SM).font(fonts::MEDIUM).style(style::text::body).into()));
+        body = body.push(gap(ink_text(format!("@{h} in {}", c.name), tokens::FS_SM, ink.text).font(fonts::MEDIUM).into()));
     }
-    let chip = |content: Element<'a, Msg>| -> Element<'a, Msg> {
+    let chip = move |content: Element<'a, Msg>| -> Element<'a, Msg> {
         container(content)
             .height(20)
             .align_y(Alignment::Center)
             .padding([0.0, tokens::S2])
-            .style(|t: &iced::Theme| container::Style { background: Some(Background::Color(Palette::of(t).border_strong)), border: border::rounded(10), ..container::Style::default() })
+            .style(move |_| container::Style { background: Some(Background::Color(ink.chip)), border: border::rounded(10), ..container::Style::default() })
             .into()
     };
     if let Some(m) = member {
         let role = Role::parse(&m.role);
-        let color = move |t: &iced::Theme| {
-            let p = Palette::of(t);
-            text::Style {
-                color: Some(match role {
-                    Role::Owner => p.role_owner,
-                    Role::Admin => p.role_admin,
-                    _ => p.role_mod,
-                }),
-            }
-        };
         let label = match role {
-            Role::Owner => Some("Owner"),
-            Role::Admin => Some("Admin"),
-            Role::Moderator => Some("Moderator"),
+            Role::Owner => Some(("Owner", p.role_owner)),
+            Role::Admin => Some(("Admin", p.role_admin)),
+            Role::Moderator => Some(("Moderator", p.role_mod)),
             _ => None,
         };
-        if let Some(label) = label {
-            body = body.push(gap(row![chip(text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).style(color).into())].into()));
+        if let Some((label, color)) = label {
+            body = body.push(gap(row![chip(ink_text(label, tokens::FS_META, color).font(fonts::SEMIBOLD).into())].into()));
         }
     }
     if !view.hosts_for.is_empty() {
         let names = view.hosts_for.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
         let badge = chip(
-            row![kit.icons.themed(Icon::Radio, 12.0, |p: &Palette| p.link), text("Relay host").size(tokens::FS_META).font(fonts::SEMIBOLD).style(|t: &iced::Theme| text::Style { color: Some(Palette::of(t).link) })]
-                .spacing(4)
-                .align_y(Alignment::Center)
-                .into(),
+            row![kit.icons.view(Icon::Radio, 12.0, ink.link), ink_text("Relay host", tokens::FS_META, ink.link).font(fonts::SEMIBOLD)].spacing(4).align_y(Alignment::Center).into(),
         );
-        body = body.push(gap(
-            row![badge, text(format!("for {names}")).size(tokens::FS_META).wrapping(text::Wrapping::None).style(style::text::muted)].spacing(6).align_y(Alignment::Center).into(),
-        ));
+        body = body.push(gap(row![badge, ink_text(format!("for {names}"), tokens::FS_META, ink.muted).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center).into()));
     }
     let mut social = Row::new().spacing(tokens::S3).align_y(Alignment::Center);
     if !view.mutual_friends.is_empty() {
         let n = view.mutual_friends.len();
         social = social
             .push(
-                row![
-                    kit.icons.themed(Icon::Users, tokens::ICON_SM, |p: &Palette| p.link),
-                    text(format!("{n} Mutual Friend{}", if n == 1 { "" } else { "s" })).size(tokens::FS_SM).font(fonts::MEDIUM).style(|t: &iced::Theme| text::Style { color: Some(Palette::of(t).link) }),
-                ]
-                .spacing(tokens::S2)
-                .align_y(Alignment::Center),
+                row![kit.icons.view(Icon::Users, tokens::ICON_SM, ink.link), ink_text(format!("{n} Mutual Friend{}", if n == 1 { "" } else { "s" }), tokens::FS_SM, ink.link).font(fonts::MEDIUM)]
+                    .spacing(tokens::S2)
+                    .align_y(Alignment::Center),
             )
-            .push(text("•").size(tokens::FS_META).style(style::text::muted));
+            .push(ink_text("•", tokens::FS_META, ink.muted));
     }
-    social = social.push(text(people::mutual_servers(view.mutual_communities.len())).size(tokens::FS_META).style(style::text::muted));
+    social = social.push(ink_text(people::mutual_servers(view.mutual_communities.len()), tokens::FS_META, ink.muted));
     body = body.push(gap(social.into()));
 
     if !is_me {
         let mut actions = Row::new().spacing(tokens::S2);
-        actions = actions.push(card_action(kit, Icon::MessageSquare, "Message", Msg::Act(Act::Message(user.to_string())), true, false));
-        actions = actions.push(card_action(kit, Icon::ShieldCheck, "Verify safety number", Msg::Act(Act::Verify(user.to_string())), false, false));
+        actions = actions.push(card_action(kit, ink, Icon::MessageSquare, "Message", Msg::Act(Act::Message(user.to_string())), true, false));
+        actions = actions.push(card_action(kit, ink, Icon::ShieldCheck, "Verify safety number", Msg::Act(Act::Verify(user.to_string())), false, false));
         body = body.push(container(actions).padding(iced::Padding { top: tokens::S3, ..iced::Padding::ZERO }));
         if let (Some(c), Some(m)) = (open, member) {
             let mut more = Row::new().spacing(tokens::S2);
@@ -355,6 +346,7 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
                 any = true;
                 more = more.push(card_action(
                     kit,
+                    ink,
                     if a.danger() { Icon::Ban } else { Icon::Shield },
                     a.label(),
                     Msg::Act(Act::Moderate { community: c.id.clone(), user: user.to_string(), action: a }),
@@ -369,7 +361,7 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
     }
     // `-mt-10` on the 88 px picture and its 6 px ring: it overlaps the banner by 40 px, the name 8 px below it.
     let top = iced::widget::stack![
-        column![banner, iced::widget::Space::new().height(88.0 + 6.0 - 40.0 + tokens::S2)],
+        column![banner(look.images, &shown, 105.0), iced::widget::Space::new().height(88.0 + 6.0 - 40.0 + tokens::S2)],
         iced::widget::pin(ringed).x(tokens::S4 - 6.0).y(105.0 - 40.0 - 6.0),
     ];
     frame(column![top, body].into())

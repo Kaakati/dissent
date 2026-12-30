@@ -172,3 +172,39 @@ async fn shell_popups() {
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member"));
     engine.shutdown().await.expect("shutdown");
 }
+
+/// A 16:9 PNG banner: a diagonal two-colour pattern, so the shot shows the picture and not a fill.
+fn banner_png() -> Vec<u8> {
+    let img = image::RgbImage::from_fn(320, 180, |x, y| if (x / 20 + y / 20) % 2 == 0 { image::Rgb([40, 120, 200]) } else { image::Rgb([230, 180, 40]) });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).expect("png");
+    out.into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn shell_themed_profiles() {
+    use crate::views::shell::{MenuFor, Msg as ShellMsg};
+    let (engine, mut rx, _dir) = engine("shot-themed").await;
+    engine.complete_first_run().expect("first run done");
+    engine.set_display_name("Sami".into()).await.expect("name");
+    engine.set_profile_theme([120, 40, 160], [20, 80, 140]).await.expect("theme");
+    engine.set_profile_banner_preset(7).await.expect("preset");
+    let s = engine.create_community("Book Club".into()).await.expect("community");
+    let mut app = app_on(&engine).await;
+    assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.me.value().is_some_and(|m| m.theme.is_some())).await);
+    pump(&mut app, &mut rx).await;
+    send(&mut app, Message::Shell(ShellMsg::OpenMenu(MenuFor::Status, iced::Vector::ZERO))).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-me-theme"));
+    send(&mut app, Message::Shell(ShellMsg::Menu(crate::ui::MenuMsg::Dismiss))).await;
+
+    // A picture banner on the member card.
+    engine.set_profile_banner(banner_png()).await.expect("banner");
+    send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
+    assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some()).await);
+    let me = engine.me().root_id;
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some((me, Some(s.id.clone())))))).await;
+    let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-member-theme"));
+    engine.shutdown().await.expect("shutdown");
+}

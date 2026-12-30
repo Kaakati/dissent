@@ -684,25 +684,25 @@ fn status_word(s: Status) -> &'static str {
 /// then Edit Profile and your status on the grouped panel. The column's rows line up with the menu's entries (the
 /// header slot, Edit Profile, status), so the status choices open beside the status row.
 fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a crate::ui::Menu<Act>, presence: Presence, name: &'a str) -> Element<'a, Msg> {
+    use crate::areas::people::look::{banner, card_style, Ink, ProfileLook};
     let me = around.store.me.value();
     let root = me.map_or("", |m| m.root_id.as_str());
-    let banner = container(Space::new()).width(Length::Fill).height(105).style(move |_| container::Style {
-        background: Some(crate::areas::people::rows::banner_background(root)),
-        border: Border { radius: iced::border::Radius { top_left: R2, top_right: R2, bottom_left: 0.0, bottom_right: 0.0 }, ..Border::default() },
-        ..container::Style::default()
-    });
-    let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Xl).presence(Some(presence)).ring(kit.palette().ink);
-    let ringed = container(pic).padding(6).style(|t: &Theme| container::Style { background: Some(Background::Color(Palette::of(t).ink)), border: iced::border::rounded(46), ..container::Style::default() });
+    let look = me.map(|m| ProfileLook::of_me(m)).unwrap_or(ProfileLook { seed: root, ..ProfileLook::default() });
+    let p = *kit.palette();
+    let colors = look.colors();
+    let ink = Ink::new(&p, colors);
+    let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Xl).presence(Some(presence)).ring(ink.ring);
+    let ringed = container(pic).padding(6).style(move |_| container::Style { background: Some(Background::Color(ink.ring)), border: iced::border::rounded(46), ..container::Style::default() });
     let tag = me.map(|m| format!("{}·{}", m.display_name, crate::areas::people::rows::short_tag(&m.root_id))).unwrap_or_default();
     let who = column![
-        text(name).size(FS_HEAD).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).style(style::text::strong),
-        text(tag).size(FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).style(style::text::muted),
+        text(name).size(FS_HEAD).font(fonts::BOLD).line_height(text::LineHeight::Absolute(24.into())).color(ink.strong),
+        text(tag).size(FS_SM).font(fonts::MONO).line_height(text::LineHeight::Absolute(20.into())).color(ink.muted),
     ]
     .spacing(2)
     .padding(iced::Padding { top: S2, left: S3, right: S3, bottom: S3 });
     // The avatar overlaps the banner by 40 px: `-mt-10` on an 88 px picture with its 6 px ring.
     let top = iced::widget::stack![
-        column![banner, Space::new().height(92.0 - 40.0 - 6.0), who],
+        column![banner(&state.images, &look, 105.0), Space::new().height(92.0 - 40.0 - 6.0), who],
         iced::widget::pin(ringed).x(S3 - 6.0).y(105.0 - 40.0 - 6.0),
     ];
     let mut rows = menu::rows(m, 0, &kit.icons, Msg::Menu).into_iter();
@@ -711,8 +711,8 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
         let (t, b) = if first { (R2, 0.0) } else { (0.0, R2) };
         let inner = container(row)
             .padding(iced::Padding { top: if first { 4.0 } else { 0.0 }, bottom: if first { 0.0 } else { 4.0 }, left: 4.0, right: 4.0 })
-            .style(move |th: &Theme| container::Style {
-                background: Some(Background::Color(Palette::of(th).panel)),
+            .style(move |_| container::Style {
+                background: Some(Background::Color(ink.panel)),
                 border: Border { radius: iced::border::Radius { top_left: t, top_right: t, bottom_left: b, bottom_right: b }, ..Border::default() },
                 ..container::Style::default()
             });
@@ -725,7 +725,12 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
     if let Some(status) = rows.next() {
         col = col.push(grouped(status, false));
     }
-    container(col).width(300).style(style::container::menu).into()
+    let menu_style = style::container::menu(&crate::ui::palette::theme(p.mode));
+    container(col).width(300).clip(true).style(move |_| match colors {
+        Some(_) => card_style(&p, colors, menu_style.shadow),
+        None => menu_style,
+    })
+    .into()
 }
 
 /// Room for your name on the user panel: its 306 px less the padding, the avatar and the controls.
