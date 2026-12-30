@@ -163,6 +163,7 @@ impl App {
             }
             if d.shell {
                 tasks.push(self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell));
+                tasks.push(self.shell.decorations(&cx, &self.store, &self.people.wanted_decorations()).map(Message::Shell));
             }
             Task::batch(tasks)
         })
@@ -178,7 +179,11 @@ impl App {
     /// The shell loads the pictures on screen that are not cached: its own, and the people area's avatars and banners.
     pub(super) fn flush_shell(&mut self) -> Task<Message> {
         let (extra, banners) = (self.wanted_avatars(), self.people.wanted_banners());
-        with_cx!(self, cx => self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell))
+        let worn = self.people.wanted_decorations();
+        with_cx!(self, cx => Task::batch([
+            self.shell.flush(&cx, &self.store, &extra, &banners).map(Message::Shell),
+            self.shell.decorations(&cx, &self.store, &worn).map(Message::Shell),
+        ]))
     }
 
     /// Nothing read before can be trusted (a lagged stream, a new engine): every area reads what it shows again.

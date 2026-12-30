@@ -818,6 +818,24 @@ impl State {
         dialog.into_iter().chain(card).chain(self.panel.as_ref()).filter_map(|u| self.profile(u)).filter_map(|v| look::ProfileLook::of_user(v).picture().map(str::to_string)).collect()
     }
 
+    /// The decorations this area shows, by root id, each with whether it is shown large (and loops): the contacts'
+    /// in lists, and the open profile card's, profile dialog's and DM panel's large.
+    pub fn wanted_decorations(&self) -> Vec<(String, Option<dissent_core::DecorationView>, bool)> {
+        let mut out = Vec::new();
+        if let Some(c) = self.contacts.value() {
+            out.extend(c.contacts.iter().chain(&c.incoming).chain(&c.outgoing).map(|p| (p.root_id.clone(), p.decoration.clone(), false)));
+        }
+        let dialog = match &self.dialog {
+            Some(Dialog::Profile { user, .. }) => Some(user),
+            _ => None,
+        };
+        let card = self.card.as_ref().map(|c| &c.user);
+        for v in dialog.into_iter().chain(card).chain(self.panel.as_ref()).filter_map(|u| self.profile(u)) {
+            out.push((v.root_id.clone(), v.decoration.clone(), true));
+        }
+        out
+    }
+
     /// Ctrl+K, and the switcher's keys while it is open.
     pub fn subscription(&self) -> iced::Subscription<Msg> {
         switcher::subscription(self.switcher.is_some()).map(Msg::Switcher)

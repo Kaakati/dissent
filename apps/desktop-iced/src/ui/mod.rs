@@ -25,6 +25,7 @@
 pub mod anchored;
 pub mod atoms;
 pub mod avatar;
+pub mod decorations;
 pub mod fonts;
 pub mod icons;
 pub mod images;

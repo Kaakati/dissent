@@ -23,6 +23,7 @@ use super::snapshot::{self, Snapshot};
 use crate::areas::{alerts, people, Cx};
 use crate::store::query::Query;
 use crate::store::{self, Route, Store};
+use crate::ui::decorations::Motion;
 use crate::ui::images::Loaded;
 use crate::ui::modal::{self, Confirm, Layer};
 use crate::ui::{ImageCache, ImageKind, Kit, Menu, MenuMsg, Outcome};
@@ -130,6 +131,7 @@ pub enum Msg {
     Snapshot(u64, Arc<Snapshot>),
     SnapshotFailed(u64, String),
     Image(Loaded),
+    Decoration(crate::ui::decorations::Loaded),
     OpenMenu(MenuFor, Vector),
     Menu(MenuMsg),
     Act(Act),
@@ -282,6 +284,38 @@ impl State {
         Task::batch(tasks)
     }
 
+    /// Notes who wears which avatar decoration (everyone the store knows, then `extra`, the people area's
+    /// `wanted_decorations`), and decodes what is not yet: every worn piece's still, and the loop of the people shown
+    /// large (you, for Settings, and `extra`'s entries marked large).
+    pub fn decorations(&mut self, cx: &Cx, store: &Store, extra: &[(String, Option<dissent_core::DecorationView>, bool)]) -> Task<Msg> {
+        let mut worn: Vec<(&str, Option<&dissent_core::DecorationView>, bool)> = Vec::new();
+        if let Some(list) = store.conversations.value() {
+            for c in list.iter() {
+                if c.kind != "group" {
+                    worn.push((c.peer.as_str(), c.decoration.as_ref(), false));
+                }
+                worn.extend(c.members.iter().map(|m| (m.root_id.as_str(), m.decoration.as_ref(), false)));
+            }
+        }
+        if let Some(view) = store.community() {
+            worn.extend(view.members.iter().map(|m| (m.root_id.as_str(), m.decoration.as_ref(), false)));
+        }
+        if let Some(me) = store.me.value() {
+            worn.push((me.root_id.as_str(), me.decoration.as_ref(), true));
+        }
+        worn.extend(extra.iter().map(|(r, d, large)| (r.as_str(), d.as_ref(), *large)));
+        let decorations = &mut self.images.decorations;
+        let mut tasks = Vec::new();
+        for (root, view, large) in worn {
+            decorations.wear(root, view);
+            tasks.push(decorations.load(cx.engine, root, Motion::Still).map(Msg::Decoration));
+            if large {
+                tasks.push(decorations.load(cx.engine, root, Motion::Moving).map(Msg::Decoration));
+            }
+        }
+        Task::batch(tasks)
+    }
+
     pub fn update(&mut self, msg: Msg, cx: &Cx, around: Around<'_>) -> Task<Msg> {
         match msg {
             Msg::Navigate(route) => out(Out::Navigate(route)),
@@ -298,6 +332,10 @@ impl State {
             }
             Msg::Image(loaded) => {
                 self.images.on_loaded(loaded);
+                Task::none()
+            }
+            Msg::Decoration(loaded) => {
+                self.images.decorations.on_loaded(loaded);
                 Task::none()
             }
             Msg::OpenMenu(for_, at) => {

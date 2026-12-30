@@ -14,11 +14,13 @@ use super::{account, devices, network, pages, privacy, voice, Msg, Page, Select,
 use crate::areas::Cx;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::modal::{self, Layer};
-use crate::ui::atoms::{button_with, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
+use crate::ui::atoms::avatar::DECORATION_SCALE;
+use crate::ui::atoms::{button_with, decoration_art, gradient, input, lh, segment, slider as level_slider, swatch, swatch_box, tile, tip, ButtonKind, SwatchEdge, TipPosition};
 use crate::ui::molecules::NavRow;
 use crate::ui::palette::{hex_color, rgb8};
 use crate::ui::templates::settings_window;
 use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, ICON, ICON_SM, R2, S1, S2, S3, S4, S5, S6};
+use crate::ui::decorations::Art;
 use crate::ui::{fonts, style, Avatar, AvatarSize, Kit};
 
 /// The disclaimer shipped with the app, shown read-only from About.
@@ -124,12 +126,21 @@ fn account_page<'a>(s: &'a State, cx: &Cx<'a>, icons: &'a Icons) -> E<'a> {
 
     // The decoration: your avatar as a preview, then a grid of tiles (None, this device's recent uploads, Upload) and the
     // two hints (`decoration-picker.tsx`).
-    let mut tiles = vec![deco_tile(icons, Some(Icon::Ban), None, me.decoration.is_none(), "No decoration", (!busy).then(|| am(account::Msg::ClearDecoration)))];
-    for (i, r) in a.recents.iter().enumerate() {
-        tiles.push(deco_tile(icons, None, Some(format!("{}", i + 1)), false, "Your upload", (!busy).then(|| am(account::Msg::UseRecent(r.id.clone())))));
+    let worn = me.decoration.as_ref();
+    let mut tiles = vec![deco_tile(icons, DecoFace::Glyph(Icon::Ban), worn.is_none(), "No decoration", (!busy).then(|| am(account::Msg::ClearDecoration)))];
+    for b in crate::ui::decorations::BUILTINS {
+        let on = worn.and_then(|d| d.builtin.as_deref()) == Some(b.id);
+        let art = a.decorations.of(&account::builtin_key(b.id), AvatarSize::Lg);
+        tiles.push(deco_tile(icons, DecoFace::Art(art, None), on, b.name, (!busy).then(|| am(account::Msg::UseBuiltin(b.id.to_string())))));
     }
-    tiles.push(deco_tile(icons, Some(Icon::Upload), None, false, "Upload a decoration", (!busy).then(|| am(account::Msg::PickDecoration))));
-    let preview = container(Avatar::new(&me.root_id, &me.display_name).picture(a.avatar.as_ref()).size(AvatarSize::Xl)).padding(S3);
+    for (i, r) in a.recents.iter().enumerate() {
+        let on = worn.is_some_and(|d| d.decoration_image.is_some() && d.decoration_image == r.art.decoration_image);
+        let art = a.decorations.of(&r.key(), AvatarSize::Lg);
+        tiles.push(deco_tile(icons, DecoFace::Art(art, Some(i + 1)), on, "Your upload", (!busy).then(|| am(account::Msg::UseRecent(r.id.clone())))));
+    }
+    tiles.push(deco_tile(icons, DecoFace::Glyph(Icon::Upload), false, "Upload a decoration", (!busy).then(|| am(account::Msg::PickDecoration))));
+    let decoration = a.decorations.of(&me.root_id, AvatarSize::Xl);
+    let preview = container(Avatar::new(&me.root_id, &me.display_name).picture(a.avatar.as_ref()).decoration(decoration).size(AvatarSize::Xl)).padding(S3);
     let picker = column![
         Row::with_children(tiles).spacing(S2).wrap(),
         hint("Use only art you have the right to share."),
@@ -322,14 +333,27 @@ fn address_row<'a>(icons: &Icons, label: &'static str, full: String) -> E<'a> {
     .into()
 }
 
-/// A decoration tile: an 80 px square on the elevated fill, a muted glyph; the chosen one has an accent ring.
-fn deco_tile<'a>(icons: &Icons, icon: Option<Icon>, label: Option<String>, on: bool, name: &'a str, press: Option<Msg>) -> E<'a> {
-    let face: E<'a> = match (icon, label) {
-        (Some(i), _) => icons.themed(i, ICON, |p| p.muted).into(),
-        (None, Some(l)) => text(l).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).into(),
-        (None, None) => Space::new().into(),
+/// What a decoration tile shows: a glyph (None, Upload), or a piece of art, with its number while it is decoded.
+enum DecoFace<'b> {
+    Glyph(Icon),
+    Art(Option<&'b Art>, Option<usize>),
+}
+
+/// The decoration tiles' side, and their art's: 70% of the tile, drawn 120% of that as around an avatar
+/// (`decoration-picker.tsx`).
+const DECO_TILE: f32 = 80.0;
+const DECO_TILE_ART: f32 = DECO_TILE * 0.7 * DECORATION_SCALE;
+
+/// A decoration tile: an 80 px square on the elevated fill, a muted glyph or the art held still; the chosen one has an
+/// accent ring.
+fn deco_tile<'a>(icons: &Icons, face: DecoFace<'_>, on: bool, name: &'a str, press: Option<Msg>) -> E<'a> {
+    let face: E<'a> = match face {
+        DecoFace::Glyph(i) => icons.themed(i, ICON, |p| p.muted).into(),
+        DecoFace::Art(Some(art), _) => decoration_art(art, DECO_TILE_ART, false),
+        DecoFace::Art(None, Some(n)) => text(n.to_string()).size(FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).into(),
+        DecoFace::Art(None, None) => Space::new().into(),
     };
-    tip(tile(face, on).width(80).height(80).on_press_maybe(press), name, TipPosition::Top)
+    tip(tile(face, on).width(DECO_TILE).height(DECO_TILE).on_press_maybe(press), name, TipPosition::Top)
 }
 
 /// The banner grid's Upload Image tile: the picture when there is one, otherwise a glyph and the words.

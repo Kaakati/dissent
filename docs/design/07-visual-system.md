@@ -306,6 +306,12 @@ would only be noise.
   list of what ships: id (on the wire for good), label and file. The Vite plugin in `vite.config.ts` bundles each listed file
   found in `assets/decorations` (or `DISSENT_DECORATIONS_DIR`) and leaves out the rest with a warning. An id this build does
   not ship draws nothing. `assets/avatar_animations` is a private, gitignored folder: nothing from it is listed or bundled.
+- **Native app.** `Avatar::decoration` draws the art (`apps/desktop-iced/src/ui/atoms/avatar.rs`) and `ui/decorations.rs`
+  decodes it once, off the UI thread, at the drawn size: stills (one frame, 96 px) for everyone in lists, loops (192 px,
+  at most 8 MB a piece, shrunk to fit) only for people shown large, each in a byte-bounded LRU (`ui/limits.rs`). A loop
+  asks the window for a redraw when its next frame is due, so no timer or message runs and the view is not rebuilt.
+  Built-ins are compiled in from `BUILTINS` in `ui/decorations.rs` (empty, as `decorations.json` was). Not yet drawn in
+  call tiles (they show no pictures either), and rows do not move on hover.
 - **Picker.** Settings > My identity, under the avatar: None, any built-ins, this device's six latest uploads, Upload with
   "Use only art you have the right to share.", and a preview on your own avatar that follows the pointer. A pick is
   published at once, as the banner is.

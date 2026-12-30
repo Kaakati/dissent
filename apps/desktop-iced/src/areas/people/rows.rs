@@ -13,7 +13,7 @@ pub fn picture<'a>(images: &'a ImageCache, path: Option<&str>) -> Option<&'a ice
 }
 
 pub fn avatar<'a>(images: &'a ImageCache, seed: &'a str, name: &'a str, path: Option<&str>, size: AvatarSize, presence: Option<Presence>) -> Avatar<'a> {
-    Avatar::new(seed, name).picture(picture(images, path)).size(size).presence(presence)
+    Avatar::new(seed, name).picture(picture(images, path)).decoration(images.decoration_of(seed, size)).size(size).presence(presence)
 }
 
 /// The short form of a person's address, as tags show it ("dsu1abcd…wxyz12"), or the id's first 8 characters.

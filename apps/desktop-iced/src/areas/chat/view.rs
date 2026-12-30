@@ -136,7 +136,7 @@ impl<'a> Faces<'a> {
 
     /// `Avatar::new` with the person's picture.
     fn avatar(&self, root: &'a str, name: &'a str) -> Avatar<'a> {
-        Avatar::new(root, name).picture(self.pic(root))
+        Avatar::new(root, name).picture(self.pic(root)).decoration(self.images.and_then(|c| c.decoration_of(root, AvatarSize::Xl)))
     }
 }
 
@@ -581,7 +581,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
 pub fn saved_row<'a>(m: &'a Item, name: &'a str, kit: &'a Kit, images: Option<&'a ImageCache>, avatar: Option<&'a str>) -> Element<'a, ()> {
     let p = kit.palette();
     let pic = images.zip(avatar).and_then(|(c, path)| c.get(ImageKind::Avatar, std::path::Path::new(path)));
-    let face = Avatar::new(&m.author, name).picture(pic).size(AvatarSize::Lg);
+    let face = Avatar::new(&m.author, name).picture(pic).decoration(images.and_then(|c| c.decoration_of(&m.author, AvatarSize::Lg))).size(AvatarSize::Lg);
     let look = Look { p, icons: &kit.icons };
     let content = body(m, name, true, &[], &super::pictures::Pictures::default(), look).map(|_| ());
     let (_, pad) = row_padding(Density::Cozy, false);

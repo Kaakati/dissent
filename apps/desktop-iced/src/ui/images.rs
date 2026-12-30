@@ -14,6 +14,8 @@ use dissent_core::Engine;
 use iced::widget::image::Handle;
 use iced::Task;
 
+use super::atoms::AvatarSize;
+use super::decorations::{Art, Decorations};
 use super::limits;
 
 /// What a picture is for: each kind has its own budget and decode size.
@@ -41,22 +43,22 @@ impl ImageKind {
     }
 }
 
-/// An LRU of image handles bounded by the bytes they hold. Reads take `&self` (views are `&self`) and record use in a
-/// per-entry `Cell`, so eviction drops the least recently drawn entry first.
-pub struct ByteLru<K> {
-    entries: HashMap<K, Slot>,
+/// An LRU of image handles (or other decoded art, `V`) bounded by the bytes they hold. Reads take `&self` (views are
+/// `&self`) and record use in a per-entry `Cell`, so eviction drops the least recently drawn entry first.
+pub struct ByteLru<K, V = Handle> {
+    entries: HashMap<K, Slot<V>>,
     used: usize,
     budget: usize,
     clock: Cell<u64>,
 }
 
-struct Slot {
-    handle: Handle,
+struct Slot<V> {
+    handle: V,
     bytes: usize,
     last: Cell<u64>,
 }
 
-impl<K: Hash + Eq + Clone> ByteLru<K> {
+impl<K: Hash + Eq + Clone, V> ByteLru<K, V> {
     pub fn new(budget: usize) -> Self {
         Self { entries: HashMap::new(), used: 0, budget, clock: Cell::new(0) }
     }
@@ -68,7 +70,7 @@ impl<K: Hash + Eq + Clone> ByteLru<K> {
     }
 
     /// The handle, marking it used.
-    pub fn get<Q>(&self, key: &Q) -> Option<&Handle>
+    pub fn get<Q>(&self, key: &Q) -> Option<&V>
     where
         K: std::borrow::Borrow<Q>,
         Q: Hash + Eq + ?Sized,
@@ -88,7 +90,7 @@ impl<K: Hash + Eq + Clone> ByteLru<K> {
 
     /// Keeps `handle` (`bytes` large), evicting the least recently used entries until it fits. Returns false, keeping
     /// nothing, when it is larger than the whole budget.
-    pub fn insert(&mut self, key: K, handle: Handle, bytes: usize) -> bool {
+    pub fn insert(&mut self, key: K, handle: V, bytes: usize) -> bool {
         self.remove(&key);
         if bytes > self.budget {
             return false;
@@ -152,8 +154,10 @@ impl Decoded {
     }
 }
 
-/// Pictures and avatars, each kind under its own budget, plus what is loading and what failed.
+/// Pictures and avatars, each kind under its own budget, plus what is loading and what failed, and people's avatar
+/// decorations (`decorations`: the shell notes who wears what and loads the art; views read it by root id).
 pub struct ImageCache {
+    pub decorations: Decorations,
     pictures: ByteLru<PathBuf>,
     avatars: ByteLru<PathBuf>,
     pending: HashSet<(ImageKind, PathBuf)>,
@@ -172,7 +176,19 @@ impl ImageCache {
     }
 
     pub fn with_budgets(pictures: usize, avatars: usize) -> Self {
-        Self { pictures: ByteLru::new(pictures), avatars: ByteLru::new(avatars), pending: HashSet::new(), failed: VecDeque::new() }
+        Self {
+            decorations: Decorations::default(),
+            pictures: ByteLru::new(pictures),
+            avatars: ByteLru::new(avatars),
+            pending: HashSet::new(),
+            failed: VecDeque::new(),
+        }
+    }
+
+    /// The decoration to draw around `root`'s avatar of `size`, once decoded (`Avatar::decoration`). Pass
+    /// `AvatarSize::Xl` when the size is not known yet: it gives the best art there is, and the atom picks the motion.
+    pub fn decoration_of(&self, root: &str, size: AvatarSize) -> Option<&Art> {
+        self.decorations.of(root, size)
     }
 
     fn lru(&self, kind: ImageKind) -> &ByteLru<PathBuf> {
@@ -282,6 +298,7 @@ impl ImageCache {
         for kind in [ImageKind::Picture, ImageKind::Avatar] {
             self.lru_mut(kind).remove(path);
         }
+        self.decorations.forget(path);
         self.failed.retain(|(_, p)| p != path);
     }
 }

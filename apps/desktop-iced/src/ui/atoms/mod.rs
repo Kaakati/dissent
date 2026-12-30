@@ -23,7 +23,7 @@ pub mod tile;
 pub mod tooltip;
 pub mod typography;
 
-pub use avatar::{presence_dot, Avatar, AvatarSize, Presence};
+pub use avatar::{decoration_art, presence_dot, Avatar, AvatarSize, Presence};
 pub use brand::owl;
 pub use button::{btn, btn_choice, btn_compact, btn_compact_icon, btn_icon, btn_lg, btn_sm, button_with, chip_button, icon_button, overlay_button, round_button, ButtonKind, IconButton, Round};
 pub use controls::{checkbox, field_checkbox, native_checkbox, native_radio, radio, slider, toggle};

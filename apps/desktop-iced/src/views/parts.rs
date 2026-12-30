@@ -48,7 +48,7 @@ pub fn rail<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Element<'
         convs.iter().filter(|c| c.unread > 0 && !around.alerts.is_muted(&conv_key(c)) && open_conv.as_deref() != Some(conv_key(c).as_str())).collect();
     for c in unread.iter().take(UNREAD_DMS_SHOWN) {
         let name = shown_name(c);
-        let face: Element<'a, Msg> = if c.kind == "group" { group_avatar(state, c, true) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Lg).into() };
+        let face: Element<'a, Msg> = if c.kind == "group" { group_avatar(state, c, true) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).decoration(state.images.decoration_of(&c.peer, AvatarSize::Lg)).size(AvatarSize::Lg).into() };
         items.push(kit_rail::item(tip(kit_rail::face(face, Msg::Navigate(conv_route(c))), name, TipPosition::Right), false, false, Some(count_label(c.unread))));
     }
     if unread.len() > UNREAD_DMS_SHOWN {
@@ -239,7 +239,7 @@ fn conversation_row<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, c: &
     let name = shown_name(c);
     let group = c.kind == "group";
     let presence = if group { None } else { Some(c.status.unwrap_or(Presence::Offline)) };
-    let avatar: Element<'a, Msg> = if group { group_avatar(state, c, false) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).size(AvatarSize::Md).presence(presence).into() };
+    let avatar: Element<'a, Msg> = if group { group_avatar(state, c, false) } else { Avatar::new(&c.peer, name).picture(picture(state, c.avatar.as_deref())).decoration(state.images.decoration_of(&c.peer, AvatarSize::Md)).size(AvatarSize::Md).presence(presence).into() };
     let unread = c.unread > 0 && !selected;
     let strong = unread || selected;
     let live = c.live_call.as_ref();
@@ -450,7 +450,7 @@ fn channel_row<'a>(
     let mut col = column![row_el].spacing(2);
     for p in people {
         let picture_path = view.members.iter().find(|m| m.root_id == p.root_id).and_then(|m| m.avatar.as_deref());
-        let face = Avatar::new(&p.root_id, &p.display_name).picture(picture(state, picture_path)).size(AvatarSize::Sm).speaking(p.speaking);
+        let face = Avatar::new(&p.root_id, &p.display_name).picture(picture(state, picture_path)).decoration(state.images.decoration_of(&p.root_id, AvatarSize::Sm)).size(AvatarSize::Sm).speaking(p.speaking);
         let name = text(p.display_name.as_str()).size(FS_SM).font(fonts::MEDIUM).wrapping(text::Wrapping::None).width(Length::Fill);
         let mut r = ListRow::new(face, name, ButtonKind::Row { selected: false })
             .gap(S2)
@@ -501,7 +501,7 @@ fn status_card<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, m: &'a cr
     let p = *kit.palette();
     let colors = look.colors();
     let ink = Ink::new(&p, colors);
-    let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Xl).presence(Some(presence)).ring(ink.ring);
+    let pic = Avatar::new(root, name).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).decoration(state.images.decoration_of(root, AvatarSize::Xl)).size(AvatarSize::Xl).presence(Some(presence)).ring(ink.ring);
     let ringed = container(pic).padding(6).style(style::container::patch_color(ink.ring, 46.0));
     let tag = me.map(|m| format!("{}·{}", m.display_name, crate::areas::people::rows::short_tag(&m.root_id))).unwrap_or_default();
     let who = column![
@@ -618,7 +618,7 @@ pub fn user_panel<'a, M: 'a>(state: &'a State, around: Around<'a>, kit: &'a Kit,
     let me = around.store.me.value();
     let (root, name): (&str, &str) = me.map_or(("", ""), |m| (m.root_id.as_str(), m.display_name.as_str()));
     let shown = if name.is_empty() { "Set a display name" } else { name };
-    let avatar = Avatar::new(root, shown).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).size(AvatarSize::Md).presence(Some(presence_of(status))).ring(kit.palette().panel);
+    let avatar = Avatar::new(root, shown).picture(picture(state, me.and_then(|m| m.avatar.as_deref()))).decoration(state.images.decoration_of(root, AvatarSize::Md)).size(AvatarSize::Md).presence(Some(presence_of(status))).ring(kit.palette().panel);
     let line = if call.is_some() { "In a call" } else { status_word(status) };
     let who = button_with(
         container(

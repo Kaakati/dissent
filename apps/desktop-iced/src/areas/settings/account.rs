@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use dissent_app::website_handles::{CheckView, SetupView, State as CheckState};
 use dissent_app::Services;
-use dissent_core::{CommunityId, CropRect, DeviceId, Engine, MeView, RootId};
+use dissent_core::{CommunityId, CropRect, DecorationView, DeviceId, Engine, MeView, RootId};
 use dissent_ui_model::crop;
 use dissent_ui_model::profile_theme::{from_hex, to_hex};
 use iced::widget::image::Handle;
@@ -19,20 +19,38 @@ use iced::Task;
 use super::{blocking, err, fail, out, toast, Ask, Out};
 use crate::areas::Cx;
 use crate::store::query::Query;
+use crate::ui::decorations::{self, Decorations, Motion, BUILTINS};
 
 /// What the colour pickers start on when there are no colours yet: a dark top running into the app's accent.
 pub const THEME_START: (&str, &str) = ("#1c1d33", "#d93f00");
 /// The longest display name.
 pub const NAME_MAX: usize = 64;
 
-/// A decoration used before, to pick again.
+/// A decoration used before, to pick again, with this device's copy of its art.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recent {
     pub id: String,
+    pub art: DecorationView,
+}
+
+impl Recent {
+    /// The key its art is decoded under in [`State::decorations`].
+    pub fn key(&self) -> String {
+        format!("recent:{}", self.id)
+    }
+}
+
+/// The key a built-in's art is decoded under in [`State::decorations`].
+pub fn builtin_key(id: &str) -> String {
+    format!("builtin:{id}")
 }
 
 fn recents(engine: Engine) -> Result<Vec<Recent>, String> {
-    Ok(engine.recent_decorations().into_iter().map(|r| Recent { id: r.id }).collect())
+    Ok(engine
+        .recent_decorations()
+        .into_iter()
+        .map(|r| Recent { id: r.id, art: DecorationView { builtin: None, decoration_image: Some(r.decoration_image), decoration_poster: r.decoration_poster } })
+        .collect())
 }
 
 #[derive(Default)]
@@ -47,6 +65,9 @@ pub struct State {
     pub theme: (String, String),
     pub theme_edited: bool,
     pub recents: Vec<Recent>,
+    /// The picker's art: your decoration (looping, for the preview, under your root id), the built-ins' and the recent
+    /// uploads' stills (under [`builtin_key`] and [`Recent::key`]).
+    pub decorations: Decorations,
     pub handle: Option<SetupView>,
     pub domain: String,
     pub checking: bool,
@@ -66,6 +87,7 @@ pub enum Msg {
     MeFailed(u64, String),
     Picture { banner: bool, path: String, result: Result<Handle, String> },
     Recents(Vec<Recent>),
+    Decoration(decorations::Loaded),
     Servers(usize),
     Name(String),
     SaveName,
@@ -80,6 +102,7 @@ pub enum Msg {
     ResetTheme,
     PickDecoration,
     UseRecent(String),
+    UseBuiltin(String),
     ClearDecoration,
     /// A profile write finished: the toast for success, or the error.
     Saved(Result<Option<&'static str>, String>),
@@ -248,7 +271,9 @@ impl State {
                     };
                 }
                 let banner = me.banner_poster.clone().or(me.banner.clone());
-                Task::batch([self.load_picture(cx.engine, false, me.avatar.clone()), self.load_picture(cx.engine, true, banner)])
+                self.decorations.wear(&me.root_id, me.decoration.as_ref());
+                let worn = [Motion::Moving, Motion::Still].map(|motion| self.decorations.load(cx.engine, &me.root_id, motion).map(|l| m(Msg::Decoration(l))));
+                Task::batch([self.load_picture(cx.engine, false, me.avatar.clone()), self.load_picture(cx.engine, true, banner), Task::batch(worn)])
             }
             Msg::MeFailed(g, e) => {
                 self.me.fail(g);
@@ -269,6 +294,22 @@ impl State {
             }
             Msg::Recents(r) => {
                 self.recents = r;
+                let mut tiles: Vec<(String, DecorationView)> = BUILTINS
+                    .iter()
+                    .map(|b| (builtin_key(b.id), DecorationView { builtin: Some(b.id.to_string()), decoration_image: None, decoration_poster: None }))
+                    .collect();
+                tiles.extend(self.recents.iter().map(|r| (r.key(), r.art.clone())));
+                let tasks: Vec<_> = tiles
+                    .iter()
+                    .map(|(key, art)| {
+                        self.decorations.wear(key, Some(art));
+                        self.decorations.load(cx.engine, key, Motion::Still).map(|l| m(Msg::Decoration(l)))
+                    })
+                    .collect();
+                Task::batch(tasks)
+            }
+            Msg::Decoration(loaded) => {
+                self.decorations.on_loaded(loaded);
                 Task::none()
             }
             Msg::Servers(n) => {
@@ -368,6 +409,7 @@ impl State {
                 )
             }
             Msg::UseRecent(id) => self.write(cx.engine, None, move |e| async move { e.set_avatar_decoration_recent(id).await.map_err(err) }),
+            Msg::UseBuiltin(id) => self.write(cx.engine, None, move |e| async move { e.set_avatar_decoration_builtin(id).await.map_err(err) }),
             Msg::ClearDecoration => self.write(cx.engine, None, |e| async move { e.clear_avatar_decoration().await.map_err(err) }),
             Msg::Saved(r) => {
                 self.busy = false;

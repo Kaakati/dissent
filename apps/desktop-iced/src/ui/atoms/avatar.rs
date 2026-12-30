@@ -2,11 +2,26 @@
 //! id's hue, with an optional presence dot whose shape (not only its colour) tells the state (`.presence` in
 //! `shell.css`).
 //!
-//! Takes plain values only: the presence is this module's [`Presence`] (organisms convert the engine's status into it).
+//! Takes plain values only: the presence is this module's [`Presence`] (organisms convert the engine's status into it),
+//! and a decoration is decoded [`Art`] (`ImageCache::decoration_of` gives it by root id).
+//!
+//! A decoration (`decoration-overlay.tsx`) is drawn 120% of the picture's size, centred, over the speaking ring and
+//! under the presence dot, and never takes the pointer. Moving art animates without timers or messages: its widget
+//! asks the window for a redraw when its next frame is due, so the view is not rebuilt, nothing runs while no moving
+//! decoration is on screen or the window is minimised (no redraws reach it), and every copy of a piece shows the same
+//! frame (one clock for the app).
 
+use std::sync::OnceLock;
+
+use iced::advanced::image::{self as adv_image, Renderer as _};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::{mouse, renderer, Shell};
+use iced::time::Instant;
 use iced::widget::{container, image, pin, stack, text, Space};
-use iced::{border, Background, Border, Color, ContentFit, Element, Length, Theme};
+use iced::{border, window, Background, Border, Color, ContentFit, Element, Event, Length, Rectangle, Size, Theme};
 
+use crate::ui::decorations::Art;
 use crate::ui::fonts;
 use crate::ui::palette::{Palette, ON_HUE};
 pub use crate::ui::palette::{hue_color, oklch};
@@ -74,11 +89,27 @@ pub struct Avatar<'a> {
     speaking: bool,
     /// A size off the scale, with its initials' size: a call tile's avatar grows with the tile.
     custom: Option<(f32, f32)>,
+    decoration: Option<Art>,
+    /// Whether moving art loops; `None` follows the size (only the 80 px avatar loops).
+    moving: Option<bool>,
 }
 
 impl<'a> Avatar<'a> {
     pub fn new(seed: &'a str, name: &'a str) -> Self {
-        Self { seed, name, picture: None, size: AvatarSize::Md, presence: None, ring: None, speaking: false, custom: None }
+        Self { seed, name, picture: None, size: AvatarSize::Md, presence: None, ring: None, speaking: false, custom: None, decoration: None, moving: None }
+    }
+
+    /// The decoration drawn around the picture (`ImageCache::decoration_of(root, size)`); none while it is `None`, and
+    /// none at the 16 px size. It loops on large avatars and holds still on smaller ones.
+    pub fn decoration(mut self, art: Option<&Art>) -> Self {
+        self.decoration = art.cloned();
+        self
+    }
+
+    /// Loop the decoration (or hold it still) whatever the size: a picker's preview loops at any size.
+    pub fn decoration_moving(mut self, moving: bool) -> Self {
+        self.moving = Some(moving);
+        self
     }
 
     /// The decoded picture (`ImageCache::get(ImageKind::Avatar, path)`); initials show while it is `None`.
@@ -152,6 +183,13 @@ impl<'a, M: 'a> From<Avatar<'a>> for Element<'a, M> {
                     .into(),
             );
         }
+        // None at 16 px, where it would only be noise.
+        if let Some(art) = a.decoration.filter(|_| px > AvatarSize::Xs.px()) {
+            let moving = a.moving.unwrap_or(px >= LOOP_FROM_PX);
+            let side = px * DECORATION_SCALE;
+            let at = -(side - px) / 2.0;
+            layers.push(pin(Element::new(Overlay { art, side, moving })).x(at).y(at).into());
+        }
         if let Some(presence) = a.presence {
             let (dot, out) = a.size.dot();
             let ring_w = 3.0;
@@ -159,6 +197,98 @@ impl<'a, M: 'a> From<Avatar<'a>> for Element<'a, M> {
             layers.push(pin(presence_dot(presence, dot, ring_w, a.ring)).x(at).y(at).into());
         }
         stack(layers).width(px).height(px).into()
+    }
+}
+
+/// How much larger than the picture its decoration is drawn (`size-[120%]`, centred).
+pub const DECORATION_SCALE: f32 = 1.2;
+/// The smallest avatar whose decoration loops: the large ones (80 px, and call tiles and the DM header's 56 px). Lists
+/// and message rows hold still, as React's do until hovered.
+const LOOP_FROM_PX: f32 = 56.0;
+
+/// A decoration on its own, `px` square, looping or still: a picker tile's art.
+pub fn decoration_art<'a, M: 'a>(art: &Art, px: f32, moving: bool) -> Element<'a, M> {
+    Element::new(Overlay { art: art.clone(), side: px, moving })
+}
+
+/// The moment every decoration's loop starts from, so all copies of one piece show the same frame.
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// The decoration overlay: `side` px square, drawn from `art` (see the module docs).
+struct Overlay {
+    art: Art,
+    side: f32,
+    moving: bool,
+}
+
+/// What an overlay keeps between frames: the frame shown, and the frames held on the GPU while it is on screen, so
+/// each frame draws at once (no flicker) and is uploaded once.
+#[derive(Default)]
+struct OverlayState {
+    frame: usize,
+    held: Vec<adv_image::Allocation>,
+}
+
+impl<M> Widget<M, Theme, iced::Renderer> for Overlay {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.side), Length::Fixed(self.side))
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<OverlayState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(OverlayState::default())
+    }
+
+    fn layout(&mut self, _tree: &mut Tree, _renderer: &iced::Renderer, _limits: &layout::Limits) -> layout::Node {
+        // Its own size whatever the room: it overhangs the picture on purpose.
+        layout::Node::new(Size::new(self.side, self.side))
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut Shell<'_, M>,
+        _viewport: &Rectangle,
+    ) {
+        let Event::Window(window::Event::RedrawRequested(now)) = event else { return };
+        if !self.moving || !self.art.is_animated() {
+            return;
+        }
+        let state = tree.state.downcast_mut::<OverlayState>();
+        if state.held.len() != self.art.frames().len() {
+            state.held = self.art.frames().iter().filter_map(|f| renderer.load_image(&f.handle).ok()).collect();
+        }
+        let ms = now.saturating_duration_since(epoch()).as_millis() as u64;
+        let (frame, wait) = self.art.frame_at(ms);
+        state.frame = frame;
+        shell.request_redraw_at(*now + std::time::Duration::from_millis(wait));
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let frames = self.art.frames();
+        let i = if self.moving { tree.state.downcast_ref::<OverlayState>().frame.min(frames.len() - 1) } else { 0 };
+        let bounds = layout.bounds();
+        renderer.draw_image(adv_image::Image::new(frames[i].handle.clone()), bounds, bounds);
     }
 }
 

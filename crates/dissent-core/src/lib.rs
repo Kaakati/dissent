@@ -121,6 +121,7 @@ pub use local::{NoteKind, CAPABILITIES};
 pub use groups::{ConvId, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, MIN_GROUP_MEMBERS};
 pub use inbox::{HostNoticeView, HostedView, InboxStats, InboxView, MAX_HOSTED, MAX_INBOXES};
 pub use friends::FriendView;
+pub use decorations::{DecorationView, RecentDecoration};
 pub use saved::{Bookmark, MessageRef, Reminder};
 pub use server_prefs::{Notify, ServerPrefs, MUTED_FOREVER};
 pub use invite_preview::{InviteStatus, InvitePreview, InvitePreviewView, SignedPreview};
