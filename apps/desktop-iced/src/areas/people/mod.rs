@@ -789,6 +789,16 @@ impl State {
         out
     }
 
+    /// Puts a read profile in place (screenshot tests show a profile no engine has).
+    #[cfg(test)]
+    pub fn set_profile(&mut self, view: Arc<UserView>) {
+        let q = self.profiles.touch(view.root_id.clone(), Query::default);
+        let (task, handle) = Task::<()>::none().abortable();
+        drop(task);
+        let g = q.begin(handle);
+        q.finish(g, view);
+    }
+
     /// The banner pictures on screen: the open profile card's and the profile dialog's.
     pub fn wanted_banners(&self) -> Vec<String> {
         let dialog = match &self.dialog {

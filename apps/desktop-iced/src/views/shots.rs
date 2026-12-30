@@ -206,6 +206,17 @@ async fn shell_themed_profiles() {
     send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(Some(crate::areas::people::Card::member(me, Some(s.id.clone())))))).await;
     let _ = until(&mut app, &mut rx, Duration::from_secs(2), |_| false).await;
     snapshot_png(&app, 1600.0, 900.0, &out("iced-member-theme"));
+
+    // The full profile of someone else with the same colours, its note being edited.
+    send(&mut app, Message::People(crate::areas::people::Msg::ShowCard(None))).await;
+    let mut maya = (*app.people.profile(&engine.me().root_id).expect("my profile read")).clone();
+    maya.root_id = root(7);
+    maya.display_name = "Maya".into();
+    maya.note = Some("Met at the Saturday workshop".into());
+    let user = maya.root_id.clone();
+    app.people.set_profile(Arc::new(maya));
+    app.people.dialog = Some(crate::areas::people::Dialog::Profile { user, community: None, note: "Met at the Saturday workshop".into(), editing_note: true });
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-profile-theme"));
     engine.shutdown().await.expect("shutdown");
 }
 

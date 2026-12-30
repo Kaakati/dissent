@@ -45,6 +45,18 @@ pub use qr::Qr;
 pub use style::container::Pill;
 pub use toast::{ToastKind, ToastMsg, Toasts};
 
+/// `s` cut with "…" to about `max` px at `size` (Iced's text has no ellipsis; about 0.54 em a glyph in the UI font).
+pub fn ellipsize(s: &str, size: f32, max: f32) -> String {
+    let per = size * 0.54;
+    let fits = (max / per).floor() as usize;
+    if s.chars().count() <= fits || fits < 2 {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(fits.saturating_sub(1)).collect::<String>().trim_end().to_string();
+    out.push('…');
+    out
+}
+
 /// What every view needs from the kit: the theme for the current mode and the parsed icons.
 pub struct Kit {
     pub mode: Mode,

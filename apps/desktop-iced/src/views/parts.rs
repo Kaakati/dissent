@@ -279,14 +279,7 @@ fn one_line<'a>(s: &str, size: f32, max: f32) -> iced::widget::Text<'a, Theme> {
 
 /// `s` shortened with "…" to fit about `max` px at `size` px (Google Sans averages a little over half an em a glyph).
 pub fn ellipsize(s: &str, size: f32, max: f32) -> String {
-    let per = size * 0.54;
-    let fits = (max / per).floor() as usize;
-    if s.chars().count() <= fits || fits < 2 {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(fits.saturating_sub(1)).collect::<String>().trim_end().to_string();
-    out.push('…');
-    out
+    crate::ui::ellipsize(s, size, max)
 }
 
 /// A sidebar row's content, centred in the row's height.

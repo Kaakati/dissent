@@ -422,11 +422,15 @@ fn row_view<'a, A, M: Clone + 'a>(
         // `size-2.5`, each state with its own shape.
         line = line.push(super::avatar::presence_dot(p, 10.0, 0.0, None));
     }
-    let label = text(item.label.as_str()).size(FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
+    // The room the label has in a panel: the panel less its padding, the row's, and each glyph beside the label. A
+    // longer label or second line is cut with "…" and clipped, never run under the chevron or the radio.
+    let beside = [item.icon.is_some() || item.presence.is_some(), item.is_submenu(), item.mark != Mark::None].iter().filter(|b| **b).count() as f32;
+    let room = MENU_W - 2.0 * MENU_PAD - 2.0 * S2 - beside * 26.0;
+    let label = text(super::ellipsize(&item.label, FS_UI, room)).size(FS_UI).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
     let labels: Element<'a, M> = match &item.sub {
         Some(sub) => column![
             label,
-            text(sub.as_str()).size(FS_META).style(move |theme: &Theme| {
+            text(super::ellipsize(sub, FS_META, room)).size(FS_META).wrapping(text::Wrapping::None).style(move |theme: &Theme| {
                 let p = Palette::of(theme);
                 text::Style { color: Some(if highlighted { p.on_accent.scale_alpha(0.8) } else { p.muted }) }
             })
@@ -434,7 +438,7 @@ fn row_view<'a, A, M: Clone + 'a>(
         .into(),
         None => label.into(),
     };
-    line = line.push(container(labels).width(Length::Fill));
+    line = line.push(container(labels).width(Length::Fill).clip(true));
     if item.is_submenu() {
         line = line.push(icons.themed(Icon::ChevronRight, 16.0, fg));
     }

@@ -13,17 +13,31 @@ use super::rows::{avatar, short_tag};
 use super::{Act, Look, Msg, State};
 use crate::ui::{fonts, modal, pill, style, tokens, AvatarSize, Icon, Kit, Palette, Pill};
 
-fn heading<'a>(label: &'a str) -> Element<'a, Msg> {
-    container(text(label.to_uppercase()).size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted)).padding([tokens::S3, 0.0]).into()
+fn heading<'a>(ink: Ink, label: &'a str) -> Element<'a, Msg> {
+    container(text(label.to_uppercase()).size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).color(ink.muted)).padding([tokens::S3, 0.0]).into()
 }
 
-fn action<'a>(kit: &'a Kit, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
-    let style = if danger {
-        style::button::danger
-    } else if primary {
-        style::button::primary
-    } else {
-        style::button::secondary
+/// A dark translucent fill for the secondary and ghost buttons on a themed profile (`--elevated`, `--hover`).
+fn themed_button(rest: f32, hover: f32) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, st| {
+        let a = if matches!(st, button::Status::Hovered | button::Status::Pressed) { hover } else { rest };
+        button::Style { background: (a > 0.0).then_some(Background::Color(Color { a, ..Color::BLACK })), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..button::Style::default() }
+    }
+}
+
+fn action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, label: &'a str, msg: Msg, primary: bool, danger: bool) -> Element<'a, Msg> {
+    let themed = ink.themed && !primary && !danger;
+    let fill = themed_button(0.34, 0.48);
+    let style = move |t: &iced::Theme, st| {
+        if danger {
+            style::button::danger(t, st)
+        } else if primary {
+            style::button::primary(t, st)
+        } else if themed {
+            fill(t, st)
+        } else {
+            style::button::secondary(t, st)
+        }
     };
     button(row![kit.icons.view(icon, tokens::ICON_SM, Color::WHITE), text(label).size(tokens::FS_UI).font(fonts::SEMIBOLD)].spacing(tokens::S2).align_y(Alignment::Center))
         .padding([8.0, 14.0])
@@ -65,40 +79,40 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
     }
 
     let mut body = Column::new().spacing(2).padding([0.0, tokens::S5]);
-    body = body.push(text(view.display_name.as_str()).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong));
-    body = body.push(text(format!("{}·{}", view.display_name, short_tag(user))).size(tokens::FS_SM).font(fonts::MONO).style(style::text::muted));
+    body = body.push(text(view.display_name.as_str()).size(tokens::FS_HEAD).font(fonts::BOLD).color(ink.strong));
+    body = body.push(text(format!("{}·{}", view.display_name, short_tag(user))).size(tokens::FS_SM).font(fonts::MONO).color(ink.muted));
     if let Some(h) = member.and_then(|m| m.handle.as_deref()) {
-        body = body.push(text(format!("@{h}")).size(tokens::FS_SM).style(style::text::muted));
+        body = body.push(text(format!("@{h}")).size(tokens::FS_SM).color(ink.muted));
     }
     body = body.push(container(tags).padding([tokens::S2, 0.0]));
     if let Some(since) = view.contact_since_ms.or(view.first_seen_ms) {
-        body = body.push(heading("Member Since")).push(text(people::long_date(since, &chrono::Local)).size(tokens::FS_UI).style(style::text::body));
+        body = body.push(heading(ink, "Member Since")).push(text(people::long_date(since, &chrono::Local)).size(tokens::FS_UI).color(ink.text));
     }
-    body = body.push(heading("Mutual servers"));
+    body = body.push(heading(ink, "Mutual servers"));
     if view.mutual_communities.is_empty() {
-        body = body.push(text("No mutual servers.").size(tokens::FS_SM).style(style::text::muted));
+        body = body.push(text("No mutual servers.").size(tokens::FS_SM).color(ink.muted));
     } else {
         for c in &view.mutual_communities {
             body = body.push(
-                button(text(c.name.as_str()).size(tokens::FS_UI).style(style::text::body))
+                button(text(c.name.as_str()).size(tokens::FS_UI).color(ink.text))
                     .padding([4.0, 0.0])
                     .on_press(Msg::Out(super::Out::Open(crate::store::Route::Server { community: c.id.clone(), channel: None })))
                     .style(style::button::link),
             );
         }
     }
-    body = body.push(heading("Mutual friends")).push(
+    body = body.push(heading(ink, "Mutual friends")).push(
         text(if view.mutual_friends.is_empty() { "No mutual friends.".to_string() } else { people::mutual_friends(view.mutual_friends.len()) })
             .size(tokens::FS_SM)
-            .style(style::text::muted),
+            .color(ink.muted),
     );
     // The address, with its QR code to scan and verify (`<AddressCard kind="user" label="Address" qr />`).
     if !state.profile_qr.text().is_empty() {
         let short = people::short_address(state.profile_qr.text());
-        body = body.push(heading("Address")).push(
+        body = body.push(heading(ink, "Address")).push(
             row![
-                text(short).size(tokens::FS_SM).font(fonts::MONO).style(style::text::strong),
-                button(kit.icons.themed(Icon::Copy, tokens::ICON_SM, |p: &Palette| p.muted))
+                text(short).size(tokens::FS_SM).font(fonts::MONO).color(ink.strong),
+                button(kit.icons.view(Icon::Copy, tokens::ICON_SM, ink.muted))
                     .padding(4)
                     .on_press(Msg::Act(Act::CopyAddress(user.to_string())))
                     .style(style::button::icon),
@@ -109,40 +123,51 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
         if let Some(qr) = state.profile_qr.view() {
             body = body
                 .push(container(qr).padding([tokens::S2, 0.0]))
-                .push(text("Scan to verify this address").size(tokens::FS_SM).style(style::text::muted));
+                .push(text("Scan to verify this address").size(tokens::FS_SM).color(ink.muted));
         }
     }
     if !is_me {
-        body = body.push(heading("Note"));
+        body = body.push(heading(ink, "Note"));
         if editing {
             body = body.push(
                 row![
-                    text_input("Only visible to you", note).on_input(Msg::NoteText).on_submit(Msg::SaveNote).padding([8.0, 10.0]).size(tokens::FS_UI).style(style::input::default),
+                    text_input("Only visible to you", note).on_input(Msg::NoteText).on_submit(Msg::SaveNote).padding([8.0, 10.0]).size(tokens::FS_UI).style(move |t, st| {
+                        let mut s = style::input::default(t, st);
+                        if ink.themed {
+                            // `--input` and `--input-border` on a themed profile.
+                            s.background = Background::Color(Color { a: 0.34, ..Color::BLACK });
+                            s.border.color = Color { a: 0.28, ..Color::WHITE };
+                            s.value = Color::WHITE;
+                            s.placeholder = ink.muted;
+                        }
+                        s
+                    }),
                     button(text("Save").size(tokens::FS_UI).font(fonts::SEMIBOLD)).padding([8.0, 12.0]).on_press(Msg::SaveNote).style(style::button::primary),
-                    button(text("Cancel").size(tokens::FS_UI)).padding([8.0, 12.0]).on_press(Msg::EditNote(false)).style(style::button::ghost),
+                    button(text("Cancel").size(tokens::FS_UI).color(ink.text)).padding([8.0, 12.0]).on_press(Msg::EditNote(false)).style(move |t, st| if ink.themed { themed_button(0.0, 0.22)(t, st) } else { style::button::ghost(t, st) }),
                 ]
                 .spacing(tokens::S2)
                 .align_y(Alignment::Center),
             );
         } else {
             let shown = view.note.as_deref().filter(|n| !n.is_empty()).unwrap_or("Add a note (only visible to you)");
-            body = body.push(button(text(shown).size(tokens::FS_SM).style(style::text::body)).padding([4.0, 0.0]).on_press(Msg::EditNote(true)).style(style::button::link));
+            body = body.push(button(text(shown).size(tokens::FS_SM).color(ink.text)).padding([4.0, 0.0]).on_press(Msg::EditNote(true)).style(style::button::link));
         }
-        body = body.push(heading("Safety number")).push(
+        body = body.push(heading(ink, "Safety number")).push(
             text(people::safety_line(&view.display_name, view.verified_ms, view.key_changed_ms, |ms| people::short_date(ms, &chrono::Local)))
                 .size(tokens::FS_SM)
-                .style(style::text::muted),
+                .color(ink.muted),
         );
     }
 
     let mut actions = Row::new().spacing(tokens::S2);
     if !is_me {
-        actions = actions.push(action(kit, Icon::MessageSquare, "Message", Msg::Act(Act::Message(user.to_string())), false, false));
-        actions = actions.push(action(kit, Icon::ShieldCheck, "Verify safety number", Msg::Act(Act::Verify(user.to_string())), true, false));
+        actions = actions.push(action(kit, ink, Icon::MessageSquare, "Message", Msg::Act(Act::Message(user.to_string())), false, false));
+        actions = actions.push(action(kit, ink, Icon::ShieldCheck, "Verify safety number", Msg::Act(Act::Verify(user.to_string())), true, false));
         if let (Some(c), Some(m)) = (look.community, member) {
             for a in moderation::actions(&c.my_role, &m.role, m.banned, is_me) {
                 actions = actions.push(action(
                     kit,
+                    ink,
                     if a.danger() { Icon::Ban } else { Icon::Shield },
                     a.label(),
                     Msg::Act(Act::Moderate { community: c.id.clone(), user: user.to_string(), action: a }),
@@ -152,7 +177,7 @@ pub fn profile_dialog<'a>(state: &'a State, look: Look<'a>, user: &'a str, commu
             }
         }
     }
-    let close = button(kit.icons.themed(Icon::X, tokens::ICON, |p: &Palette| p.muted)).padding(6).on_press(Msg::CloseDialog).style(style::button::icon);
+    let close = button(kit.icons.view(Icon::X, tokens::ICON, ink.muted)).padding(6).on_press(Msg::CloseDialog).style(style::button::icon);
     let card = column![
         iced::widget::stack![banner, container(close).align_right(Length::Fill).padding(tokens::S2)],
         container(pic).padding([tokens::S3, tokens::S5]),
