@@ -47,6 +47,18 @@ fetch() {
   fi
 }
 
+# Unpacks a zip into a folder. GitHub's Windows runners have no `unzip` in Git Bash; PowerShell always has
+# Expand-Archive.
+extract() {
+  local zip="$1" dir="$2"
+  mkdir -p "$dir"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip" -d "$dir"
+  else
+    powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$(win "$zip")' -DestinationPath '$(win "$dir")' -Force"
+  fi
+}
+
 mkdir -p "$tools" "$out"
 rm -rf "$work"
 mkdir -p "$work"
@@ -56,7 +68,7 @@ if [[ ! -x "$tools/nsis-3.13/makensis.exe" ]]; then
   fetch https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip \
     "$tools/nsis-3.13.zip" sha1 DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E
   rm -rf "$tools/nsis-3.13"
-  unzip -q "$tools/nsis-3.13.zip" -d "$tools"
+  extract "$tools/nsis-3.13.zip" "$tools"
 fi
 plugins="$tools/nsis-plugins"
 mkdir -p "$plugins"
@@ -66,7 +78,7 @@ if [[ ! -f "$tools/wix314/candle.exe" ]]; then
   fetch https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip \
     "$tools/wix314-binaries.zip" sha256 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31
   rm -rf "$tools/wix314"
-  unzip -q "$tools/wix314-binaries.zip" -d "$tools/wix314"
+  extract "$tools/wix314-binaries.zip" "$tools/wix314"
 fi
 
 # ---- inputs, under the names they are installed as ----
