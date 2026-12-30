@@ -9,16 +9,17 @@ use dissent_ui_model::moderation::{self, ACCESS_ROLES};
 use dissent_ui_model::roles::{self as role_rules, PERM_LABELS, ROLE_COLORS};
 use dissent_ui_model::server as rules;
 use iced::widget::{
-    button, checkbox, column, container, image, pick_list, radio, row, scrollable, slider, text, text_editor, text_input, toggler, Column, Space,
+    button, checkbox, column, container, image, pick_list, radio, row, scrollable, slider, stack, text, text_editor, text_input, toggler, Column, Space,
 };
-use iced::{border, Alignment, Background, Color, Element, Length};
+use iced::{border, Alignment, Background, Color, Element, Length, Padding};
 
 use super::forms::{Access, Banner};
 use super::{ChannelPage, ChannelSection, Dialog, LayoutOp, Msg, Page, PickFor, Section, ServerPage, State, Tab};
 use crate::areas::Cx;
-use crate::ui::modal::dialog;
-use crate::ui::tokens::{BTN_H, FS_CAPTION, FS_HEAD, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8, SIDEBAR_W};
-use crate::ui::{fonts, layer, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Pill};
+use crate::ui::modal::{self, dialog};
+use crate::ui::style::button::Button as B;
+use crate::ui::tokens::{BTN_H, FS_BODY, FS_CAPTION, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI, S1, S2, S3, S4, S6, S8, SIDEBAR_W};
+use crate::ui::{fonts, layer, style, Avatar, AvatarSize, Icon, ImageKind, Kit, Layer, Palette, Pill};
 
 type El<'a> = Element<'a, Msg>;
 
@@ -811,38 +812,72 @@ pub fn layers<'a>(state: &'a State, _cx: &Cx<'a>, kit: &'a Kit) -> Vec<Layer<'a,
 fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
     match d {
         Dialog::Servers(s) => {
-            let tabs = row![
-                button(text("Create").size(FS_UI)).on_press(Msg::Tab(Tab::Create)).padding([S1, S3]).style(style::button::tab(s.tab == Some(Tab::Create))),
-                button(text("Join").size(FS_UI)).on_press(Msg::Tab(Tab::Join)).padding([S1, S3]).style(style::button::tab(s.tab == Some(Tab::Join))),
-            ]
-            .spacing(S1);
-            if s.tab == Some(Tab::Join) {
-                dialog("Join a Server")
-                    .description("Enter an invite below to join an existing server.")
-                    .close(&kit.icons, Msg::DismissDialog)
-                    .push(tabs)
-                    .push(field("INVITE LINK", input("dissent://join/…", &s.invite, Msg::InviteText).on_submit(Msg::DoJoin).id("join-invite")))
-                    .push(muted("Invites look like dissent://join/… or https://dissent.chat/join/…"))
-                    .action(btn("Cancel", Some(Msg::DismissDialog), style::button::ghost))
-                    .action(btn(if s.busy { "Joining…" } else { "Join Server" }, (!s.busy && !s.invite.trim().is_empty()).then_some(Msg::DoJoin), style::button::primary))
+            let join = s.tab == Some(Tab::Join);
+            // The tab list (`server-dialog.tsx`): 40 px tabs, 16 px medium, an accent underline under the open one, and
+            // a 1 px line under them all. The underline is as wide as the label (Iced cannot size it to the text).
+            let tab = |label: &'static str, t: Tab, on: bool, w: f32| -> El<'a> {
+                let underline = container(Space::new()).width(w).height(2).style(move |th: &iced::Theme| container::Style {
+                    background: on.then(|| Background::Color(Palette::of(th).accent_text)),
+                    ..Default::default()
+                });
+                let label = text(label).size(16).line_height(lh(22.0)).font(fonts::MEDIUM).style(move |th: &iced::Theme| text::Style {
+                    color: Some(if on { Palette::of(th).text_strong } else { Palette::of(th).muted }),
+                });
+                button(column![container(label).height(38).center_y(38), underline]).on_press(Msg::Tab(t)).padding(0).style(|_, _| button::Style::default()).into()
+            };
+            let tabs = column![
+                row![tab("Create server", Tab::Create, !join, 101.0), tab("Join server", Tab::Join, join, 81.0)].spacing(S4),
+                container(Space::new()).width(Length::Fill).height(1).style(|th: &iced::Theme| container::Style {
+                    background: Some(Background::Color(Palette::of(th).border)),
+                    ..Default::default()
+                }),
+            ];
+            let d = dialog("Servers").close(&kit.icons, Msg::DismissDialog).push(tabs);
+            if join {
+                d.push(sm_muted("Paste an invite link from someone in the server."))
+                    .push(modal::input("dissent://invite/…", &s.invite).on_input(Msg::InviteText).on_submit(Msg::DoJoin).id("join-invite"))
+                    .action(modal::btn(if s.busy { "Joining…" } else { "Join server" }, (!s.busy && !s.invite.trim().is_empty()).then_some(Msg::DoJoin), B::Primary))
                     .into()
             } else {
-                let icon: El<'a> = match &s.icon {
-                    Some(p) => image(p.preview.clone()).width(80).height(80).into(),
-                    None => container(kit.icons.themed(Icon::Camera, 24.0, |p| p.muted)).center(80).style(style::container::card).into(),
+                // A 96 px round tile with a 28 px accent "+" badge on its corner. The web UI's edge is dashed; Iced
+                // draws solid borders only.
+                let inner: El<'a> = match &s.icon {
+                    Some(p) => image(p.preview.clone()).width(92).height(92).content_fit(iced::ContentFit::Cover).border_radius(46.0).into(),
+                    None => kit.icons.themed(Icon::Camera, 32.0, |p| p.muted).into(),
                 };
-                dialog("Customize Your Server")
-                    .description("Give your new server a personality with a name and an icon. You can always change it later.")
-                    .close(&kit.icons, Msg::DismissDialog)
-                    .push(tabs)
-                    .push(
-                        row![icon, btn(if s.icon.is_some() { "Change Icon" } else { "Upload Icon" }, Some(Msg::Pick(PickFor::NewServerIcon)), style::button::secondary)]
-                            .spacing(S4)
-                            .align_y(Alignment::Center),
-                    )
-                    .push(field("SERVER NAME", input("Server name", &s.name, Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name")))
-                    .action(btn("Cancel", Some(Msg::DismissDialog), style::button::ghost))
-                    .action(btn(if s.busy { "Creating…" } else { "Create" }, (!s.busy && !s.name.trim().is_empty()).then_some(Msg::DoCreateServer), style::button::primary))
+                let tile = container(inner).center(96).style(|th: &iced::Theme| {
+                    let p = Palette::of(th);
+                    container::Style { background: Some(Background::Color(p.elevated)), border: border::rounded(48).width(2).color(p.border_strong), ..Default::default() }
+                });
+                let badge = container(kit.icons.themed(Icon::Plus, 16.0, |p| p.on_accent)).center(28).style(|th: &iced::Theme| {
+                    let p = Palette::of(th);
+                    container::Style { background: Some(Background::Color(p.accent)), border: border::rounded(14).width(2).color(p.chat), ..Default::default() }
+                });
+                let picker = button(stack![tile, container(badge).width(96).height(96).align_right(96).align_bottom(96)])
+                    .on_press(Msg::Pick(PickFor::NewServerIcon))
+                    .padding(0)
+                    .style(|_, _| button::Style::default());
+                let form = column![
+                    column![
+                        text("Customize Your Server").size(FS_HEAD).line_height(lh(24.0)).font(fonts::BOLD).style(style::text::strong),
+                        sm_muted("Give your new server a personality with a name and an icon. You can always change it later."),
+                    ]
+                    .spacing(S1),
+                    container(picker).center_x(Length::Fill),
+                    column![
+                        row![
+                            text("SERVER NAME").size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
+                            text("*").size(FS_META).font(fonts::SEMIBOLD).style(|th: &iced::Theme| text::Style { color: Some(Palette::of(th).danger_text) }),
+                        ]
+                        .spacing(S1),
+                        modal::input("Server name", &s.name).on_input(Msg::ServerName).on_submit(Msg::DoCreateServer).id("create-server-name"),
+                    ]
+                    .spacing(S2),
+                ]
+                .spacing(S4);
+                d.push(form)
+                    .action(modal::btn("Back", Some(Msg::Tab(Tab::Join)), B::Secondary))
+                    .action(modal::btn(if s.busy { "Creating…" } else { "Create" }, (!s.busy && !s.name.trim().is_empty()).then_some(Msg::DoCreateServer), B::Primary))
                     .into()
             }
         }
@@ -850,7 +885,7 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
             let dlg = dialog("Join Server").close(&kit.icons, Msg::DismissDialog);
             match preview {
                 None => dlg.push(muted("Looking up the invite…")).into(),
-                Some(Err(e)) => dlg.push(text(format!("This invite could not be read: {e}")).size(FS_SM).style(style::text::danger)).action(btn("Close", Some(Msg::DismissDialog), style::button::ghost)).into(),
+                Some(Err(e)) => dlg.push(text(format!("This invite could not be read: {e}")).size(FS_SM).style(style::text::danger)).action(modal::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into(),
                 Some(Ok(p)) => {
                     let head = row![
                         Avatar::new(&p.community, &p.name).picture(picture(state, ImageKind::Avatar, p.icon.as_deref())).size(AvatarSize::Lg),
@@ -873,93 +908,215 @@ fn dialog_view<'a>(state: &'a State, kit: &'a Kit, d: &'a Dialog) -> El<'a> {
                     };
                     if p.already_member {
                         dlg.push(muted("You are already a member."))
-                            .action(btn("Open Server", Some(Msg::OpenJoined(p.community.clone())), style::button::primary))
+                            .action(modal::btn("Open Server", Some(Msg::OpenJoined(p.community.clone())), B::Primary))
                             .into()
                     } else if let Some(dead) = dead {
-                        dlg.push(text(dead).size(FS_SM).style(style::text::danger)).action(btn("Close", Some(Msg::DismissDialog), style::button::ghost)).into()
+                        dlg.push(text(dead).size(FS_SM).style(style::text::danger)).action(modal::btn("Close", Some(Msg::DismissDialog), B::Secondary)).into()
                     } else {
-                        dlg.action(btn("Cancel", Some(Msg::DismissDialog), style::button::ghost))
-                            .action(btn(if *busy { "Joining…" } else { "Join Server" }, (!*busy).then_some(Msg::DoJoin), style::button::primary))
+                        dlg.action(modal::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
+                            .action(modal::btn(if *busy { "Joining…" } else { "Join Server" }, (!*busy).then_some(Msg::DoJoin), B::Primary))
                             .into()
                     }
                 }
             }
         }
         Dialog::CreateChannel { place, form, busy, .. } => {
+            // `create-channel-dialog.tsx`: a 480 px panel frame, the type as two bordered rows, the name with the
+            // type's icon inside the field, the Private Channel switch, and two buttons sharing the footer.
+            let kind_row = |voice: bool, icon: Icon, title: &'static str, desc: &'static str| -> El<'a> {
+                let on = form.voice == voice;
+                let dot = container(if on {
+                    Element::from(container(Space::new()).width(8).height(8).style(|th: &iced::Theme| container::Style {
+                        background: Some(Background::Color(Palette::of(th).text_strong)),
+                        border: border::rounded(4),
+                        ..Default::default()
+                    }))
+                } else {
+                    Space::new().into()
+                })
+                .center(20)
+                .style(move |th: &iced::Theme| {
+                    let p = Palette::of(th);
+                    container::Style {
+                        background: on.then_some(Background::Color(p.accent)),
+                        border: border::rounded(10).width(2).color(if on { p.accent } else { p.faint }),
+                        ..Default::default()
+                    }
+                });
+                let head = row![
+                    kit.icons.themed(icon, 20.0, |p| p.text_strong),
+                    text(title).size(FS_BODY).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong)
+                ]
+                .spacing(S2)
+                .align_y(Alignment::Center);
+                let body = column![head, text(desc).size(FS_SM).line_height(lh(17.0)).style(style::text::muted)].spacing(S1);
+                button(row![container(dot).padding(Padding { top: 2.0, ..Padding::ZERO }), body].spacing(S3))
+                    .on_press(Msg::NewChVoice(voice))
+                    .padding(S3)
+                    .width(Length::Fill)
+                    .style(|th: &iced::Theme, st| {
+                        let p = Palette::of(th);
+                        button::Style {
+                            background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(p.elevated)),
+                            border: border::rounded(8).width(1).color(p.border),
+                            text_color: p.text,
+                            ..Default::default()
+                        }
+                    })
+                    .into()
+            };
+            let heading = |t: &'static str| text(t).size(FS_SM).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong);
             let kinds = column![
-                radio("Text", false, Some(form.voice), Msg::NewChVoice).size(16).text_size(FS_UI).style(style::radio::default),
-                radio("Voice", true, Some(form.voice), Msg::NewChVoice).size(16).text_size(FS_UI).style(style::radio::default),
+                heading("Channel Type"),
+                column![
+                    kind_row(false, Icon::Hash, "Text", "Send messages, images, GIFs, emoji, opinions, and puns"),
+                    kind_row(true, Icon::Volume2, "Voice", "Hang out together with voice"),
+                ]
+                .spacing(S2),
             ]
             .spacing(S2);
-            let mut dlg = dialog("Create Channel")
+            let name_field = stack![
+                modal::input("new-channel", &form.name)
+                    .on_input(Msg::NewChName)
+                    .on_submit(Msg::DoCreateChannel)
+                    .id("new-channel-name")
+                    .padding(Padding { top: 10.0, right: S3, bottom: 10.0, left: 36.0 }),
+                container(kit.icons.themed(if form.voice { Icon::Volume2 } else { Icon::Hash }, 16.0, |p| p.muted)).padding(Padding { left: S3, ..Padding::ZERO }).center_y(40),
+            ];
+            let private = form.private && !form.voice;
+            let mut private_section = column![
+                row![
+                    row![
+                        kit.icons.themed(Icon::Lock, 20.0, |p| p.text_strong),
+                        text("Private Channel").size(FS_BODY).line_height(lh(19.0)).font(fonts::SEMIBOLD).style(style::text::strong)
+                    ]
+                    .spacing(S2)
+                    .align_y(Alignment::Center),
+                    Space::new().width(Length::Fill),
+                    toggler(private).on_toggle_maybe((!form.voice).then_some(Msg::NewChPrivate)).size(20.0).style(style::toggle::default),
+                ]
+                .spacing(S3)
+                .align_y(Alignment::Center),
+                text("Only selected members and roles will be able to view this channel.").size(FS_SM).line_height(lh(17.0)).style(style::text::muted),
+            ]
+            .spacing(S1);
+            if private {
+                private_section = private_section.push(container(access_picker(state, &form.access, Msg::NewChRole, Msg::NewChMember, true)).padding(Padding { top: S2, ..Padding::ZERO }));
+            }
+            dialog("Create Channel")
                 .description(place.as_str())
                 .close(&kit.icons, Msg::DismissDialog)
-                .push(field("CHANNEL TYPE", kinds))
-                .push(field(
-                    "CHANNEL NAME",
-                    input(if form.voice { "New Voice Channel" } else { "new-channel" }, &form.name, Msg::NewChName).on_submit(Msg::DoCreateChannel).id("new-channel-name"),
-                ));
-            if !form.voice {
-                dlg = dlg.push(
-                    row![
-                        column![
-                            text("Private Channel").size(FS_UI).font(fonts::SEMIBOLD).style(style::text::strong),
-                            muted("Only selected members and roles will be able to view this channel."),
-                        ]
-                        .spacing(S1)
-                        .width(Length::Fill),
-                        toggler(form.private).on_toggle(Msg::NewChPrivate).size(20.0).style(style::toggle::default),
-                    ]
-                    .spacing(S4)
-                    .align_y(Alignment::Center),
-                );
-                if form.private {
-                    dlg = dlg.push(access_picker(state, &form.access, Msg::NewChRole, Msg::NewChMember, true));
-                }
-            }
-            dlg.action(btn("Cancel", Some(Msg::DismissDialog), style::button::ghost))
-                .action(btn(if *busy { "Creating…" } else { "Create Channel" }, (!*busy && form.ready().is_some()).then_some(Msg::DoCreateChannel), style::button::primary))
+                .panel()
+                .push(kinds)
+                .push(column![heading("Channel Name"), name_field].spacing(S2))
+                .push(private_section)
+                .action(wide_btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
+                .action(wide_btn(if *busy { "Creating…" } else { "Create Channel" }, (!*busy && form.ready().is_some()).then_some(Msg::DoCreateChannel), B::Primary))
                 .into()
         }
         Dialog::Category { category, name, .. } => {
             let editing = category.is_some();
             dialog(if editing { "Rename Category" } else { "Create Category" })
                 .close(&kit.icons, Msg::DismissDialog)
-                .push(field("CATEGORY NAME", input("New Category", name, Msg::CategoryName).on_submit(Msg::DoCategory).id("category-name")))
-                .action(btn("Cancel", Some(Msg::DismissDialog), style::button::ghost))
-                .action(btn(if editing { "Save" } else { "Create Category" }, (!name.trim().is_empty()).then_some(Msg::DoCategory), style::button::primary))
+                .push(modal::input("New category", name).on_input(Msg::CategoryName).on_submit(Msg::DoCategory).id("category-name"))
+                .action(modal::btn("Cancel", Some(Msg::DismissDialog), B::Secondary))
+                .action(modal::btn(if editing { "Save" } else { "Create Category" }, (!name.trim().is_empty()).then_some(Msg::DoCategory), B::Primary))
                 .into()
         }
         Dialog::Invite { link, qr, .. } => {
-            let body: El<'a> = match link {
-                None => muted("Making an invite…"),
-                Some(Err(e)) => text(e.clone()).size(FS_SM).style(style::text::danger).into(),
-                Some(Ok(l)) => row![
-                    text_input("", l).size(FS_SM).padding([S2, S3]).style(style::input::default).width(Length::Fill),
-                    btn("Copy", Some(Msg::Copy(l.clone())), style::button::primary),
-                ]
-                .spacing(S2)
-                .align_y(Alignment::Center)
-                .into(),
+            // `invite-dialogs.tsx` through `link-dialog.tsx`: the link read-only in mono with Copy beside it, and the
+            // full-link button under it. No footer.
+            let (value, placeholder, copy) = match link {
+                None => ("", "Creating link…", None),
+                Some(Err(_)) => ("", "Could not create link", None),
+                Some(Ok(l)) => (l.as_str(), "", Some(Msg::Copy(l.clone()))),
             };
-            let mut d = dialog("Invite friends")
-                .description("Share this link to let someone join. It works while a member is online.")
+            let field = modal::input(placeholder, value).font(iced::Font::MONOSPACE).size(FS_META).width(Length::Fill).style(|t, st| {
+                // Read-only, not disabled: the link reads at full strength (`<Input readOnly>`).
+                style::input::default(t, if st == text_input::Status::Disabled { text_input::Status::Active } else { st })
+            });
+            let mut d = dialog("Invite people")
                 .close(&kit.icons, Msg::DismissDialog)
-                .push(body);
+                .push(sm_muted("Anyone with this link can join the server. Share it out of band."))
+                .push(row![field, modal::btn_icon(&kit.icons, Icon::Copy, "Copy", copy, B::Primary)].spacing(S2).align_y(Alignment::Center));
+            if let Some(Err(e)) = link {
+                d = d.push(text(e.clone()).size(FS_SM).style(style::text::danger));
+            }
+            d = d.push(modal::btn("Copy full link (older versions)", Some(Msg::NewInvite { full: true }), B::Outline));
             if let Some(qr) = qr.view() {
                 d = d.push(qr);
             }
-            d
-                .action(btn("Copy Full Link", Some(Msg::NewInvite { full: true }), style::button::secondary))
-                .action(btn("Done", Some(Msg::DismissDialog), style::button::primary))
-                .into()
+            d.into()
         }
         Dialog::Token(token) => dialog("Bot Token")
             .description("Copy the token now. It is shown only once; anyone with it can act as the bot.")
             .push(container(text(token.as_str()).size(FS_SM).font(iced::Font::MONOSPACE)).padding(S3).width(Length::Fill).style(style::container::card))
-            .action(btn("Copy", Some(Msg::Copy(token.clone())), style::button::secondary))
-            .action(btn("Done", Some(Msg::DismissDialog), style::button::primary))
+            .action(modal::btn("Copy", Some(Msg::Copy(token.clone())), B::Secondary))
+            .action(modal::btn("Done", Some(Msg::DismissDialog), B::Primary))
             .into(),
     }
 }
 
+fn lh(px: f32) -> iced::widget::text::LineHeight {
+    iced::widget::text::LineHeight::Absolute(px.into())
+}
+
+fn sm_muted<'a>(t: impl text::IntoFragment<'a>) -> El<'a> {
+    text(t).size(FS_SM).line_height(lh(19.0)).style(style::text::muted).into()
+}
+
+/// A dialog button that takes its share of a footer row (Create Channel's two-column footer).
+fn wide_btn<'a>(label: &'a str, msg: Option<Msg>, kind: B) -> El<'a> {
+    let font = if matches!(kind, B::Outline | B::Ghost) { fonts::MEDIUM } else { fonts::SEMIBOLD };
+    button(container(text(label).size(FS_SM).line_height(lh(18.0)).font(font)).center_x(Length::Fill))
+        .on_press_maybe(msg)
+        .padding([11.0, 20.0])
+        .width(Length::Fill)
+        .style(move |t, s| style::button::style(Palette::of(t), kind, s))
+        .into()
+}
+
+/// Screenshots of the area's dialogs for comparing with the web UI, in `target/ui-shots/dialogs/`:
+/// `cargo test -p dissent-desktop-iced --lib server::view::shots -- --ignored`.
+#[cfg(test)]
+mod shots {
+    use super::super::forms::NewChannel;
+    use super::super::{Dialog, Servers, State, Tab};
+    use super::dialog_view;
+    use crate::ui::{modal, Kit, Layer, Mode};
+
+    fn shot(state: &State, kit: &Kit, d: &Dialog, name: &str) {
+        let settings = iced_test::core::Settings {
+            fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
+            default_font: crate::ui::fonts::SANS,
+            ..Default::default()
+        };
+        let base = iced::widget::container(iced::widget::Space::new())
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
+        let layer = Layer::new(dialog_view(state, kit, d), None);
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, vec![layer]));
+        let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
+        std::fs::create_dir_all(&dir).expect("shot dir");
+        let _ = std::fs::remove_file(dir.join(format!("iced-{name}-wgpu.png")));
+        snap.matches_image(dir.join(format!("iced-{name}.png"))).expect("write the snapshot");
+    }
+
+    #[test]
+    #[ignore = "writes screenshots"]
+    fn server_dialogs() {
+        let kit = Kit::new(Mode::Dark);
+        let state = State::default();
+        let servers = |tab| Dialog::Servers(Servers { tab: Some(tab), name: "Sami's server".into(), ..Default::default() });
+        shot(&state, &kit, &servers(Tab::Create), "servers");
+        shot(&state, &kit, &servers(Tab::Join), "servers-join");
+        let link = "dissent://invite/mock-c1-95".to_string();
+        let qr = crate::ui::qr::Qr::default();
+        shot(&state, &kit, &Dialog::Invite { community: "c1".into(), link: Some(Ok(link)), qr }, "invite-people");
+        let place = "in Book Club".to_string();
+        shot(&state, &kit, &Dialog::CreateChannel { community: "c1".into(), category: None, place, form: NewChannel::default(), busy: false }, "create-channel");
+        shot(&state, &kit, &Dialog::Category { community: "c1".into(), category: None, name: String::new() }, "create-category");
+    }
+}

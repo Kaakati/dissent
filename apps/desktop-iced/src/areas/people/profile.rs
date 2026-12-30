@@ -213,18 +213,11 @@ pub fn safety_dialog<'a>(kit: &'a Kit, name: &'a str, key_changed: bool, number:
 /// removes it.
 pub fn nickname_dialog<'a>(kit: &'a Kit, title: &'a str, value: &'a str) -> Element<'a, Msg> {
     modal::dialog(title)
-        .description("Shown in place of the name, only on this device.")
         .close(&kit.icons, Msg::CloseDialog)
-        .push(
-            text_input("Nickname", value)
-                .on_input(Msg::NicknameText)
-                .on_submit(Msg::SaveNickname)
-                .padding([10.0, 12.0])
-                .size(tokens::FS_UI)
-                .style(style::input::default),
-        )
-        .action(button(text("Cancel").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::ghost))
-        .action(button(text("Save").size(tokens::FS_UI).font(fonts::SEMIBOLD)).padding([10.0, 20.0]).on_press(Msg::SaveNickname).style(style::button::primary))
+        .push(text("Shown in place of the name, only on this device.").size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())).style(style::text::muted))
+        .push(modal::input("Nickname", value).on_input(Msg::NicknameText).on_submit(Msg::SaveNickname))
+        .action(modal::btn("Cancel", Some(Msg::CloseDialog), style::button::Button::Outline))
+        .action(modal::btn("Save", Some(Msg::SaveNickname), style::button::Button::Primary))
         .into()
 }
 

@@ -285,31 +285,23 @@ fn share_yours(state: &State) -> Element<'_, Msg> {
     .into()
 }
 
-/// The Add contact dialog (the "+" by Direct Messages): the same form as a dialog.
+/// The Add contact dialog (the "+" by Direct Messages; `openAddContactDialog`): a line of text, the field, the status
+/// line, and one button. The web UI's field is a three-row textarea; this one is a single line.
 pub fn add_dialog<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
-    let input = text_input("dissent://contact/…", &state.add_text)
-        .id(ADD_INPUT)
-        .on_input(Msg::AddText)
-        .on_submit(Msg::AddSubmit)
-        .padding([10.0, 12.0])
-        .size(tokens::FS_UI)
-        .style(style::input::default);
-    let mut d = modal::dialog("Add Friend")
-        .description("Paste their contact link or address.")
+    let input = modal::input("dsu1… or dissent://contact/…", &state.add_text).id(ADD_INPUT).on_input(Msg::AddText).on_submit(Msg::AddSubmit);
+    let mut d = modal::dialog("Add contact")
         .close(&kit.icons, Msg::CloseDialog)
+        .push(text("Paste their address to start a direct conversation. A contact link works too.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
         .push(input);
     if let Some(s) = &state.add_status {
         d = d.push(text(s.as_str()).size(tokens::FS_SM).style(if state.adding { style::text::muted } else { style::text::danger }));
     }
-    d = d.push(share_yours(state));
-    d.action(button(text("Cancel").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::ghost))
-        .action(
-            button(text("Send Friend Request").size(tokens::FS_UI).font(fonts::SEMIBOLD))
-                .padding([10.0, 20.0])
-                .on_press_maybe((!state.add_text.trim().is_empty() && !state.adding).then_some(Msg::AddSubmit))
-                .style(style::button::primary),
-        )
-        .into()
+    let ready = !state.adding;
+    d.action(modal::btn_icon(&kit.icons, Icon::UserPlus, "Add contact", ready.then_some(Msg::AddSubmit), style::button::Button::Primary)).into()
+}
+
+fn lh(px: f32) -> text::LineHeight {
+    text::LineHeight::Absolute(px.into())
 }
 
 /// Active Now (`FriendsAside`), a card in the right column: friends in a call first, then the rest who are online, or
@@ -387,32 +379,83 @@ pub fn right_card<'a>(content: Element<'a, Msg>, width: f32) -> Element<'a, Msg>
     .into()
 }
 
-/// "My contact link" (`openContactDialog`): the link that lets someone message you without a shared server, its QR
-/// code (scanning it adds you; it shows once the link has loaded), and your address.
+/// "My contact link" (`openContactDialog`): the link read-only in mono with Copy beside it, its QR code (scanning it
+/// adds you; it shows once the link has loaded), and your address (`AddressCard`). No footer.
 pub fn contact_dialog<'a>(state: &'a State, look: super::Look<'a>) -> Element<'a, Msg> {
     let link = state.contact_link.value().map(|l| l.as_str());
-    let field = |label: &'a str, value: Option<&'a str>, copy: Option<Msg>| -> Element<'a, Msg> {
-        column![
-            text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
-            row![
-                text_input("Loading…", value.unwrap_or("")).font(fonts::MONO).size(tokens::FS_SM).padding([10.0, 12.0]).width(Length::Fill).style(style::input::default),
-                button(text("Copy").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([10.0, 16.0]).on_press_maybe(copy).style(style::button::outline),
-            ]
-            .spacing(tokens::S2)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(tokens::S1)
-        .into()
-    };
+    let field = modal::input("Creating link…", link.unwrap_or(""))
+        .font(fonts::MONO)
+        .size(tokens::FS_META)
+        .width(Length::Fill)
+        // Read-only, not disabled: the link reads at full strength.
+        .style(|t, st| style::input::default(t, if st == text_input::Status::Disabled { text_input::Status::Active } else { st }));
+    let copy = modal::btn_icon(&look.kit.icons, Icon::Copy, "Copy", link.map(|l| Msg::Copied(Ok(l.to_string()))), style::button::Button::Primary);
     let mut d = modal::dialog("My contact link")
-        .description("Share this so someone can message you directly, even without a shared server.")
         .close(&look.kit.icons, Msg::CloseDialog)
-        .push(field("Contact link", link, link.map(|l| Msg::Copied(Ok(l.to_string())))));
+        .push(text("Share this so someone can message you directly, even without a shared server.").size(tokens::FS_SM).line_height(lh(19.0)).style(style::text::muted))
+        .push(row![field, copy].spacing(tokens::S2).align_y(Alignment::Center));
     if let Some(qr) = state.contact_qr.view() {
         d = d.push(qr);
     }
     if let Some(me) = look.me {
-        d = d.push(field("Your address", Some(me), Some(Msg::Act(Act::CopyAddress(me.to_string())))));
+        let short = if me.chars().count() > 16 { format!("{}…{}", me.chars().take(8).collect::<String>(), me.chars().skip(me.chars().count() - 6).collect::<String>()) } else { me.to_string() };
+        let copy_me = button(look.kit.icons.themed(Icon::Copy, 16.0, |p| p.muted)).padding(4).on_press(Msg::Act(Act::CopyAddress(me.to_string()))).style(style::button::icon);
+        d = d.push(
+            row![
+                text("Your address").size(tokens::FS_BODY).style(style::text::muted),
+                text(short).font(fonts::MONO).size(tokens::FS_UI).style(style::text::strong),
+                tip(copy_me, "Copy address", TipPosition::Top),
+            ]
+            .spacing(tokens::S2)
+            .align_y(Alignment::Center)
+            .padding(iced::Padding { top: tokens::S2, ..iced::Padding::ZERO }),
+        );
     }
-    d.action(button(text("Done").size(tokens::FS_UI).font(fonts::SEMIBOLD)).padding([10.0, 20.0]).on_press(Msg::CloseDialog).style(style::button::primary)).into()
+    d.into()
+}
+
+/// Screenshots of the people dialogs for comparing with the web UI, in `target/ui-shots/dialogs/`:
+/// `cargo test -p dissent-desktop-iced --lib people::friends::shots -- --ignored`.
+#[cfg(test)]
+mod shots {
+    use std::sync::Arc;
+
+    use super::super::{Look, State};
+    use crate::ui::{modal, ImageCache, Kit, Layer, Mode};
+
+    fn shot(content: iced::Element<'_, super::Msg>, name: &str) {
+        let settings = iced_test::core::Settings {
+            fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
+            default_font: crate::ui::fonts::SANS,
+            ..Default::default()
+        };
+        let base = iced::widget::container(iced::widget::Space::new())
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .style(|t: &iced::Theme| iced::widget::container::Style { background: Some(crate::ui::Palette::of(t).chat.into()), ..Default::default() });
+        let mut ui = iced_test::Simulator::with_size(settings, (1600.0, 900.0), modal::host(base, vec![Layer::new(content, None)]));
+        let snap = ui.snapshot(&crate::ui::palette::theme(Mode::Dark)).expect("snapshot");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/dialogs");
+        std::fs::create_dir_all(&dir).expect("shot dir");
+        let _ = std::fs::remove_file(dir.join(format!("iced-{name}-wgpu.png")));
+        snap.matches_image(dir.join(format!("iced-{name}.png"))).expect("write the snapshot");
+    }
+
+    #[test]
+    #[ignore = "writes screenshots"]
+    fn people_dialogs() {
+        let kit = Kit::new(Mode::Dark);
+        let images = ImageCache::new();
+        let mut state = State::default();
+        shot(super::add_dialog(&state, &kit), "add-contact");
+        shot(super::super::profile::nickname_dialog(&kit, "Nickname for Maya", ""), "nickname");
+        let link = "dissent://contact/dsu1d4arwuf5wqexxmt9v9kxjcm9qqqqqqqqqqqq".to_string();
+        let (_task, handle) = iced::Task::<()>::none().abortable();
+        let generation = state.contact_link.begin(handle);
+        state.contact_link.finish(generation, Arc::new(link.clone()));
+        state.contact_qr.set(&link);
+        let me = "dsu1d4arwuf5wqexxmt9v9kxjcm9uxt372";
+        let look = Look { kit: &kit, images: &images, conversations: &[], communities: &[], community: None, me: Some(me) };
+        shot(super::contact_dialog(&state, look), "my-contact");
+    }
 }

@@ -16,11 +16,13 @@ pub mod feed;
 pub mod install;
 pub mod kind;
 pub mod verify;
+pub mod view;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use dissent_app::updates::UpdateInfo;
 use dissent_app::Services;
 use iced::futures::SinkExt;
 use iced::Task;
@@ -49,6 +51,10 @@ pub enum Phase {
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub phase: Phase,
+    /// The update dialog's release while it is open.
+    pub dialog: Option<UpdateInfo>,
+    /// The release the user chose Later for: the header's update button stays hidden for it.
+    pub dismissed: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +65,12 @@ pub enum Msg {
     Downloaded(Result<Ready, String>),
     /// The installer or the new version is starting: the app quits.
     Done(Result<(), String>),
+    /// Open the update dialog for a found release (the header's update button, Settings > Updates "View update").
+    OpenDialog(UpdateInfo),
+    /// Later, the X, Escape or a click outside: the dialog closes and the header button hides for this release.
+    Later,
+    /// "Download the portable build": the app closes the dialog and opens the release page.
+    ReleasePage,
 }
 
 /// A downloaded update whose signature checked out.
@@ -83,6 +95,11 @@ impl State {
         matches!(self.phase, Phase::Downloading { .. } | Phase::Installing)
     }
 
+    /// Whether the header's update button shows for `version`: not after Later for that release.
+    pub fn button_shown(&self, version: &str) -> bool {
+        self.dismissed.as_deref() != Some(version)
+    }
+
     /// A line for the settings page.
     pub fn status(&self) -> Option<String> {
         match &self.phase {
@@ -98,6 +115,22 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, cx: &Cx) -> Task<Msg> {
         match msg {
+            Msg::OpenDialog(mut info) => {
+                // A copy that can't update itself is sent to the release page, as a portable one is.
+                info.portable = info.portable || can_install().is_err();
+                self.dialog = Some(info);
+                Task::none()
+            }
+            Msg::Later => {
+                if !self.busy() {
+                    self.dismissed = self.dialog.take().map(|i| i.version);
+                }
+                Task::none()
+            }
+            Msg::ReleasePage => {
+                self.dialog = None;
+                Task::none()
+            }
             Msg::Install => {
                 if self.busy() {
                     return Task::none();

@@ -111,7 +111,7 @@ impl NewGroup {
                             text(format!("·{}", short_tag(id))).size(tokens::FS_META).font(fonts::MONO).style(style::text::muted),
                         ]
                         .width(Length::Fill),
-                        checkbox(on).on_toggle(move |v| GroupMsg::Toggle(id_owned.clone(), v)).size(18).style(style::checkbox::default),
+                        checkbox(on).on_toggle(move |v| GroupMsg::Toggle(id_owned.clone(), v)).size(20).style(style::checkbox::field),
                     ]
                     .spacing(tokens::S3)
                     .align_y(Alignment::Center),
@@ -126,13 +126,13 @@ impl NewGroup {
             list = list.push(text(if people.is_empty() { "Add a contact first." } else { "No contacts match." }).size(tokens::FS_SM).style(style::text::muted));
         }
         let mut d = modal::dialog("Create a group")
-            .description("Pick at least 2 people. Only the people in the group can read it.")
             .close(&kit.icons, GroupMsg::Cancel)
             .wide()
+            .push(text("Pick at least 2 people. Only the people in the group can read it.").size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())).style(style::text::muted))
             .push(column![chips, text_input("Type a name or paste an address", &self.query).on_input(GroupMsg::Query).padding([8.0, 10.0]).size(tokens::FS_UI).style(style::input::default)].spacing(tokens::S2))
             .push(
                 row![
-                    text("CONTACTS").size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill),
+                    text("CONTACTS").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::muted).width(Length::Fill),
                     text(count).size(tokens::FS_UI).font(fonts::MEDIUM).style(if ok { style::text::muted } else { warn }),
                 ]
                 .align_y(Alignment::Center),
@@ -140,21 +140,16 @@ impl NewGroup {
             .push(scroll(list).height(Length::Fixed(300.0)))
             .push(
                 column![
-                    text("GROUP NAME").size(tokens::FS_CAPTION).font(fonts::SEMIBOLD).style(style::text::muted),
-                    text_input(NEW_GROUP_NAME, &self.name).on_input(GroupMsg::Name).padding([8.0, 10.0]).size(tokens::FS_UI).style(style::input::default),
+                    text("GROUP NAME").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::muted),
+                    modal::input(NEW_GROUP_NAME, &self.name).on_input(GroupMsg::Name),
                 ]
                 .spacing(tokens::S1),
             );
         if let Some(e) = &self.error {
             d = d.push(text(e.as_str()).size(tokens::FS_SM).style(style::text::danger));
         }
-        d.action(button(text("Cancel").size(tokens::FS_UI).font(fonts::MEDIUM)).padding([10.0, 20.0]).on_press(GroupMsg::Cancel).style(style::button::outline))
-            .action(
-                button(text(group_create_label(self.picked.len())).size(tokens::FS_UI).font(fonts::SEMIBOLD))
-                    .padding([10.0, 20.0])
-                    .on_press_maybe((ok && !self.busy).then_some(GroupMsg::Create))
-                    .style(style::button::primary),
-            )
+        d.action(modal::btn("Cancel", Some(GroupMsg::Cancel), style::button::Button::Outline))
+            .action(modal::btn(group_create_label(self.picked.len()), (ok && !self.busy).then_some(GroupMsg::Create), style::button::Button::Primary))
             .into()
     }
 }
