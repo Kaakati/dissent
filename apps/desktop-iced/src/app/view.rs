@@ -84,7 +84,10 @@ impl App {
             Route::Home => people::view(&self.people, look).map(Message::People),
             _ => {
                 let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. }).then_some(self.members_open);
-                let chrome = crate::areas::chat::Chrome { header: true, members_open: members, update_ready: self.settings.updates.found.is_some() };
+                // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
+                let in_call = matches!(self.store.route, Route::Dm { .. } | Route::Group { .. })
+                    && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
+                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update_ready: self.settings.updates.found.is_some() };
                 self.chat.view(cx, &self.kit, chrome).map(Message::Chat)
             }
         }
@@ -100,6 +103,10 @@ impl App {
     fn right_panel<'a>(&'a self, look: people::Look<'a>) -> Option<Element<'a, Message>> {
         if self.files.page().is_some() {
             return None;
+        }
+        // A call lobby or a voice channel's call board shows its roster and call details here instead of the members.
+        if let Some(panel) = self.calls.right_panel(&self.store.route, &self.kit) {
+            return Some(panel.map(Message::Calls));
         }
         match &self.store.route {
             // The chat header's toggle closes the member list.
