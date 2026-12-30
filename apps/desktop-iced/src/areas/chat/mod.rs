@@ -17,6 +17,8 @@ pub mod typing;
 mod view;
 
 #[cfg(test)]
+mod frames;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;

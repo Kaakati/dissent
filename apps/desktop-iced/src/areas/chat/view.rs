@@ -15,7 +15,7 @@ use dissent_ui_model::mentions::MentionRef;
 use dissent_ui_model::time::{clock_label, stamp_label, Locale};
 use dissent_ui_model::typing::{typing_parts, Part};
 use dissent_ui_model::ui_prefs::Density;
-use iced::widget::{button, column, container, keyed_column, lazy, mouse_area, row, scrollable, stack, text, text_editor, text_input, Column, Row as IRow};
+use iced::widget::{button, column, container, lazy, mouse_area, row, scrollable, stack, text, text_editor, text_input, Column, Row as IRow};
 use iced::{border, Alignment, Background, Color, Element, Length, Theme};
 
 use super::attachments::Look;
@@ -158,7 +158,7 @@ fn timeline<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>,
     let now = super::now_ms() as i64;
     let rows = rows_for(&refs, tl.new_from.as_deref(), now, &chrono::Local, Locale::EnUs);
 
-    let mut children: Vec<(u64, Element<'a, Msg>)> = Vec::with_capacity(rows.len() + 1);
+    let mut children: Vec<Element<'a, Msg>> = Vec::with_capacity(rows.len() + 1);
     let top: Element<'a, Msg> = if tl.history_start {
         text(format!("This is the start of {}.", place.map_or("this conversation", |p| p.title.as_str()))).style(style::text::muted).into()
     } else if tl.capped {
@@ -168,22 +168,26 @@ fn timeline<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>,
     } else {
         text("").into()
     };
-    children.push((0, container(top).padding([8, 16]).into()));
+    children.push(container(top).padding([8, 16]).into());
     for r in rows {
-        let el: (u64, Element<'a, Msg>) = match r {
-            Row::Day { label, before } => (key_of(&format!("day-{}", all[before].id)), divider(label, |p| p.faint)),
-            Row::NewMessages { before } => (key_of(&format!("new-{}", all[before].id)), divider("New messages".into(), |p| p.danger_text)),
-            Row::Notice { index } | Row::System { index } => (
-                key_of(&all[index].id),
+        let el: Element<'a, Msg> = match r {
+            Row::Day { label, .. } => divider(label, |p| p.faint),
+            Row::NewMessages { .. } => divider("New messages".into(), |p| p.danger_text),
+            Row::Notice { index } | Row::System { index } => {
                 container(text(all[index].notice.clone().unwrap_or_else(|| all[index].text.clone())).size(13).style(style::text::muted))
                     .padding([2, 16])
-                    .into(),
-            ),
-            Row::Message { index, start } => (key_of(&all[index].id), message(state, target, place, all[index], names[index], start, kit)),
+                    .into()
+            }
+            Row::Message { index, start } => message(state, target, place, all[index], names[index], start, kit),
         };
         children.push(el);
     }
-    scrollable(keyed_column(children).spacing(0).width(Length::Fill))
+    // A plain column, not `keyed_column`: iced 0.14's keyed column lines old widget state up with new rows by its
+    // key search, which goes wrong when a page lands above the rows on screen, and then hands one row's state to a
+    // row of another kind (a divider's under a message's `mouse_area`), which panics. A column diffs by position and
+    // checks each widget's kind, so a shifted row only lays out again.
+    let column = Column::with_children(children).spacing(0).width(Length::Fill);
+    scrollable(column)
         .id(state.list.clone())
         .anchor_bottom()
         .on_scroll(Msg::Scrolled)
@@ -192,6 +196,13 @@ fn timeline<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>,
         .height(Length::Fill)
         .width(Length::Fill)
         .into()
+}
+
+/// The message list alone, for the frame tests.
+#[cfg(test)]
+pub(super) fn timeline_for_tests<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
+    let target = state.open().expect("a conversation is open");
+    timeline(state, target, state.place(), kit)
 }
 
 fn divider<'a>(label: String, color: fn(&Palette) -> Color) -> Element<'a, Msg> {
