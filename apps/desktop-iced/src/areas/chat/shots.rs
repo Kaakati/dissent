@@ -1,0 +1,225 @@
+//! Screenshots of the chat pane on made-up conversations, for comparing with the shipped design by eye. No engine: the
+//! pane is rendered alone at the size the shipped app gives it at 1600x900 (978x870, between the sidebar and the member
+//! list). PNGs go to `target/ui-shots/chat/` (written at 2x with `-wgpu` appended). Run with
+//! `cargo test -p dissent-desktop-iced --lib chat::shots -- --ignored`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use dissent_core::{AttachmentView, MentionView, ReactionView, ReplyPreview};
+
+use super::item::{Item, Preview};
+use super::target::Target;
+use super::timeline::Timeline;
+use super::{PlaceInfo, State};
+use crate::store::query::Query;
+use crate::ui::Kit;
+
+const W: f32 = 978.0;
+const H: f32 = 870.0;
+const ME: &str = "sami0000000000000000000000000000000000000000000000000";
+const MAYA: &str = "maya0000000000000000000000000000000000000000000000000";
+const JONAS: &str = "jonas000000000000000000000000000000000000000000000000";
+const OMAR: &str = "omar0000000000000000000000000000000000000000000000000";
+
+fn out(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/chat");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("{name}.png"))
+}
+
+fn handle() -> iced::task::Handle {
+    iced::Task::<()>::none().abortable().1
+}
+
+/// Today at `h:m` local time, in ms.
+fn today(h: u32, m: u32) -> u64 {
+    let at = chrono::Local::now().date_naive().and_hms_opt(h, m, 0).expect("a time");
+    at.and_local_timezone(chrono::Local).earliest().expect("a local time").timestamp_millis() as u64
+}
+
+fn msg(id: &str, author: &str, name: &str, ms: u64, text: &str) -> Item {
+    let mut m = Item::sending(0, author, text.into(), ms, None);
+    m.id = id.into();
+    m.author_name = name.into();
+    m.local = None;
+    m.pending = false;
+    m.delivery.clear();
+    m
+}
+
+pub(super) fn file(id: &str, name: &str, size: u64, mime: &str, state: &str) -> AttachmentView {
+    AttachmentView {
+        id: id.into(),
+        name: name.into(),
+        size,
+        mime: mime.into(),
+        state: state.into(),
+        progress: 0.0,
+        local_path: None,
+        error: None,
+        needed: true,
+        seed: false,
+        danger: None,
+        over_limit: None,
+        thumb: None,
+        transfer_id: None,
+        sources: Vec::new(),
+        pieces: None,
+    }
+}
+
+fn place(target: &Target, title: &str) -> PlaceInfo {
+    let mut p = PlaceInfo { me: ME.into(), my_name: "Sami".into(), title: title.into(), upload_limit: 100 << 20, max_download: 1 << 30, ..Default::default() };
+    for (id, name) in [(ME, "Sami"), (MAYA, "Maya"), (JONAS, "Jonas"), (OMAR, "Omar")] {
+        p.names.insert(id.into(), name.into());
+    }
+    match target {
+        Target::Dm { peer } => p.peer = Some(peer.clone()),
+        Target::Group { .. } => p.group = vec![(MAYA.into(), "Maya".into()), (JONAS.into(), "Jonas".into()), (ME.into(), "Sami".into()), (OMAR.into(), "Omar".into())],
+        Target::Channel { .. } => p.moderator = true,
+    }
+    p
+}
+
+fn state(target: Target, title: &str, items: Vec<Item>, history_start: bool) -> State {
+    let mut s = State { open: Some(target.clone()), ..State::default() };
+    let tl = s.timelines.touch(target.clone(), Timeline::default);
+    let g = tl.newest.begin(handle());
+    tl.land_newest(g, items, target.is_channel());
+    tl.history_start = history_start;
+    let mut q = Query::default();
+    let g = q.begin(handle());
+    q.finish(g, Arc::new(place(&target, title)));
+    s.place = q;
+    s
+}
+
+fn channel() -> Target {
+    Target::Channel { community: "c".into(), channel: "general".into() }
+}
+
+fn shot(s: &State, name: &str) {
+    let kit = Kit::default();
+    let settings = iced_test::core::Settings {
+        fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
+        default_font: crate::ui::fonts::SANS,
+        ..Default::default()
+    };
+    let mut ui = iced_test::Simulator::with_size(settings, (W, H), super::view::pane(s, &kit));
+    let snap = ui.snapshot(&kit.theme).expect("snapshot");
+    let path = out(name);
+    // matches_image keeps an existing file (it compares instead) and adds the renderer's name: "<name>-wgpu.png".
+    let stem = path.with_extension("");
+    for renderer in ["", "-wgpu", "-tiny-skia"] {
+        let _ = std::fs::remove_file(format!("{}{renderer}.png", stem.display()));
+    }
+    snap.matches_image(&path).expect("write");
+}
+
+/// `ref-bc.png`: Book Club #general, the start of the channel and one message.
+#[test]
+#[ignore = "writes screenshots"]
+fn general() {
+    let s = state(channel(), "general", vec![msg("a", MAYA, "Maya", today(9, 27), "Saturday walk along the ridge, anyone?")], true);
+    shot(&s, "iced-general");
+}
+
+/// `ref-rm.png`: a busy channel: reactions, a file, the "New messages" line, markdown, a reply and a queued send.
+#[test]
+#[ignore = "writes screenshots"]
+fn busy() {
+    let mut a = msg("a", MAYA, "Maya", today(10, 2), "Here's the enclosure:");
+    a.attachments.push(file("f1", "enclosure.png", 1_150_000, "image/png", "available"));
+    a.reactions.push(ReactionView { emoji: "🙏".into(), count: 4, me: true, names: vec!["Sami".into()] });
+    let b = msg("b", ME, "Sami", today(10, 11), "Thanks. The enclosure photos are in the attachments.");
+    let mut c = msg("c", MAYA, "Maya", today(10, 27), "Thanks all. The walkthrough video is in the attachments.");
+    c.reactions.push(ReactionView { emoji: "👍".into(), count: 2, me: false, names: vec!["Jonas".into(), "Omar".into()] });
+    let d = msg(
+        "d",
+        OMAR,
+        "Omar",
+        today(10, 30),
+        "**Bold**, *italic*, __underlined__, ~~struck~~, ***both*** and ||a spoiler||.\n# Heading one\n## Heading two\n-# a subtext line\n> a quoted line\n- first item\n1. ordered one\n`inline *code*` and [the docs](https://example.com/docs) and https://example.com/page\n```rust\nfn main() {}\n```",
+    );
+    let mut e = msg("e", ME, "Sami", today(10, 31), "Counting me in. I will bring the soldering kits.");
+    e.reply_to = Some(ReplyPreview { id: "c".into(), author: MAYA.into(), author_name: "Maya".into(), text: Some("Thanks all. The walkthrough video is in the attachments.".into()), locked: false });
+    let f = msg("f", ME, "Sami", today(10, 32), "And the spare flux.");
+    let mut g = msg("g", JONAS, "Jonas", today(10, 40), "@Sami can you open the shop at 9?");
+    g.mentions_me = true;
+    g.mentions = vec![MentionView { id: ME.into(), display_name: "Sami".into() }];
+    g.edited = true;
+    let mut h = msg("h", JONAS, "Jonas", today(10, 41), "");
+    h.deleted = true;
+    let mut s = state(channel(), "general", vec![a, b, c, d, e, f, g, h], false);
+    s.timeline_mut().unwrap().new_from = Some("d".into());
+    shot(&s, "iced-busy");
+    s.hovered = Some("f".into());
+    shot(&s, "iced-busy-hover");
+}
+
+/// `ref-maya.png`: a direct conversation with files, a transfer and a link preview.
+#[test]
+#[ignore = "writes screenshots"]
+fn dm() {
+    let peer = Target::Dm { peer: MAYA.into() };
+    let mut a = msg("a", MAYA, "", today(10, 1), "Bring the ply on Saturday?");
+    let mut failed = file("f2", "notes.md", 12 * 1024, "text/markdown", "failed");
+    failed.error = Some("Download failed".into());
+    a.attachments = vec![file("f1", "booking-sheet.png", 640 * 1024, "image/png", "available"), failed, file("f3", "laser-rates.pdf", 2_400_000, "application/pdf", "available")];
+    let mut b = msg("b", ME, "", today(10, 26), "All the photos from Saturday.");
+    let mut zip = file("f4", "saturday-photos.zip", 62_300_000, "application/zip", "downloading");
+    zip.progress = 0.58;
+    b.attachments = vec![zip];
+    let mut c = msg("c", MAYA, "", today(10, 30), "The failover notes are in the issue: https://github.com/Kaakati/dissent/issues");
+    c.embeds.push(Preview {
+        url: "https://github.com/Kaakati/dissent/issues".into(),
+        site: "GitHub".into(),
+        title: "Peer-forwarded call: failover".into(),
+        description: Some("Issues for Dissent: failover notes for peer-forwarded calls, with the 20 participants and 3 speakers of the last test.".into()),
+        image: None,
+        theme: None,
+    });
+    let s = state(peer.clone(), "Maya", vec![a, b, c], false);
+    shot(&s, "iced-dm");
+    let s = state(peer, "Maya", vec![msg("x", MAYA, "", today(9, 0), "hi!")], true);
+    shot(&s, "iced-dm-start");
+}
+
+/// A group at its start, and its composer replying with someone typing.
+#[test]
+#[ignore = "writes screenshots"]
+fn group() {
+    let t = Target::Group { id: "g".into() };
+    let items = vec![msg("a", MAYA, "", today(8, 41), "Group for Saturday logistics so #general stays quiet."), msg("b", OMAR, "", today(8, 55), "Thanks! I can cover the 3D printers.")];
+    let mut s = state(t, "Book club organisers", items, true);
+    s.composer.reply = Some(super::composer::Reply { id: "b".into(), author_name: "Omar".into() });
+    let mut q = Query::default();
+    let g = q.begin(handle());
+    q.finish(g, Arc::new(vec!["Maya".to_string()]));
+    s.typers = q;
+    shot(&s, "iced-group");
+}
+
+/// A channel with no messages yet, and a search with no match.
+#[test]
+#[ignore = "writes screenshots"]
+fn empty() {
+    let s = state(channel(), "general", Vec::new(), true);
+    shot(&s, "iced-empty");
+    let mut s = state(channel(), "general", vec![msg("a", MAYA, "Maya", today(9, 27), "Saturday walk")], true);
+    s.filter = "zebra".into();
+    shot(&s, "iced-no-match");
+}
+
+/// Four pictures in a box and Download all.
+#[test]
+#[ignore = "writes screenshots"]
+fn pictures() {
+    let mut a = msg("a", MAYA, "Maya", today(9, 27), "Photos from the build day");
+    a.attachments = (0..4).map(|i| file(&format!("p{i}"), &format!("photo-{i}.jpg"), 2_000_000, "image/jpeg", "available")).collect();
+    let mut b = msg("b", JONAS, "Jonas", today(9, 40), "");
+    b.attachments = vec![file("z", "schematics.zip", 8_000_000, "application/zip", "available"), file("y", "bom.csv", 4_000, "text/csv", "available")];
+    let s = state(channel(), "general", vec![a, b], false);
+    shot(&s, "iced-pictures");
+}

@@ -120,7 +120,8 @@ impl Walk<'_, '_> {
                 Inline::Text(t) => self.text_run(t, style, link.clone(), out),
                 Inline::Url(u) => {
                     let l = link.clone().or_else(|| markdown::safe_href(u).map(|h| Link::Url(h.to_string())));
-                    out.push(self.styled(u.clone(), Style { underline: true, ..style }, l, Some(self.cx.p.link)));
+                    // Link-coloured and not underlined, as the web UI shows a bare address (`.msg-text a`).
+                    out.push(self.styled(u.clone(), style, l, Some(self.cx.p.link)));
                 }
                 Inline::Code(c) => self.text_run(c, Style { code: true, ..style }, link.clone(), out),
                 Inline::Link { href, label } => {

@@ -31,6 +31,8 @@ impl App {
             chat::Out::OpenFile(path) => self.update(Message::Files(files::Msg::OpenChecked(Open::Path(path)))),
             chat::Out::RevealFile(path) => self.update(Message::Files(files::Msg::OpenChecked(Open::Reveal(path)))),
             chat::Out::JoinInvite(link) => self.update(Message::Dialogs(dialogs::Msg::DeepLink(link))),
+            // The app has no member-list switch yet, so the chat never shows the button (`Msg::SetMembersOpen`).
+            chat::Out::ToggleMembers => Task::none(),
             chat::Out::Profile(user) => {
                 let community = self.store.open_community().map(str::to_owned);
                 self.update(Message::People(people::Msg::ShowProfile { user, community }))

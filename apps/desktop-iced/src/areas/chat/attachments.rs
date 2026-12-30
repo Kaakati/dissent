@@ -13,12 +13,12 @@ use super::composer::over_limit;
 use super::pictures::Source;
 use super::target::Staged;
 use super::Msg;
-use crate::ui::{style, Icon, Icons, Palette};
+use crate::ui::{fonts, style, Icon, Icons, Palette};
 
 /// The states "Download all" fetches: not here yet, and not too large or waiting for a source.
 pub const FETCHABLE: [&str; 4] = ["available", "paused", "failed", "disk_full"];
-/// A tile's side.
-const TILE: f32 = 150.0;
+/// A tile's side: two tiles and a 4 px gap make the 404 px box (`.att-box`).
+const TILE: f32 = 200.0;
 
 pub fn fetchable(a: &AttachmentView) -> bool {
     FETCHABLE.contains(&a.state.as_str())
@@ -118,33 +118,64 @@ pub fn state_text(a: &AttachmentView, unshown: bool) -> Option<String> {
     })
 }
 
-fn small(label: &str, msg: Msg) -> Element<'static, Msg> {
-    button(text(label.to_string()).size(12))
-        .padding([3, 8])
-        .style(style::button::outline)
+/// `.att-card .icon-btn`: a 36 px square on the elevated fill.
+fn square(icon: Icon, msg: Msg, look: Look<'_>) -> Element<'static, Msg> {
+    let p = look.p;
+    button(container(look.icons.view(icon, 18.0, p.text)).center(36))
+        .padding(0)
+        .width(36)
+        .height(36)
+        .style(move |_, s| button::Style {
+            background: Some(Background::Color(if matches!(s, button::Status::Hovered | button::Status::Pressed) { p.elevated_hover } else { p.elevated })),
+            border: border::rounded(8),
+            ..Default::default()
+        })
+        .on_press(msg)
+        .into()
+}
+
+/// The round green download button (`DownloadButton`).
+fn get(msg: Msg, look: Look<'_>) -> Element<'static, Msg> {
+    let p = look.p;
+    button(container(look.icons.view(Icon::Download, 18.0, p.success)).center(32))
+        .padding(0)
+        .width(32)
+        .height(32)
+        .style(move |_, s| button::Style {
+            background: Some(Background::Color(if matches!(s, button::Status::Hovered | button::Status::Pressed) { Color::from_rgba8(35, 165, 90, 0.28) } else { p.success_tint })),
+            border: border::rounded(16),
+            ..Default::default()
+        })
         .on_press(msg)
         .into()
 }
 
 /// The buttons on a card: download, pause and cancel while it moves, retry, open and show in folder once saved.
-fn actions(a: &AttachmentView, message: &str) -> Element<'static, Msg> {
+fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static, Msg> {
     let download = Msg::Download { message: message.to_string(), attachment: a.id.clone() };
-    let mut r = Row::new().spacing(4).align_y(Alignment::Center);
+    let mut r = Row::new().spacing(6).align_y(Alignment::Center);
     match a.state.as_str() {
-        "available" => r = r.push(small("Download", download)),
+        "available" | "paused" => r = r.push(get(download, look)),
         "downloading" => {
             if let Some(t) = &a.transfer_id {
-                r = r.push(small("Pause", Msg::Pause(t.clone()))).push(small("Cancel", Msg::Cancel(t.clone())));
+                r = r.push(square(Icon::Pause, Msg::Pause(t.clone()), look)).push(square(Icon::X, Msg::Cancel(t.clone()), look));
             }
         }
-        "paused" => r = r.push(small("Resume", download)),
-        "failed" | "disk_full" => r = r.push(small("Retry", download)),
+        "failed" | "disk_full" => {
+            let p = look.p;
+            r = r.push(
+                button(row![look.icons.view(Icon::RotateCcw, 16.0, p.text_strong), text("Retry").size(13).font(fonts::SEMIBOLD)].spacing(6).align_y(Alignment::Center))
+                    .padding([9, 12])
+                    .style(style::button::outline)
+                    .on_press(download),
+            );
+        }
         "downloaded" => {
-            if let Some(p) = &a.local_path {
+            if let Some(path) = &a.local_path {
                 if a.danger.is_none() {
-                    r = r.push(small("Open", Msg::OpenFile(p.clone())));
+                    r = r.push(square(Icon::ExternalLink, Msg::OpenFile(path.clone()), look));
                 }
-                r = r.push(small("Show in folder", Msg::RevealFile(p.clone())));
+                r = r.push(square(Icon::FolderOpen, Msg::RevealFile(path.clone()), look));
             }
         }
         _ => {}
@@ -152,45 +183,55 @@ fn actions(a: &AttachmentView, message: &str) -> Element<'static, Msg> {
     r.into()
 }
 
-/// One file as a card: icon, name and type, size and state, warnings, progress and buttons.
+/// `.att-card`: one file as a card: icon, name and type, size and state, warnings, progress and buttons.
 pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) -> Element<'static, Msg> {
     let p = look.p;
     let ext = format::ext_of(&a.name);
-    let mut name = row![text(a.name.clone()).color(p.text_strong)].spacing(6).align_y(Alignment::Center);
+    let mut name = row![text(a.name.clone()).size(14).font(fonts::SEMIBOLD).color(p.link).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
     if !ext.is_empty() {
-        let color = if a.danger.is_some() { p.danger_text } else { p.faint };
-        name = name.push(text(ext.to_uppercase()).size(11).color(color));
+        let (fg, bg) = if a.danger.is_some() { (p.danger_text, Color::from_rgba8(208, 16, 90, 0.2)) } else { (p.muted, p.border_strong) };
+        name = name.push(
+            container(text(ext.to_uppercase()).size(9).font(fonts::SEMIBOLD).color(fg))
+                .padding([1, 4])
+                .style(move |_| container::Style { background: Some(Background::Color(bg)), border: border::rounded(2), ..Default::default() }),
+        );
     }
-    let mut meta = row![text(format::format_size(Some(a.size))).size(12).color(p.muted), look.icons.view(Icon::Lock, 11.0, p.faint)].spacing(6).align_y(Alignment::Center);
+    let mut meta = row![text(format::format_size(Some(a.size))).size(12).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
+    let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     if let Some(s) = state_text(a, unshown) {
-        let failed = matches!(a.state.as_str(), "failed" | "disk_full");
-        meta = meta.push(text(s).size(12).color(if failed { p.danger_text } else { p.muted }));
+        meta = meta.push(text(s).size(12).color(if failed { p.danger_text } else { p.muted }).wrapping(text::Wrapping::None));
     }
     let mut body = column![name, meta].spacing(2).width(Length::Fill);
     if let Some(d) = danger_text(a) {
-        body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.warn), text(d).size(12).color(p.warn)].spacing(4));
+        body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.danger_text), text(d).size(12).color(p.danger_text)].spacing(6));
     }
-    if matches!(a.state.as_str(), "failed" | "disk_full") {
-        if let Some(e) = &a.error {
+    if failed {
+        if let Some(e) = a.error.as_ref().filter(|e| state_text(a, unshown).as_deref() != Some(e.as_str())) {
             body = body.push(text(e.clone()).size(12).color(p.danger_text));
         }
     }
     if matches!(a.state.as_str(), "downloading" | "paused") {
-        body = body.push(progress_bar(0.0..=1.0, a.progress.clamp(0.0, 1.0) as f32).girth(4));
+        let paused = a.state == "paused";
+        body = body.push(progress_bar(0.0..=1.0, a.progress.clamp(0.0, 1.0) as f32).girth(6).style(move |_| progress_bar::Style {
+            background: Background::Color(p.border_strong),
+            bar: Background::Color(if paused { p.muted } else { p.accent }),
+            border: border::rounded(3),
+        }));
     }
     if a.state == "downloading" && a.sources.len() > 1 {
-        body = body.push(text(format!("From {} sources", a.sources.len())).size(11).color(p.faint));
+        body = body.push(text(format!("From {} sources", a.sources.len())).size(11).color(p.muted));
     }
-    let (fill, line) = (p.panel, p.border);
+    let line = if failed { Color::from_rgba8(250, 118, 121, 0.4) } else { p.border };
     container(
-        row![look.icons.view(glyph(format::icon_for(Some(&a.mime), Some(&a.name))), 24.0, p.muted), body, actions(a, message)]
-            .spacing(10)
+        row![look.icons.view(glyph(format::icon_for(Some(&a.mime), Some(&a.name))), 20.0, p.muted), body, actions(a, message, look)]
+            .spacing(12)
             .align_y(Alignment::Center),
     )
-    .padding(10)
+    .padding(12)
+    .width(Length::Fill)
     .max_width(520)
     .style(move |_| container::Style {
-        background: Some(Background::Color(fill)),
+        background: Some(Background::Color(p.sidebar)),
         text_color: Some(p.text),
         border: border::rounded(8).color(line).width(1),
         ..Default::default()
@@ -234,38 +275,37 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     let moving = a.state == "downloading";
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     let pct = format!("{}%", (a.progress.clamp(0.0, 1.0) * 100.0).round() as u32);
-    let label = |s: String| -> Element<'static, Msg> { text(s).size(12).color(Color::WHITE).into() };
-    let badge: Option<Element<'static, Msg>> = if here {
+    let label = |s: String| -> Element<'static, Msg> { text(s).size(14).font(fonts::SEMIBOLD).color(Color::WHITE).into() };
+    // White on a dark round badge in both looks: it sits on the picture, not on the page (`.att-tile-badge`).
+    let badge: Option<(Element<'static, Msg>, Color)> = if here {
         None
     } else if moving {
-        Some(label(pct))
+        Some((label(pct), Color { a: 0.6, ..Color::BLACK }))
     } else if failed {
-        Some(label("Retry".into()))
+        Some((label("Retry".into()), p.danger))
     } else if a.state == "too_large" {
-        Some(label("Too large".into()))
+        Some((label("Too large".into()), Color { a: 0.6, ..Color::BLACK }))
     } else if a.state == "waiting" {
-        Some(label("Waiting".into()))
+        Some((label("Waiting".into()), Color { a: 0.6, ..Color::BLACK }))
     } else if fetchable(a) {
-        Some(look.icons.view(Icon::Download, 14.0, Color::WHITE).into())
+        Some((look.icons.view(Icon::Download, 20.0, Color::WHITE).into(), p.success))
     } else {
         None
     };
     let face: Element<'static, Msg> = match picture {
         Some(h) => image(h.clone()).content_fit(ContentFit::Cover).width(TILE).height(TILE).into(),
-        None => container(look.icons.view(Icon::Image, 28.0, p.muted)).center(TILE).into(),
+        None => container(look.icons.view(Icon::Image, 32.0, p.muted)).center(TILE).into(),
     };
     let mut layers = iced::widget::Stack::new().push(face);
-    if let Some(b) = badge {
+    if let Some((b, fill)) = badge {
         layers = layers.push(
             container(
-                // White on a dark badge in both looks: it sits on the picture, not on the page.
                 container(b)
-                    .padding([2, 6])
-                    .style(|_| container::Style { background: Some(Background::Color(Color { a: 0.6, ..Color::BLACK })), border: border::rounded(8), ..Default::default() }),
+                    .center_y(40)
+                    .padding([0, 10])
+                    .style(move |_| container::Style { background: Some(Background::Color(fill)), border: border::rounded(20), ..Default::default() }),
             )
-            .align_right(TILE)
-            .align_bottom(TILE)
-            .padding(6),
+            .center(TILE),
         );
     }
     let press = if here {
@@ -279,7 +319,7 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
         .padding(0)
         .width(TILE)
         .height(TILE)
-        .style(move |_, _| button::Style { background: Some(Background::Color(p.elevated)), border: border::rounded(6), ..Default::default() })
+        .style(move |_, _| button::Style { background: Some(Background::Color(p.rail)), border: border::rounded(4), ..Default::default() })
         .on_press_maybe(press)
         .into()
 }
@@ -312,7 +352,7 @@ pub fn list<'p>(
     look: Look<'_>,
 ) -> Element<'static, Msg> {
     let boxed_ids: Vec<String> = boxed(attachments).iter().map(|a| a.id.clone()).collect();
-    let mut col = Column::new().spacing(6);
+    let mut col = Column::new().spacing(8);
     let pictures: Vec<&AttachmentView> = attachments.iter().filter(|a| boxed_ids.contains(&a.id)).collect();
     for chunk in pictures.chunks(4) {
         col = col.push(picture_box(chunk.iter().map(|a| tile(a, message, picture(a).0, look)).collect()));
@@ -323,8 +363,8 @@ pub fn list<'p>(
     }
     if let Some((ids, size)) = download_all(attachments) {
         col = col.push(
-            button(text(download_all_label(ids.len(), size)).size(13))
-                .padding([4, 10])
+            button(row![look.icons.view(Icon::Download, 16.0, look.p.text_strong), text(download_all_label(ids.len(), size)).size(13).font(fonts::SEMIBOLD)].spacing(8).align_y(Alignment::Center))
+                .padding([9, 12])
                 .style(style::button::outline)
                 .on_press(Msg::DownloadAll(message.to_string())),
         );
@@ -341,18 +381,20 @@ pub fn chip(file: &Staged, limit: u64, index: usize, look: Look<'_>) -> Element<
     let color = if over { p.danger_text } else { p.muted };
     container(
         row![
-            look.icons.view(glyph(format::icon_for(Some(&file.mime), Some(&file.name))), 16.0, p.muted),
-            text(file.name.clone()).color(p.text_strong),
-            text(size).size(12).color(color),
-            button(look.icons.view(Icon::X, 12.0, p.muted)).padding([2, 4]).style(style::button::icon).on_press(Msg::Unstage(index)),
+            look.icons.view(glyph(format::icon_for(Some(&file.mime), Some(&file.name))), 16.0, color),
+            text(file.name.clone()).size(13).font(fonts::MEDIUM).color(p.text).wrapping(text::Wrapping::None),
+            text(size).size(11).color(color).wrapping(text::Wrapping::None),
+            button(container(look.icons.view(Icon::X, 16.0, p.muted)).center(32)).padding(0).width(32).height(32).style(style::button::icon).on_press(Msg::Unstage(index)),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
     )
-    .padding([4, 8])
+    .height(32)
+    .max_width(320)
+    .padding(iced::Padding { left: 8.0, ..iced::Padding::ZERO })
     .style(move |_| container::Style {
-        background: Some(Background::Color(p.elevated)),
-        border: border::rounded(6).color(if over { color } else { Color::TRANSPARENT }).width(1),
+        background: Some(Background::Color(if over { p.danger_tint } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) })),
+        border: border::rounded(4).color(if over { p.danger_text } else { Color::TRANSPARENT }).width(1),
         ..Default::default()
     })
     .into()

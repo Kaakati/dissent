@@ -9,6 +9,7 @@
 pub mod attachments;
 pub mod composer;
 pub mod item;
+mod overhang;
 pub mod pictures;
 pub mod rich;
 pub mod target;
@@ -18,6 +19,8 @@ mod view;
 
 #[cfg(test)]
 mod frames;
+#[cfg(test)]
+mod shots;
 #[cfg(test)]
 mod tests;
 
@@ -65,8 +68,12 @@ fn now_ms() -> u64 {
 pub struct PlaceInfo {
     pub me: String,
     pub my_name: String,
-    /// "# general", or the person's or group's name.
+    /// The channel's name ("general", shown after a `#`), or the person's or group's name.
     pub title: String,
+    /// The other person, in a direct conversation.
+    pub peer: Option<String>,
+    /// A group's members (root id, name), in the order the engine lists them.
+    pub group: Vec<(String, String)>,
     /// Display names by root id, for a conversation's messages, which carry none.
     pub names: HashMap<String, String>,
     pub members: Vec<MentionMember>,
@@ -98,7 +105,7 @@ impl PlaceInfo {
                 let id = community.parse().map_err(|_| format!("bad id {community}"))?;
                 let view = engine.community_view(id).map_err(|e| e.to_string())?;
                 let ch = view.channels.iter().find(|c| c.id == *channel);
-                info.title = ch.map_or_else(|| "# unknown".into(), |c| format!("# {}", c.name));
+                info.title = ch.map_or_else(|| "unknown".into(), |c| c.name.clone());
                 info.slowmode_s = ch.map_or(0, |c| c.slowmode_s);
                 info.everyone = view.can_mention_everyone;
                 info.moderator = matches!(view.my_role.as_str(), "owner" | "admin" | "moderator");
@@ -120,6 +127,7 @@ impl PlaceInfo {
                 let conv = engine.conversations().into_iter().find(|c| c.kind == "dm" && c.peer == *peer);
                 let name = conv.as_ref().map_or_else(|| peer.chars().take(8).collect(), |c| c.display_name.clone());
                 info.title = name.clone();
+                info.peer = Some(peer.clone());
                 info.names.insert(peer.clone(), name.clone());
                 info.members.push(MentionMember { root_id: peer.clone(), display_name: name, ..Default::default() });
             }
@@ -128,6 +136,7 @@ impl PlaceInfo {
                 if let Some(c) = conv {
                     info.title = if c.display_name.is_empty() { c.name.clone() } else { c.display_name.clone() };
                     for m in &c.members {
+                        info.group.push((m.root_id.clone(), m.display_name.clone()));
                         info.names.insert(m.root_id.clone(), m.display_name.clone());
                         info.members.push(MentionMember { root_id: m.root_id.clone(), display_name: m.display_name.clone(), ..Default::default() });
                     }
@@ -184,6 +193,8 @@ pub enum Out {
     CountsChanged,
     /// A short confirmation for the toaster ("Copied", "Saved").
     Toast(String),
+    /// The header's member-list button: show or hide the member list beside the channel.
+    ToggleMembers,
 }
 
 #[derive(Clone, Debug)]
@@ -208,6 +219,14 @@ pub enum Msg {
     MenuNav(MenuMsg),
     Link(String, Link),
     TogglePins,
+    /// The header's search: messages that contain it, or whose author's name does.
+    Filter(String),
+    /// Whether the member list shows beside the channel, for the header's button (`None`: the app has no such switch).
+    SetMembersOpen(Option<bool>),
+    /// The composer's emoji button: open or close its picker.
+    ComposerPicker(bool),
+    /// An emoji from the composer's picker, inserted at the caret.
+    InsertEmoji(String),
 
     Edit(text_editor::Action),
     Key(Key2),
@@ -282,6 +301,9 @@ pub struct State {
     invites: Lru<String, InviteCard>,
     quick: Vec<(String, u32)>,
     show_pins: bool,
+    filter: String,
+    composer_picker: bool,
+    members_open: Option<bool>,
     at_bottom: bool,
     list: iced::widget::Id,
     error: Option<String>,
@@ -342,6 +364,9 @@ impl Default for State {
             invites: Lru::new(INVITES),
             quick: Vec::new(),
             show_pins: false,
+            filter: String::new(),
+            composer_picker: false,
+            members_open: None,
             at_bottom: true,
             list: iced::widget::Id::unique(),
             error: None,
@@ -687,6 +712,8 @@ impl State {
         self.dialog = None;
         self.revealed.clear();
         self.show_pins = false;
+        self.filter.clear();
+        self.composer_picker = false;
         self.at_bottom = true;
         self.error = None;
         self.slow_until = None;
@@ -941,6 +968,27 @@ impl State {
                 self.show_pins = !self.show_pins;
                 Task::none()
             }
+            Msg::Filter(q) => {
+                self.filter = q;
+                Task::none()
+            }
+            Msg::SetMembersOpen(open) => {
+                self.members_open = open;
+                Task::none()
+            }
+            Msg::ComposerPicker(open) => {
+                self.composer_picker = open;
+                self.picker = None;
+                self.picker_query.clear();
+                Task::none()
+            }
+            Msg::InsertEmoji(e) => {
+                self.composer_picker = false;
+                self.picker_query.clear();
+                let paste = text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(e)));
+                self.composer.perform(paste, false);
+                operation::focus(composer_id())
+            }
             Msg::Link(message, link) => match link {
                 Link::Spoiler(n) => {
                     let r = self.revealed.entry(message).or_default();
@@ -1151,6 +1199,7 @@ impl State {
             }
             Msg::Picker(id) => {
                 self.picker = id;
+                self.composer_picker = false;
                 self.picker_query.clear();
                 self.menu = None;
                 Task::none()
@@ -1302,6 +1351,7 @@ impl State {
                 self.dialog = None;
                 self.menu = None;
                 self.picker = None;
+                self.composer_picker = false;
                 Task::none()
             }
             Msg::DismissError => {
@@ -1414,8 +1464,8 @@ impl State {
     }
 
     /// The pane. Its questions are [`State::layers`], which the app hosts over the window.
-    pub fn view<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit) -> iced::Element<'a, Msg> {
-        view::view(self, cx, kit)
+    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit) -> iced::Element<'a, Msg> {
+        view::pane(self, kit)
     }
 }
 
