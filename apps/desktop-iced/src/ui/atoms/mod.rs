@@ -41,4 +41,4 @@ pub use swatch::{gradient, swatch, swatch_box, SwatchEdge};
 pub use tag::{file_type_tile, route_tag, TileSize};
 pub use tile::tile;
 pub use tooltip::{tip, TipPosition};
-pub use typography::{body, heading, lh, mono, muted, overline, title};
+pub use typography::{body, heading, lh, mono, muted, muted_compact, overline, overline_compact, title};

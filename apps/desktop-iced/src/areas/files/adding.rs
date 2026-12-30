@@ -20,8 +20,9 @@ use super::os::Pick;
 use super::tracker::Change;
 use super::{Out, Page, State};
 use crate::ui::modal::{self, Layer};
+use crate::ui::molecules::form_field_compact;
 use crate::ui::style::button::Button as Kind;
-use crate::ui::atoms::{chip_button, field_checkbox, file_type_tile, input, radio as kit_radio, select, TileSize};
+use crate::ui::atoms::{chip_button, muted_compact, overline_compact, field_checkbox, file_type_tile, input, radio as kit_radio, select, TileSize};
 use crate::ui::{fonts, style, tokens};
 
 /// Who may add files to a new category (`WHO` in `files-section.tsx`).
@@ -582,18 +583,6 @@ impl State {
 
 // ---- Drawing ----
 
-fn label<'a, M: 'a>(s: &'a str) -> Element<'a, M> {
-    text(s.to_uppercase()).size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted).into()
-}
-
-fn field<'a>(title: &'a str, input: impl Into<Element<'a, super::Msg>>) -> Element<'a, super::Msg> {
-    column![label(title), input.into()].spacing(tokens::S1).into()
-}
-
-fn hint<'a, M: 'a>(s: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    text(s).size(tokens::FS_SM).style(style::text::muted).into()
-}
-
 /// A file's row: tick, extension tile, name, size and the check's verdict.
 fn file_row<'a>(path: &'a str, ext: &'a str, name: String, size: u64, state: String, on: bool) -> Element<'a, super::Msg> {
     let can = addable(&state);
@@ -609,7 +598,7 @@ fn file_row<'a>(path: &'a str, ext: &'a str, name: String, size: u64, state: Str
         _ => style::text::danger,
     });
     container(
-        row![tick, tile, text(name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill).wrapping(text::Wrapping::None), hint(format_bytes(size as f64)), verdict]
+        row![tick, tile, text(name).size(tokens::FS_UI).font(fonts::MEDIUM).style(style::text::strong).width(Length::Fill).wrapping(text::Wrapping::None), muted_compact(format_bytes(size as f64)), verdict]
             .spacing(tokens::S3)
             .align_y(Alignment::Center),
     )
@@ -665,15 +654,15 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .description("Signed by you when saved.")
                 .wide()
                 .close(&state.icons, close.clone())
-                .push(field("Name", modal::input("Category name", &d.name).on_input(|s| super::Msg::Add(Msg::Name(s))).on_submit(super::Msg::Add(Msg::SaveCategory))))
-                .push(column![label("Allowed types"), types, hint("None picked allows every type.")].spacing(tokens::S2))
-                .push(field("Default tags", modal::input("#stable #signed", &d.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
+                .push(form_field_compact("Name", modal::input("Category name", &d.name).on_input(|s| super::Msg::Add(Msg::Name(s))).on_submit(super::Msg::Add(Msg::SaveCategory))))
+                .push(column![overline_compact("Allowed types"), types, muted_compact("None picked allows every type.")].spacing(tokens::S2))
+                .push(form_field_compact("Default tags", modal::input("#stable #signed", &d.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
                 .push(visible_to(d))
-                .push(field(
+                .push(form_field_compact(
                     "Who can add",
                     select(WHO, Some(d.who), |w| super::Msg::Add(Msg::Who(w))),
                 ))
-                .push(column![label("Rules for downloading"), ratio, seed, hint("Rules are requests every app enforces for its own member. They hold among honest clients, not against a modified one.")].spacing(tokens::S2));
+                .push(column![overline_compact("Rules for downloading"), ratio, seed, muted_compact("Rules are requests every app enforces for its own member. They hold among honest clients, not against a modified one.")].spacing(tokens::S2));
             if let Some(e) = error {
                 dlg = dlg.push(e);
             }
@@ -686,7 +675,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 let mut item = column![file_row(&x.path, &x.ext, x.name.clone(), x.size, state_now.clone(), f.on.contains(&x.path))].spacing(4);
                 if state_now == "already_listed" && f.on.contains(&x.path) {
                     let by = f.checked.get(&x.path).and_then(|c| c.listed_by.clone()).unwrap_or_default();
-                    item = item.push(container(hint(format!("Already listed by {by} with the same fingerprint. You\u{2019}ll seed that listing instead of adding a second one, and your uploads still count for you."))).padding(iced::Padding { left: 76.0, ..Default::default() }));
+                    item = item.push(container(muted_compact(format!("Already listed by {by} with the same fingerprint. You\u{2019}ll seed that listing instead of adding a second one, and your uploads still count for you."))).padding(iced::Padding { left: 76.0, ..Default::default() }));
                 }
                 rows = rows.push(item);
             }
@@ -694,7 +683,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
             let chosen = all.iter().find(|t| t.id == f.category).cloned();
             let keep = row![
                 field_checkbox(f.keep_seeding).on_toggle(|on| super::Msg::Add(Msg::KeepSeeding(on))),
-                column![text("Keep seeding after one full copy has gone out").size(tokens::FS_UI).style(style::text::strong), hint("Off: stops once members have received one full copy from you.")],
+                column![text("Keep seeding after one full copy has gone out").size(tokens::FS_UI).style(style::text::strong), muted_compact("Off: stops once members have received one full copy from you.")],
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
@@ -703,11 +692,11 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .wide()
                 .close(&state.icons, close.clone())
                 .push(rows)
-                .push(field("Tags", modal::input("#stable #windows", &f.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
-                .push(field("Category", select(all, chosen, |t| super::Msg::Add(Msg::Category(t)))))
-                .push(field("Description", modal::input("", &f.description).on_input(|s| super::Msg::Add(Msg::Description(s)))))
+                .push(form_field_compact("Tags", modal::input("#stable #windows", &f.tags).on_input(|s| super::Msg::Add(Msg::Tags(s)))))
+                .push(form_field_compact("Category", select(all, chosen, |t| super::Msg::Add(Msg::Category(t)))))
+                .push(form_field_compact("Description", modal::input("", &f.description).on_input(|s| super::Msg::Add(Msg::Description(s)))))
                 .push(keep)
-                .push(hint("The listing is signed by you and shared with members only. Files go exactly as they are, photo details included, so their fingerprint matches."));
+                .push(muted_compact("The listing is signed by you and shared with members only. Files go exactly as they are, photo details included, so their fingerprint matches."));
             if let Some(e) = error {
                 dlg = dlg.push(e);
             }
@@ -719,7 +708,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                 .wide()
                 .close(&state.icons, close.clone());
             match &f.scan {
-                None if a.error.is_none() => dlg = dlg.push(hint("Looking through the folder\u{2026}")),
+                None if a.error.is_none() => dlg = dlg.push(muted_compact("Looking through the folder\u{2026}")),
                 None => {}
                 Some(scan) => {
                     let mut rows = column![].spacing(tokens::S1);
@@ -732,20 +721,20 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                         rows = rows.push(file_row(&x.path, &x.ext, name, x.size, f.state_of(&x.path, &x.flag), f.on.contains(&x.path)));
                     }
                     if scan.files.is_empty() {
-                        rows = rows.push(hint("No files to add in this folder."));
+                        rows = rows.push(muted_compact("No files to add in this folder."));
                     }
                     let all = view.map(targets).unwrap_or_default();
                     let chosen = all.iter().find(|t| t.id == f.category).cloned();
                     let pick = select(all, chosen, |t| super::Msg::Add(Msg::Category(t)));
                     let fields = row![
-                        container(field("Category", pick)).width(Length::FillPortion(1)),
-                        container(field("Tag", modal::input("", &f.tag).on_input(|s| super::Msg::Add(Msg::Tags(s))))).width(Length::FillPortion(1)),
+                        container(form_field_compact("Category", pick)).width(Length::FillPortion(1)),
+                        container(form_field_compact("Tag", modal::input("", &f.tag).on_input(|s| super::Msg::Add(Msg::Tags(s))))).width(Length::FillPortion(1)),
                     ]
                     .spacing(tokens::S3);
                     let how = column![
                         row![
                             kit_radio("List as one folder", false, Some(f.separate), |s| super::Msg::Add(Msg::Separate(s))).text_size(tokens::FS_UI),
-                            hint("Members see what is inside and download it whole."),
+                            muted_compact("Members see what is inside and download it whole."),
                         ]
                         .spacing(tokens::S2)
                         .align_y(Alignment::Center),
@@ -756,7 +745,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
                         .push(crate::ui::scroll(rows).height(Length::Shrink))
                         .push(fields)
                         .push(how)
-                        .push(hint("Every member can download these. Files go exactly as they are, photo details included. Keep the folder where it is, or they stop being seeded."));
+                        .push(muted_compact("Every member can download these. Files go exactly as they are, photo details included. Keep the folder where it is, or they stop being seeded."));
                 }
             }
             if let Some(e) = error {
@@ -772,7 +761,7 @@ pub fn layer<'a>(state: &'a State) -> Option<Layer<'a, super::Msg>> {
 /// "Visible to" (`data-visible-to`): every member, or only the members ticked here, the owner and admins.
 fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
     let pick = |label: &'static str, on: bool| kit_radio(label, on, Some(d.restricted), |r| super::Msg::Add(Msg::Restricted(r))).text_size(tokens::FS_UI);
-    let mut col = column![label("Visible to"), pick("Every member", false), pick("Only some members", true)].spacing(tokens::S2);
+    let mut col = column![overline_compact("Visible to"), pick("Every member", false), pick("Only some members", true)].spacing(tokens::S2);
     if d.restricted {
         let mut list = column![].spacing(4);
         for (root, name) in &d.members {
@@ -783,10 +772,10 @@ fn visible_to(d: &CategoryDraft) -> Element<'_, super::Msg> {
                     .on_toggle(move |_| super::Msg::Add(Msg::ToggleMember(root.clone()))),
             );
         }
-        list = list.push(hint("Owner and admins always see it. Its files have their own key; members who are not listed never get it, and seeders never hold the files."));
+        list = list.push(muted_compact("Owner and admins always see it. Its files have their own key; members who are not listed never get it, and seeders never hold the files."));
         col = col.push(container(list).padding(iced::Padding { left: tokens::S6, ..Default::default() }));
     }
-    col = col.push(hint("Fixed once the category is made."));
+    col = col.push(muted_compact("Fixed once the category is made."));
     col.into()
 }
 

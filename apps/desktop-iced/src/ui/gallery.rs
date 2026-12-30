@@ -298,6 +298,8 @@ impl Gallery {
             atoms::chip_button("zip", false, Msg::Noop),
             atoms::pill_tall("2 active", Pill::AccentTint),
             atoms::route_tag("3 sources", |p| p.success_text),
+            atoms::overline_compact("Direction"),
+            atoms::muted_compact("Peer to peer, no server"),
             atoms::file_type_tile("MP4", atoms::TileSize::Tall),
             atoms::file_type_tile("PDF", atoms::TileSize::Wide),
             container(atoms::select(vec!["Everyone".to_string(), "Admins".into()], Some("Everyone".to_string()), |_| Msg::Noop)).width(180),

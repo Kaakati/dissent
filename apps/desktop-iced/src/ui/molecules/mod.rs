@@ -31,7 +31,7 @@ pub use copy_field::copy_field;
 pub use count_tab::count_tab;
 pub use empty_state::empty_state;
 pub use error_strip::error_strip;
-pub use form_field::{form_field, Help};
+pub use form_field::{form_field, form_field_compact, Help};
 pub use labelled_rule::labelled_rule;
 pub use list_row::ListRow;
 pub use menu_row::{menu_header, menu_separator, Mark, MenuRow};

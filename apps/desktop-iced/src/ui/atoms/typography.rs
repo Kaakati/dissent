@@ -48,6 +48,17 @@ pub fn overline<'a>(t: &str) -> Text<'a> {
     text(t.to_uppercase()).size(FS_META).line_height(lh(16.0)).font(fonts::SEMIBOLD).style(style::text::muted)
 }
 
+/// [`overline`] on the font's own line height (1.3), for dense tables and forms (the files pages' column heads and
+/// field labels).
+pub fn overline_compact<'a>(t: &str) -> Text<'a> {
+    text(t.to_uppercase()).size(FS_META).font(fonts::SEMIBOLD).style(style::text::muted)
+}
+
+/// [`muted`] on the font's own line height (1.3) (the files pages' notes and hints).
+pub fn muted_compact<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
+    text(t).size(FS_SM).style(style::text::muted)
+}
+
 /// Code and keys: 11 px monospace.
 pub fn mono<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
     text(t).size(FS_META).font(fonts::MONO)

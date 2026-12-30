@@ -2,14 +2,13 @@
 //! pill on its left edge (the open place, or unread) and a count badge at its bottom-right corner. The shell fills it
 //! with Home, unread conversations, the servers and Add a Server.
 
-use iced::widget::{button, container, image, stack, Column, Space, Stack};
-use iced::{border, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Theme};
+use iced::widget::{button, container, image, Column, Space, Stack};
+use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Theme};
 
-use crate::ui::atoms::avatar::{hue_of, initials};
-use crate::ui::atoms::{pill, scroll, unread_mark, Pill};
+use crate::ui::atoms::{pill, scroll, unread_mark, Pill, ServerAvatar};
 use crate::ui::fonts;
 use crate::ui::icons::{Icon, Icons};
-use crate::ui::palette::{hue_color, Palette};
+use crate::ui::palette::Palette;
 use crate::ui::style;
 use crate::ui::tokens::{FS_UI, ICON_LG, RAIL_ITEM, RAIL_W, S1};
 
@@ -113,17 +112,7 @@ pub fn divider<'a, M: 'a>() -> Element<'a, M> {
 
 /// A server's tile: its initials on its hue (semibold 15 px), or its picture over them; `drop_here` rings it in the
 /// accent while another server is dragged over it.
-pub fn server_face<'a, M: 'a>(seed: &str, name: &str, picture: Option<&image::Handle>, drop_here: bool) -> Element<'a, M> {
-    let hue = hue_color(hue_of(seed));
-    let initials_face =
-        container(iced::widget::text(initials(name)).font(fonts::SEMIBOLD).size(15).line_height(1.0)).center(RAIL_ITEM).style(move |t| tile_style(Palette::of(t), hue));
-    let face: Element<'a, M> = match picture {
-        Some(h) => stack![initials_face, image(h.clone()).width(RAIL_ITEM).height(RAIL_ITEM).content_fit(ContentFit::Cover).border_radius(TILE_R)].into(),
-        None => initials_face.into(),
-    };
-    if drop_here {
-        container(face).style(|t: &Theme| container::Style { border: Border { color: Palette::of(t).accent, width: 2.0, radius: TILE_R.into() }, ..container::Style::default() }).into()
-    } else {
-        face
-    }
+pub fn server_face<'a, M: 'a>(seed: &'a str, name: &'a str, picture: Option<&image::Handle>, drop_here: bool) -> Element<'a, M> {
+    let face = ServerAvatar::new(seed, name).size(RAIL_ITEM, TILE_R, 15.0).initials(fonts::SEMIBOLD, true).picture(picture).over_initials();
+    if drop_here { face.outline(2.0, |p| p.accent) } else { face }.into()
 }
