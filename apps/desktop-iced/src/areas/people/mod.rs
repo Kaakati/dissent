@@ -9,6 +9,7 @@
 //! switcher is open, every server's text channels. Writes run off the UI thread and come back as [`Msg::Done`]; the
 //! contact list is read again after each. What other areas own goes out as an [`Out`]. See WIRING.md.
 
+mod dm_panel;
 mod friends;
 pub mod group;
 pub mod members;
@@ -33,6 +34,7 @@ use crate::store::{self, Route};
 use crate::ui::modal::{Confirm, Layer};
 use crate::ui::{ImageCache, Kit, Menu, MenuMsg, Outcome, Qr};
 
+pub use dm_panel::dm_panel_view;
 pub use friends::friends_view;
 pub use group::group_members_view;
 pub use profile::profile_card;
@@ -207,6 +209,9 @@ pub struct State {
     pub hovered: Option<String>,
     /// The open profile card: the person and the server it was opened in.
     pub card: Option<Card>,
+    /// The person whose DM profile panel shows in the right column (the app sets it from the route and the chat
+    /// header's panel toggle); their profile is read like the card's.
+    pub panel: Option<String>,
 }
 
 impl Default for State {
@@ -230,6 +235,7 @@ impl Default for State {
             switcher: None,
             hovered: None,
             card: None,
+            panel: None,
         }
     }
 }
@@ -319,7 +325,8 @@ impl State {
             (_, Some(card)) => Some(card.user.clone()),
             _ => None,
         };
-        if let Some(user) = wanted {
+        let panel = self.panel.clone().filter(|p| wanted.as_ref() != Some(p));
+        for user in wanted.into_iter().chain(panel) {
             let q = self.profiles.touch(user.clone(), Query::default);
             if q.needs_fetch() {
                 let id = user.clone();
@@ -769,7 +776,11 @@ impl State {
         if let Some(c) = self.contacts.value() {
             out.extend(c.contacts.iter().chain(&c.incoming).chain(&c.outgoing).chain(&c.blocked).filter_map(|p| p.avatar.clone()));
         }
-        if let Some(Dialog::Profile { user, .. }) = &self.dialog {
+        let dialog = match &self.dialog {
+            Some(Dialog::Profile { user, .. }) => Some(user),
+            _ => None,
+        };
+        for user in dialog.into_iter().chain(self.panel.as_ref()) {
             if let Some(p) = self.profile(user) {
                 out.extend(p.avatar.clone());
                 out.extend(p.mutual_friends.iter().filter_map(|f| f.avatar.clone()));
@@ -785,7 +796,7 @@ impl State {
             _ => None,
         };
         let card = self.card.as_ref().map(|c| &c.user);
-        dialog.into_iter().chain(card).filter_map(|u| self.profile(u)).filter_map(|v| look::ProfileLook::of_user(v).picture().map(str::to_string)).collect()
+        dialog.into_iter().chain(card).chain(self.panel.as_ref()).filter_map(|u| self.profile(u)).filter_map(|v| look::ProfileLook::of_user(v).picture().map(str::to_string)).collect()
     }
 
     /// Ctrl+K, and the switcher's keys while it is open.

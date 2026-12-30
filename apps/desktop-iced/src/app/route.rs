@@ -50,6 +50,7 @@ impl App {
             self.update(Message::Chat(chat::Msg::Open(target))),
             self.update(Message::Files(files::Msg::Show(None))),
             self.update(Message::Calls(calls::Msg::Navigated)),
+            self.sync_dm_panel(),
             self.badge(),
         ])
     }

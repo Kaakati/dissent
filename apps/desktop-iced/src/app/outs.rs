@@ -33,7 +33,7 @@ impl App {
             chat::Out::JoinInvite(link) => self.update(Message::Dialogs(dialogs::Msg::DeepLink(link))),
             chat::Out::ToggleMembers => {
                 self.members_open = !self.members_open;
-                Task::none()
+                self.sync_dm_panel()
             }
             // The header shows the button only while a found update is held, so this installs that one.
             chat::Out::ViewUpdate => match self.settings.updates.found.clone() {
@@ -51,6 +51,20 @@ impl App {
                 self.update(Message::People(people::Msg::ShowProfile { user, community }))
             }
         }
+    }
+
+    /// Points the people area's DM profile panel at the open conversation's person while the panel is on, and reads
+    /// their profile when it changes.
+    pub(super) fn sync_dm_panel(&mut self) -> Task<Message> {
+        let peer = match &self.store.route {
+            Route::Dm { peer } if self.members_open => Some(peer.clone()),
+            _ => None,
+        };
+        if self.people.panel == peer {
+            return Task::none();
+        }
+        self.people.panel = peer;
+        with_cx!(self, cx => self.people.flush(&cx).map(Message::People))
     }
 
     pub(super) fn people_out(&mut self, out: people::Out) -> Task<Message> {

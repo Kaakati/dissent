@@ -83,7 +83,7 @@ impl App {
         match &self.store.route {
             Route::Home => people::view(&self.people, look).map(Message::People),
             _ => {
-                let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. }).then_some(self.members_open);
+                let members = matches!(self.store.route, Route::Server { .. } | Route::Group { .. } | Route::Dm { .. }).then_some(self.members_open);
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
                 let in_call = matches!(self.store.route, Route::Dm { .. } | Route::Group { .. })
                     && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
@@ -121,7 +121,9 @@ impl App {
                 let conv = look.conversations.iter().find(|c| c.kind == "group" && c.id == *id)?;
                 Some(people::group_members_view(&self.people, look, conv).map(Message::People))
             }
-            Route::Home | Route::Dm { .. } => None,
+            // The person's profile panel (dm-panel.tsx), read from the people area.
+            Route::Dm { peer } => Some(people::dm_panel_view(&self.people, look, peer).map(Message::People)),
+            Route::Home => None,
         }
     }
 }
