@@ -4,7 +4,8 @@
 //!    organism or template and neither crate; organisms use no template. No level of `ui/` uses `areas`, `views` or
 //!    `app`.
 //! 2. Raw widgets: files under `areas/` and `views/` build no styled iced widget themselves (`button(`,
-//!    `text_input(`, `.style(|`, a literal `Border {` ...): they use atoms and molecules.
+//!    `text_input(`, `.style(|`, a literal `Border {` ...): they use atoms and molecules. A call through the kit
+//!    (`atoms::checkbox(`, or a bare `checkbox(` imported from `crate::ui::atoms`) is not counted.
 //! 3. Colours: no literal colour (`Color::from_rgb*`, `Color { .. }`, `Color::WHITE`/`BLACK`) outside
 //!    `ui/palette.rs` and `ui/tokens.rs`.
 //!
@@ -14,7 +15,7 @@
 //! list can only shrink. Lines below a file's first `#[cfg(test)]`, comment lines, and `tests.rs`/`shots.rs` files are
 //! not counted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn src() -> PathBuf {
@@ -72,19 +73,96 @@ fn is_test_file(path: &str) -> bool {
 /// How often `pattern` occurs in `line` where it does not continue an identifier or call a method (`button(` but not
 /// `icon_button(` or `.radio(`) and is not a return type (`-> Style {`, `-> Color {`).
 fn hits(line: &str, pattern: &str) -> usize {
+    hits_in(line, pattern, &BTreeSet::new())
+}
+
+/// [`hits`], not counting a call that goes through the kit: `atoms::checkbox(`, or a bare `checkbox(` in a file whose
+/// `checkbox` is imported from `crate::ui::atoms` (`kit`, from [`kit_names`]).
+fn hits_in(line: &str, pattern: &str, kit: &BTreeSet<String>) -> usize {
+    let name = pattern.strip_suffix('(').filter(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_'));
     let starts_ident = pattern.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
     let call = pattern.ends_with('(');
     line.match_indices(pattern)
         .filter(|(i, _)| {
             let before = &line[..*i];
             let path_start = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == ':');
-            (!starts_ident || !before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || (call && c == '.'))) && !path_start.trim_end().ends_with("->")
+            let through_kit = name.is_some_and(|n| before.ends_with("atoms::") || (!before.ends_with(':') && kit.contains(n)));
+            (!starts_ident || !before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || (call && c == '.')))
+                && !path_start.trim_end().ends_with("->")
+                && !through_kit
         })
         .count()
 }
 
+/// The names a file imports from the kit's atoms: `use crate::ui::atoms::{checkbox, slider};`, `use
+/// crate::ui::atoms::checkbox;`, also nested (`use crate::ui::{atoms::{checkbox}, ..}`). Renamed imports (`x as y`)
+/// are left out: the new name is not a raw widget's.
+fn kit_names(text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let code: Vec<&str> = code(text);
+    let mut i = 0;
+    while i < code.len() {
+        let line = code[i].trim_start();
+        if !(line.starts_with("use ") || line.starts_with("pub use ")) {
+            i += 1;
+            continue;
+        }
+        let mut stmt = String::new();
+        while i < code.len() {
+            stmt.push_str(code[i]);
+            stmt.push(' ');
+            i += 1;
+            if stmt.trim_end().ends_with(';') {
+                break;
+            }
+        }
+        for (at, _) in stmt.match_indices("atoms::") {
+            if !stmt[..at].contains("ui::") {
+                continue;
+            }
+            let rest = &stmt[at + "atoms::".len()..];
+            let list = match rest.strip_prefix('{') {
+                Some(inner) => {
+                    let mut depth = 1;
+                    let end = inner.char_indices().find(|(_, c)| {
+                        match c {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
+                        }
+                        depth == 0
+                    });
+                    inner[..end.map_or(inner.len(), |(e, _)| e)].to_string()
+                }
+                None => rest.split(';').next().unwrap_or("").to_string(),
+            };
+            // Top-level items only: `avatar::{X}` and `x as y` are skipped.
+            let mut depth = 0;
+            let mut item = String::new();
+            for c in list.chars().chain([',']) {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        let t = item.trim();
+                        if !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                            names.insert(t.to_string());
+                        }
+                        item.clear();
+                        continue;
+                    }
+                    _ => {}
+                }
+                item.push(c);
+            }
+        }
+    }
+    names
+}
+
 fn count(text: &str, patterns: &[&str]) -> usize {
-    code(text).into_iter().map(|l| patterns.iter().map(|p| hits(l, p)).sum::<usize>()).sum()
+    let kit = kit_names(text);
+    code(text).into_iter().map(|l| patterns.iter().map(|p| hits_in(l, p, &kit)).sum::<usize>()).sum()
 }
 
 /// Raw iced widgets and inline styles a page builds itself instead of using an atom or molecule.
@@ -252,6 +330,12 @@ fn the_counter_skips_identifiers_comments_and_tests() {
     assert_eq!(hits("fn s(t: &Theme) -> container::Style {", "Style {"), 0);
     assert_eq!(count("// button(\nbutton(\n#[cfg(test)]\nmod tests {\nbutton(\n", &["button("]), 1);
     assert_eq!(count("#[cfg(test)]\nmod shots;\nbutton(\n", &["button("]), 1);
+    // A call through the kit is not raw: qualified, or bare when the file imports the name from the atoms.
+    assert_eq!(hits("atoms::checkbox(x); crate::ui::atoms::slider(y)", "checkbox("), 0);
+    assert_eq!(hits("crate::ui::atoms::slider(y)", "slider("), 0);
+    assert_eq!(count("use crate::ui::atoms::{btn, checkbox, slider as s};\ncheckbox(a);\nslider(b);\n", &["checkbox(", "slider("]), 1);
+    assert_eq!(count("use crate::ui::{atoms::{self, checkbox}, tokens};\ncheckbox(a);\n", &["checkbox("]), 0);
+    assert_eq!(count("use iced::widget::checkbox;\ncheckbox(a);\niced::widget::checkbox(b);\n", &["checkbox("]), 2);
     assert_eq!(group("areas/chat/view.rs"), "areas-chat");
     assert_eq!(group("views/parts.rs"), "views");
     assert_eq!(group("desktop.rs"), "root");

@@ -6,7 +6,7 @@ use iced::widget::text::{LineHeight, Text};
 
 use crate::ui::fonts;
 use crate::ui::style;
-use crate::ui::tokens::{FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI};
+use crate::ui::tokens::{FS_BODY, FS_HEAD, FS_META, FS_SM, FS_TITLE, FS_UI};
 
 /// A fixed line height of `px` logical pixels (the `--lh-*` tokens).
 pub fn lh(px: f32) -> LineHeight {
@@ -31,6 +31,16 @@ pub fn body<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
 /// Secondary text: 13 px on 19, muted (descriptions, hints under a control).
 pub fn muted<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
     text(t).size(FS_SM).line_height(lh(19.0)).style(style::text::muted)
+}
+
+/// Large text: 16 px on 22, strong (the update dialog's paragraphs).
+pub fn body_lg<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
+    text(t).size(FS_BODY).line_height(lh(22.0)).style(style::text::strong)
+}
+
+/// [`body_lg`], muted.
+pub fn muted_lg<'a>(t: impl text::IntoFragment<'a>) -> Text<'a> {
+    text(t).size(FS_BODY).line_height(lh(22.0)).style(style::text::muted)
 }
 
 /// A small-caps label: the text upper-cased, 11 px semibold on 16, muted (field labels, section titles).

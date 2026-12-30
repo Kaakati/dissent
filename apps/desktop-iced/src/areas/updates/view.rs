@@ -4,14 +4,14 @@
 //! which opens the release page.
 
 use dissent_app::updates::UpdateInfo;
-use iced::widget::{text, Column};
+use iced::widget::Column;
 use iced::{Element, Length};
 
 use super::{Msg, Phase, State};
-use crate::ui::atoms::{btn, btn_icon, lh, progress_lg, ButtonKind as B};
+use crate::ui::atoms::{body_lg, btn, btn_icon, muted_lg, progress_lg, ButtonKind as B};
 use crate::ui::molecules::bullet_list;
 use crate::ui::organisms::{dialog, Layer};
-use crate::ui::{fonts, style, tokens, Icon, Kit};
+use crate::ui::{fonts, tokens, Icon, Kit};
 
 /// A block of the release notes, as the web UI's `ReleaseNotes` reads Markdown: "## …" lines are dropped (the dialog
 /// names the version), deeper headings become small headings, "- ", "* " and "• " lines become a bullet list, and
@@ -53,24 +53,14 @@ pub fn notes(text: &str) -> Vec<Block> {
     blocks
 }
 
-/// The dialog's text: 16 px on 22, strong.
-fn body<'a>(t: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(t).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong)
-}
-
-/// The same, muted.
-fn muted<'a>(t: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(t).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::muted)
-}
-
 fn release_notes<'a>(info: &'a UpdateInfo) -> Element<'a, Msg> {
-    let Some(text_) = info.notes.as_deref().filter(|n| !n.trim().is_empty()) else { return muted("No release notes.").into() };
+    let Some(text_) = info.notes.as_deref().filter(|n| !n.trim().is_empty()) else { return muted_lg("No release notes.").into() };
     let mut col = Column::new().spacing(tokens::S2);
     for block in notes(text_) {
         col = col.push(match block {
-            Block::Heading(h) => Element::from(body(h).font(fonts::SEMIBOLD)),
-            Block::Line(l) => body(l).into(),
-            Block::List(items) => bullet_list(items.into_iter().map(|item| body(item).width(Length::Fill).into()).collect(), 22.0),
+            Block::Heading(h) => Element::from(body_lg(h).font(fonts::SEMIBOLD)),
+            Block::Line(l) => body_lg(l).into(),
+            Block::List(items) => bullet_list(items.into_iter().map(|item| body_lg(item).width(Length::Fill).into()).collect(), 22.0),
         });
     }
     col.into()
@@ -85,15 +75,15 @@ impl State {
         let mut d = dialog("Update available").width(1040.0).close(&kit.icons, Msg::Later);
         if portable {
             d = d
-                .push(body("A new version is available. Download the portable build."))
-                .push(muted(format!("Version {} is available. You have {}.", info.version, info.current_version)))
+                .push(body_lg("A new version is available. Download the portable build."))
+                .push(muted_lg(format!("Version {} is available. You have {}.", info.version, info.current_version)))
                 .push(release_notes(info))
                 .action(btn("Later", Some(Msg::Later), B::Outline))
                 .action(btn_icon(&kit.icons, Icon::Download, "Download the portable build", Some(Msg::ReleasePage), B::Primary));
         } else {
-            d = d.push(body(format!("Version {} is available. You have {}.", info.version, info.current_version)));
+            d = d.push(body_lg(format!("Version {} is available. You have {}.", info.version, info.current_version)));
             if let Some(date) = &info.date {
-                d = d.push(muted(format!("Released {date}")));
+                d = d.push(muted_lg(format!("Released {date}")));
             }
             d = d.push(release_notes(info));
             if let Phase::Downloading { done, total } = &self.phase {
@@ -101,7 +91,7 @@ impl State {
                 d = d.push(progress_lg(share));
             }
             if let Some(status) = self.dialog_status() {
-                d = d.push(muted(status));
+                d = d.push(muted_lg(status));
             }
             d = d
                 .action(btn("Later", (!busy).then_some(Msg::Later), B::Outline))

@@ -6,7 +6,7 @@ use iced::widget::{button, column, container, row, text, Column};
 use iced::{Alignment, Element, Font, Length};
 
 use super::{Approve, Dialog, Msg, Recover};
-use crate::ui::atoms::{btn, btn_icon, field_checkbox, input, lh, progress, tag, Avatar, AvatarSize, ButtonKind as B, Pill, TagSize};
+use crate::ui::atoms::{body_lg, btn, btn_icon, field_checkbox, input, lh, progress, tag, Avatar, AvatarSize, ButtonKind as B, Pill, TagSize};
 use crate::ui::molecules::{callout, copy_field, CalloutKind};
 use crate::ui::organisms::{dialog as modal_dialog, Dialog as ModalDialog};
 use crate::ui::{fonts, style, tokens, Icon, Kit};
@@ -90,7 +90,7 @@ fn guardian_row<'a>(g: &'a RecoveryGuardian, kit: &'a Kit) -> Element<'a, Msg> {
     row![
         Avatar::new(&g.root_id, g.display_name.as_deref().unwrap_or("Guardian")).size(AvatarSize::Sm),
         column![
-            text(name.clone()).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong),
+            body_lg(name.clone()),
             text(format!("·{}", g.suffix)).size(tokens::FS_META).line_height(lh(16.0)).font(fonts::MONO).style(style::text::muted)
         ]
         .width(Length::Fill),
@@ -173,7 +173,7 @@ fn approve<'a>(a: &'a Approve, kit: &'a Kit) -> Element<'a, Msg> {
     if let Some((approved, view)) = &a.result {
         let said = if *approved { format!("You approved {name}'s new key.") } else { format!("You declined {name}'s request.") };
         let note = if view.delivered { "Their new device has your answer.".to_string() } else { view.note.clone().unwrap_or_else(|| "Their new device could not be reached.".into()) };
-        let mut d = d.push(text(said).size(tokens::FS_BODY).line_height(lh(22.0)).style(style::text::strong)).push(ui_text(note).style(style::text::muted));
+        let mut d = d.push(body_lg(said)).push(ui_text(note).style(style::text::muted));
         if !view.delivered {
             if let Some(link) = &view.approval_link {
                 d = d.push(mono_input(kit, link, "Approval link"));
@@ -185,7 +185,7 @@ fn approve<'a>(a: &'a Approve, kit: &'a Kit) -> Element<'a, Msg> {
         row![
             Avatar::new(&request.old_root, request.old_name.as_deref().unwrap_or(&request.old_suffix)).size(AvatarSize::Md),
             column![
-                text(name.clone()).size(tokens::FS_BODY).line_height(lh(22.0)).font(fonts::SEMIBOLD).style(style::text::strong),
+                body_lg(name.clone()).font(fonts::SEMIBOLD),
                 text(format!("·{} → new key ·{}", request.old_suffix, request.new_suffix)).size(tokens::FS_META).line_height(lh(16.0)).font(fonts::MONO).style(style::text::muted),
             ]
             .width(Length::Fill),
@@ -209,18 +209,7 @@ fn approve<'a>(a: &'a Approve, kit: &'a Kit) -> Element<'a, Msg> {
         None => d = d.push(ui_text("This device does not hold their guardian list. Your approval counts only if they named you.").style(style::text::muted)),
     }
     d = d.push(
-        container(
-            row![
-                container(kit.icons.themed(Icon::ShieldAlert, 16.0, |p| p.accent_text)).padding(iced::Padding { top: 2.0, ..iced::Padding::ZERO }),
-                ui_text(format!("Call {name} or meet them. Someone who took over their account, or their messages, could send you this link. Approve only when you have heard from them yourself."))
-                    .style(style::text::body)
-                    .width(Length::Fill),
-            ]
-            .spacing(tokens::S3),
-        )
-        .padding([tokens::S3, tokens::S4])
-        .width(Length::Fill)
-        .style(style::container::card),
+        callout(&kit.icons, CalloutKind::Safety, format!("Call {name} or meet them. Someone who took over their account, or their messages, could send you this link. Approve only when you have heard from them yourself.")),
     );
     d = d.push(
         column![

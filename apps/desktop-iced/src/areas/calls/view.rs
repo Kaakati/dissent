@@ -12,7 +12,7 @@ use super::share::{self, Tab};
 use super::{Board, Msg, Place, State, Toggle, TOR_CALL_NOTE, TOR_NO_VIDEO};
 use crate::areas::Cx;
 use crate::ui::atoms::avatar::hue_of;
-use crate::ui::atoms::{self, button_with, checkbox as kit_checkbox, live_badge, overlay_button, round_button, select, separator, slider as kit_slider, tag, tip, Badge, ButtonKind, Pill, Round, TagSize, TipPosition};
+use crate::ui::atoms::{self, btn, button_with, checkbox, live_badge, overlay_button, round_button, select, separator, slider, tag, tip, Badge, ButtonKind, Pill, Round, TagSize, TipPosition};
 use crate::ui::molecules::search_field;
 use crate::ui::organisms::{header_bar, Layer};
 use crate::ui::templates::Pane;
@@ -483,7 +483,7 @@ impl State {
                     let mute = button_with(kit.icons.view(if volume > 0 { Icon::Volume2 } else { Icon::VolumeX }, 16.0, ON_MEDIA), ButtonKind::Bare)
                         .padding(8)
                         .on_press(Msg::ToggleStreamMute(root.clone()));
-                    tools = tools.push(badge(row![tip(mute, if volume > 0 { "Mute the stream" } else { "Unmute the stream" }, TipPosition::Bottom), kit_slider(0..=200u32, volume, move |v| Msg::ScreenVolume(r.clone(), v)).step(5u32).width(80)].align_y(Alignment::Center)));
+                    tools = tools.push(badge(row![tip(mute, if volume > 0 { "Mute the stream" } else { "Unmute the stream" }, TipPosition::Bottom), slider(0..=200u32, volume, move |v| Msg::ScreenVolume(r.clone(), v)).step(5u32).width(80)].align_y(Alignment::Center)));
                 }
                 if !mine && !popped {
                     tools = tools.push(stage_button(kit, Icon::ExternalLink, "Open in its own window", Msg::PopOut(root.clone())));
@@ -689,7 +689,7 @@ impl State {
             .padding(iced::Padding { top: tokens::S4, ..Default::default() }),
         );
         body = body.push(
-            kit_checkbox(self.start_muted).label("Start with my microphone muted").size(18).text_size(tokens::FS_META).on_toggle(Msg::StartMuted),
+            checkbox(self.start_muted).label("Start with my microphone muted").size(18).text_size(tokens::FS_META).on_toggle(Msg::StartMuted),
         );
         container(body)
             .width(540)
@@ -736,8 +736,8 @@ impl State {
             }
             dialog = dialog.push(scrollable(grid).height(320));
             dialog = dialog.action(match &d.source {
-                Some(_) => button_with(text("Back"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(false)),
-                None => button_with(text("Cancel"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::CloseShare),
+                Some(_) => btn("Back", Some(Msg::ShareChoose(false)), ButtonKind::Outline),
+                None => btn("Cancel", Some(Msg::CloseShare), ButtonKind::Outline),
             });
             return dialog.into();
         }
@@ -753,7 +753,7 @@ impl State {
             (None, Some(false)) => "Not available on this system. People hear your microphone only.".into(),
             _ => "What other apps play. The call\u{2019}s own voices are left out.".into(),
         };
-        let mut sound = kit_checkbox(d.sound).label("Share your computer\u{2019}s sound");
+        let mut sound = checkbox(d.sound).label("Share your computer\u{2019}s sound");
         if d.sound_available != Some(false) {
             sound = sound.on_toggle(Msg::ShareSound);
         }
@@ -781,16 +781,16 @@ impl State {
             select(presets, Some(s.preset().to_owned()), Msg::SharePreset),
             row![segments("RESOLUTION", &share::HEIGHTS, s.height, Msg::ShareHeight), segments("FRAME RATE", &share::RATES, s.fps, Msg::ShareFps)].spacing(tokens::S3),
             row![section_title("BITRATE"), Space::new().width(Length::Fill), text(s.bitrate_label()).size(tokens::FS_META).style(style::text::muted)],
-            kit_slider(share::BITRATE_MIN..=share::BITRATE_MAX, s.kbps, Msg::ShareKbps).step(share::BITRATE_STEP),
+            slider(share::BITRATE_MIN..=share::BITRATE_MAX, s.kbps, Msg::ShareKbps).step(share::BITRATE_STEP),
             text("A slow connection lowers the frame rate first, so text stays sharp. Your computer may not reach 60 fps at high resolutions.").size(tokens::FS_META).style(style::text::muted),
         ]
         .spacing(tokens::S3);
         dialog = dialog.push(column![section_title("STREAM QUALITY"), container(quality).padding(tokens::S3).style(style::container::card)].spacing(tokens::S1));
         if d.live {
-            dialog = dialog.action(button_with(text("Done"), ButtonKind::Primary).padding([10.0, tokens::S5]).on_press(Msg::CloseShare));
+            dialog = dialog.action(btn("Done", Some(Msg::CloseShare), ButtonKind::Primary));
         } else {
-            dialog = dialog.action(button_with(text("Back"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(true)));
-            dialog = dialog.action(button_with(text("Go Live"), ButtonKind::Primary).padding([10.0, tokens::S5]).on_press_maybe(d.source.is_some().then_some(Msg::GoLive)));
+            dialog = dialog.action(btn("Back", Some(Msg::ShareChoose(true)), ButtonKind::Outline));
+            dialog = dialog.action(btn("Go Live", d.source.is_some().then_some(Msg::GoLive), ButtonKind::Primary));
         }
         dialog.into()
     }
