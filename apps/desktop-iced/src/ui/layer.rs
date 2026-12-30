@@ -1,9 +1,10 @@
 //! Two wrappers that make a modal modal.
 //!
 //! - [`Inert`]: content that is drawn but takes no input. Under an open dialog the app is inert: it gets no events, it
-//!   is skipped by focus operations (so Tab never lands behind the dialog), it shows no overlays, and any text field
-//!   that had focus loses it. The wrapper stays in the tree whether inert or not, so the content's widget state
-//!   (scroll positions, drafts' cursors) survives a dialog opening and closing.
+//!   is skipped by every operation but scrolling (so Tab never lands behind the dialog, while a list there still
+//!   scrolls when told to), it shows no overlays, and any text field that had focus loses it. The wrapper stays in the
+//!   tree whether inert or not, so the content's widget state (scroll positions, drafts' cursors) survives a dialog
+//!   opening and closing; the app's overlay host keeps it there with no dialog open too.
 //! - [`Trap`]: a dialog layer. Escape asks to close it; Tab and Shift+Tab move focus among its own fields only.
 
 use iced::advanced::layout::{self, Layout};
@@ -29,6 +30,21 @@ pub(crate) fn run<M, T: Send + 'static>(
             Outcome::Some(value) => return Some(value),
             Outcome::None => return None,
         }
+    }
+}
+
+/// An operation run over inert content: only scrolling reaches it, so a list under a dialog still scrolls when told
+/// to. Every other kind skips it: focus and text input (Tab never lands behind a dialog, no field there gains focus),
+/// and text, ids and custom state (the app below stays out of reach of selectors).
+struct ScrollOnly<'o>(&'o mut dyn Operation);
+
+impl Operation for ScrollOnly<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.0.traverse(&mut |op| operate(&mut ScrollOnly(op)));
+    }
+
+    fn scrollable(&mut self, id: Option<&iced::widget::Id>, bounds: Rectangle, content: Rectangle, translation: Vector, state: &mut dyn operation::Scrollable) {
+        self.0.scrollable(id, bounds, content, translation, state);
     }
 }
 
@@ -91,7 +107,9 @@ impl<M> Widget<M, Theme, Renderer> for Inert<'_, M> {
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        if !self.inert {
+        if self.inert {
+            self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, &mut ScrollOnly(operation));
+        } else {
             self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
         }
     }

@@ -69,11 +69,9 @@ impl App {
         layers.extend(self.recovery.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Recovery)));
         // The ringing dialog comes last among them, so it is on top.
         layers.extend(self.calls.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Calls)));
-        if layers.is_empty() {
-            base
-        } else {
-            modal::host(base, layers)
-        }
+        // Always in the host, dialogs or none, so the app keeps its place in the widget tree and its widget state
+        // (scroll positions, cursors) when a dialog opens or closes.
+        modal::host(base, layers)
     }
 
     /// The open place's pane before the calls area wraps it: a files page, the Friends page at Home, or the chat.

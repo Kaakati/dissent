@@ -261,6 +261,22 @@ async fn opening_a_chat_after_scrolling_up_in_another_lands_on_its_newest_messag
     let dm = win.list_from_bottom(&app).expect("the DM's list");
     assert!(dm < 2.0, "the DM opens on its newest message: {dm} px from the bottom");
 
+    // Scrolled up, a dialog opens over the app and closes: the list keeps its place.
+    for _ in 0..12 {
+        win.frame(&app, OVER_LIST, &[wheel(10.0)]);
+        win.settle(&mut app, &mut rx, OVER_LIST).await;
+    }
+    let before = win.list_from_bottom(&app).expect("the DM's list");
+    assert!(before > 1000.0, "scrolled up: {before} px");
+    let id = app.chat.timeline().and_then(|t| t.items.last()).map(|m| m.id.clone()).expect("a message");
+    win.update(&mut app, Message::Chat(super::Msg::AskDelete(id)));
+    win.settle(&mut app, &mut rx, OVER_LIST).await;
+    assert!(app.chat.dialog().is_some(), "the delete confirm is open");
+    assert_eq!(win.list_from_bottom(&app), Some(before), "the list keeps its place under the dialog");
+    win.update(&mut app, Message::Chat(super::Msg::Dismiss));
+    win.settle(&mut app, &mut rx, OVER_LIST).await;
+    assert_eq!(win.list_from_bottom(&app), Some(before), "and after the dialog closed");
+
     engine.shutdown().await.expect("shutdown");
 }
 

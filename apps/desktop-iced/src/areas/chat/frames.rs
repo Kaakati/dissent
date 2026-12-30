@@ -112,22 +112,30 @@ fn land_newest(s: &mut State, p: Vec<Item>) {
     tl.land_newest(g, p, true);
 }
 
+/// The list in the app's overlay host, as the app draws it, with a dialog over it when `dialog`.
+fn hosted<'a>(state: &'a State, kit: &'a Kit, dialog: bool) -> iced::Element<'a, Msg> {
+    let layers = if dialog { vec![crate::ui::modal::Layer::new(iced::widget::text("A dialog"), Some(Msg::Dismiss))] } else { Vec::new() };
+    crate::ui::modal::host(super::view::timeline_for_tests(state, kit), layers)
+}
+
 struct Frames {
     renderer: iced::Renderer,
     cache: user_interface::Cache,
     size: Size,
     kit: Kit,
+    /// A dialog over the list, as the app's overlay host draws one.
+    dialog: bool,
 }
 
 impl Frames {
     fn new() -> Self {
         let renderer = iced::futures::executor::block_on(iced::Renderer::new(crate::ui::fonts::SANS, iced::Pixels(16.0), None)).expect("headless renderer");
-        Self { renderer, cache: user_interface::Cache::default(), size: Size::new(1000.0, 800.0), kit: Kit::default() }
+        Self { renderer, cache: user_interface::Cache::default(), size: Size::new(1000.0, 800.0), kit: Kit::default(), dialog: false }
     }
 
     /// One frame: build on the last frame's tree, feed `events`, draw. Returns the list's scroll messages.
     fn frame(&mut self, state: &State, events: &[Event]) -> Vec<Msg> {
-        let element = super::view::timeline_for_tests(state, &self.kit);
+        let element = hosted(state, &self.kit, self.dialog);
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(element, self.size, cache, &mut self.renderer);
         let cursor = mouse::Cursor::Available(Point::new(500.0, 400.0));
@@ -202,7 +210,7 @@ impl Frames {
     }
 
     fn operate(&mut self, state: &State, op: &mut dyn iced::advanced::widget::Operation) {
-        let element = super::view::timeline_for_tests(state, &self.kit);
+        let element = hosted(state, &self.kit, self.dialog);
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(element, self.size, cache, &mut self.renderer);
         ui.operate(&self.renderer, op);
@@ -343,4 +351,37 @@ fn late_growing_rows_and_an_unsized_window_keep_the_newest_message_in_view() {
         }
         at_newest(&mut frames, &state, &format!("round {round}: the last rows grew"));
     }
+}
+
+/// A dialog opening and closing over a scrolled-up chat leaves the list where it was, and the list goes to its newest
+/// message when told to under a dialog: the app stays in the same place of the widget tree, and the dialog's inert
+/// backdrop turns away focus, not scrolling.
+#[test]
+fn a_dialog_over_the_chat_keeps_its_scroll_and_lets_it_scroll() {
+    let mut state = opened(page(1000..1000 + MSG_LIMIT));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    land_older(&mut state, page(1000 - MSG_LIMIT..1000));
+    frames.frame(&state, &[]);
+    let up = scroll_up(&mut frames, &state);
+    assert!(up > 1000.0, "scrolled well up: {up} px");
+
+    frames.dialog = true;
+    frames.frame(&state, &[]);
+    assert_eq!(frames.above_newest(&state), Some(up), "a dialog opening keeps the list's place");
+    frames.frame(&state, &[wheel(10.0)]);
+    assert_eq!(frames.above_newest(&state), Some(up), "the wheel does not reach the list under a dialog");
+    frames.dialog = false;
+    frames.frame(&state, &[]);
+    assert_eq!(frames.above_newest(&state), Some(up), "the dialog closing keeps it too");
+
+    frames.dialog = true;
+    frames.frame(&state, &[]);
+    let task = state.to_newest();
+    frames.run(&state, task);
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "told to go to the newest message under a dialog");
+    frames.dialog = false;
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "after the dialog closed");
 }
