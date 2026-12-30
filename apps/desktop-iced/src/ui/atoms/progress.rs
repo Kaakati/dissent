@@ -9,3 +9,8 @@ use crate::ui::style;
 pub fn progress<'a, M: 'a>(value: f32) -> Element<'a, M> {
     progress_bar(0.0..=1.0, value.clamp(0.0, 1.0)).girth(6).style(style::progress::default).into()
 }
+
+/// The download bar: 8 px, rail track, accent fill, 4 px corners. `value` is 0 to 1 (clamped).
+pub fn progress_lg<'a, M: 'a>(value: f32) -> Element<'a, M> {
+    progress_bar(0.0..=1.0, value.clamp(0.0, 1.0)).girth(8).style(style::progress::large).into()
+}

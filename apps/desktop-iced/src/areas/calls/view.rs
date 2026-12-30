@@ -3,20 +3,21 @@
 //! (`stream-window.tsx`), the call bar and the sidebar's voice rows.
 
 use dissent_core::{CallScope, CallView, ParticipantView, VoiceChannelView};
-use iced::widget::{
-    button, checkbox, column, container, image, mouse_area, pick_list, rich_text, row, scrollable, sensor, slider, span, stack, text, Space,
-};
-use iced::{border, Alignment, Background, Border, Color, Element, Length, Size, Theme};
+use iced::widget::{column, container, image, mouse_area, rich_text, row, scrollable, sensor, span, stack, text, Space};
+use iced::{Alignment, Element, Length, Size, Theme};
 
 use super::layout::{self, Arrangement, Main, Strip};
 use super::ringing::QUICK_REPLIES;
 use super::share::{self, Tab};
 use super::{Board, Msg, Place, State, Toggle, TOR_CALL_NOTE, TOR_NO_VIDEO};
 use crate::areas::Cx;
-use crate::ui::avatar::{hue_of, oklch};
-use crate::ui::modal::Layer;
-use crate::ui::popover::{tip, TipPosition};
-use crate::ui::{fonts, style, tokens, Avatar, AvatarSize, Icon, Kit, Palette};
+use crate::ui::atoms::avatar::hue_of;
+use crate::ui::atoms::{self, button_with, checkbox as kit_checkbox, live_badge, overlay_button, round_button, select, separator, slider as kit_slider, tag, tip, Badge, ButtonKind, Pill, Round, TagSize, TipPosition};
+use crate::ui::molecules::search_field;
+use crate::ui::organisms::{header_bar, Layer};
+use crate::ui::templates::Pane;
+use crate::ui::palette::{self, ON_MEDIA};
+use crate::ui::{fonts, style, tokens, Avatar, AvatarSize, Icon, Kit};
 use crate::video::{Fit, StreamKey, VideoHub};
 
 pub const SYSTEM_DEFAULT: &str = "System default";
@@ -41,155 +42,49 @@ pub fn meter_bars(db: Option<f32>, on: bool) -> usize {
     }
 }
 
-fn tile_bg(root: &str) -> Color {
-    oklch(0.26, 0.03, hue_of(root) as f32)
+fn tile_bg(root: &str) -> iced::Color {
+    palette::tile_color(hue_of(root))
 }
 
+/// A label over a video, white on black.
 fn badge<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
-    container(content)
-        .padding([4.0, 10.0])
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.55))),
-            text_color: Some(Color::WHITE),
-            border: border::rounded(6.0),
-            ..Default::default()
-        })
-        .into()
+    atoms::badge(content, Badge::Overlay)
 }
 
-fn live_badge<'a>() -> Element<'a, Msg> {
-    container(text("LIVE").size(11).font(fonts::BOLD).color(Color::WHITE))
-        .padding([2.0, 6.0])
-        .style(|theme: &Theme| container::Style {
-            background: Some(Background::Color(Palette::of(theme).danger)),
-            border: border::rounded(4.0),
-            ..Default::default()
-        })
-        .into()
-}
-
-/// A round control of the call: elevated, or tinted red while pressed.
-fn round_style(pressed: bool, danger: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        let p = Palette::of(theme);
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (bg, fg) = if danger {
-            (if hovered { p.danger_hover } else { p.danger }, Color::WHITE)
-        } else if pressed {
-            (p.danger_tint, p.danger_text)
-        } else {
-            (if hovered { p.elevated_hover } else { p.elevated }, p.text_strong)
-        };
-        let disabled = status == button::Status::Disabled;
-        button::Style {
-            background: Some(Background::Color(if disabled { Color { a: 0.5, ..bg } } else { bg })),
-            text_color: fg,
-            border: border::rounded(CONTROL),
-            ..Default::default()
-        }
-    }
-}
-
-fn plain_style(_: &Theme, _: button::Status) -> button::Style {
-    button::Style { background: None, text_color: Color::WHITE, ..Default::default() }
-}
-
+/// A dark 32 px button over a shared screen, with its tooltip under it.
 fn stage_button<'a>(kit: &'a Kit, icon: Icon, label: &'static str, on: Msg) -> Element<'a, Msg> {
-    let b = button(kit.icons.view(icon, 16.0, Color::WHITE))
-        .width(32)
-        .height(32)
-        .padding(8)
-        .on_press(on)
-        .style(|_, status| button::Style {
-            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, if status == button::Status::Hovered { 0.75 } else { 0.55 }))),
-            text_color: Color::WHITE,
-            border: border::rounded(6.0),
-            ..Default::default()
-        });
-    tip(b, label, TipPosition::Bottom)
+    tip(overlay_button(&kit.icons, icon, on), label, TipPosition::Bottom)
 }
 
+/// A round control of the call: elevated, or tinted red while pressed. `None` greys it out and its tooltip says why.
 fn control<'a>(kit: &'a Kit, icon: Icon, label: &'static str, pressed: bool, on: Option<Msg>, disabled_reason: Option<&'static str>) -> Element<'a, Msg> {
-    let color = if pressed { kit.palette().danger_text } else { kit.palette().text_strong };
-    let mut b = button(container(kit.icons.view(icon, 28.0, color)).center(Length::Fill)).width(CONTROL).height(CONTROL).padding(0).style(round_style(pressed, false));
     let disabled = on.is_none();
-    if let Some(on) = on {
-        b = b.on_press(on);
-    }
+    let b = round_button(&kit.icons, icon, on, Round::Plain { pressed }, CONTROL, CONTROL);
     tip(b, if disabled { disabled_reason.unwrap_or(label) } else { label }, TipPosition::Top)
 }
 
 /// The call's header in the chat header's place (`CallHeader`, `.chat-header`): the speaker, the name, the count and
 /// the end-to-end pill, 56 px tall over a 1 px border.
 fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String, search: &'a str) -> Element<'a, Msg> {
-    let p = kit.palette();
-    let pill = container(
-        row![kit.icons.view(Icon::Lock, 12.0, p.success_text), text("End-to-end encrypted").size(tokens::FS_META).font(fonts::SEMIBOLD).color(p.success_text)]
-            .spacing(tokens::S1)
-            .align_y(Alignment::Center),
-    )
-    .padding([0.0, tokens::S2])
-    .height(22)
-    .center_y(22)
-    .style(|theme: &Theme| container::Style {
-        background: Some(Background::Color(Palette::of(theme).success_tint)),
-        border: border::rounded(tokens::PILL),
-        ..Default::default()
-    });
     let title = row![
-        kit.icons.view(Icon::Volume2, tokens::ICON_LG, p.muted),
+        kit.icons.view(Icon::Volume2, tokens::ICON_LG, kit.palette().muted),
         text(name).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
         text(meta).size(tokens::FS_META).style(style::text::muted),
-        pill,
+        encrypted_pill(kit),
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    header_bar(title.into(), Some(header_search(kit, search)))
+    header_bar(title.into(), Some(search_field(&kit.icons, "Search", search, Msg::Search)))
 }
 
-/// The header's search (`HeaderSearch`, `.search`): 232 by 40 on the rail colour, the glyph at the right. It searches
-/// the conversation's messages, as the chat header's does.
-fn header_search<'a>(kit: &'a Kit, value: &'a str) -> Element<'a, Msg> {
-    let input = iced::widget::text_input("Search", value)
-        .on_input(Msg::Search)
-        .size(13)
-        .padding(iced::Padding { top: 11.0, bottom: 11.0, left: 12.0, right: 36.0 })
-        .style(|t: &Theme, s| {
-            let p = Palette::of(t);
-            let mut st = style::input::default(t, s);
-            st.background = Background::Color(p.rail);
-            st.border = Border { color: p.border, width: 1.0, radius: tokens::R2.into() };
-            st
-        });
-    let glyph = container(kit.icons.view(Icon::Search, 16.0, kit.palette().muted)).align_right(Length::Fill).center_y(40).padding(iced::Padding { right: 12.0, ..Default::default() });
-    stack![input, glyph].width(232).height(40).into()
-}
-
-/// A header in the chat header's place (`.chat-header`): `title` at the left, `tools` at the right, 56 px tall over
-/// a 1 px border.
-fn header_bar<'a>(title: Element<'a, Msg>, tools: Option<Element<'a, Msg>>) -> Element<'a, Msg> {
-    let mut r = row![container(title).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
-    if let Some(t) = tools {
-        r = r.push(t);
-    }
-    let bar = container(r).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: 0.0, left: tokens::S4 }).height(tokens::HEADER_H - 1.0).center_y(tokens::HEADER_H - 1.0).width(Length::Fill);
-    let line = container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
-    column![bar, line].into()
+/// `.pill.ok` "End-to-end encrypted" with its lock.
+fn encrypted_pill<'a>(kit: &'a Kit) -> Element<'a, Msg> {
+    ok_pill(Some(kit.icons.view(Icon::Lock, 12.0, kit.palette().success_text).into()), "End-to-end encrypted".into())
 }
 
 /// `.pill.ok`: 22 px, success tint, 11 px semibold, with an optional leading mark.
 fn ok_pill<'a>(mark: Option<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
-    let mut r = row![].spacing(tokens::S1).align_y(Alignment::Center);
-    if let Some(m) = mark {
-        r = r.push(m);
-    }
-    r = r.push(text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).style(|theme: &Theme| text::Style { color: Some(Palette::of(theme).success_text) }).wrapping(text::Wrapping::None));
-    container(r)
-        .padding([0.0, tokens::S2])
-        .height(22)
-        .center_y(22)
-        .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).success_tint)), border: border::rounded(tokens::PILL), ..Default::default() })
-        .into()
+    tag(mark, label, Pill::Success, TagSize::Md)
 }
 
 /// The time of day `ms` fell on, as the web UI's `clockLabel` ("10:08 AM"); empty for no time.
@@ -199,29 +94,6 @@ fn clock_label(ms: u64) -> String {
         return String::new();
     }
     chrono::Local.timestamp_millis_opt(ms as i64).single().map_or_else(String::new, |t| t.format("%-I:%M %p").to_string())
-}
-
-/// `bg-success text-white hover:bg-success/90`, 8 px corners.
-fn success_button(theme: &Theme, status: button::Status) -> button::Style {
-    let p = Palette::of(theme);
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => Color { a: 0.9, ..p.success },
-        button::Status::Disabled => Color { a: 0.5, ..p.success },
-        button::Status::Active => p.success,
-    };
-    button::Style { background: Some(Background::Color(bg)), text_color: Color::WHITE, border: border::rounded(tokens::R2), ..Default::default() }
-}
-
-/// The lobby's device selects: 36 px, rail fill, 1 px border, 8 px corners.
-fn select_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
-    let p = Palette::of(theme);
-    pick_list::Style {
-        text_color: p.text,
-        placeholder_color: p.muted,
-        handle_color: p.text,
-        background: Background::Color(p.rail),
-        border: Border { color: if matches!(status, pick_list::Status::Hovered | pick_list::Status::Opened { .. }) { p.text_strong } else { p.border }, width: 1.0, radius: tokens::R2.into() },
-    }
 }
 
 fn section_title<'a>(t: &'a str) -> Element<'a, Msg> {
@@ -249,16 +121,17 @@ impl State {
 
     /// The main column for the open place: the call screen, the lobby, a joining or idle voice channel, or `chat`
     /// unchanged. `voice_channel` is the route's channel's name when it is a voice channel. For a direct or group
-    /// call, `chat` goes below the stage.
+    /// call, `chat` goes below the stage. The board's header comes apart from its body, so the shell spans it over the
+    /// right column.
     pub fn pane<'a, M: Clone + 'a>(
         &'a self,
         cx: &Cx<'a>,
         kit: &'a Kit,
         video: Option<&'a VideoHub>,
         voice_channel: Option<&'a str>,
-        chat: Element<'a, M>,
+        chat: Pane<'a, M>,
         map: fn(Msg) -> M,
-    ) -> Element<'a, M> {
+    ) -> Pane<'a, M> {
         let Some(board) = self.board(cx.route, voice_channel.is_some()) else { return chat };
         match board {
             Board::Joining => {
@@ -272,7 +145,7 @@ impl State {
                 .center(Length::Fill)
                 .into();
                 let title = voice_channel.unwrap_or_else(|| name.trim_start_matches('#'));
-                Element::from(column![call_header(kit, title, "Joining".into(), &self.search), body]).map(map)
+                Pane::headed(call_header(kit, title, "Joining".into(), &self.search), body).map(map)
             }
             Board::Idle => {
                 let name = voice_channel.unwrap_or("");
@@ -280,9 +153,7 @@ impl State {
                     crate::store::Route::Server { community, channel: Some(channel) } => (community.clone(), channel.clone()),
                     _ => (String::new(), String::new()),
                 };
-                let join = button(text("Join Voice").font(fonts::SEMIBOLD))
-                    .padding([10.0, tokens::S5])
-                    .style(style::button::primary);
+                let join = button_with(text("Join Voice").font(fonts::SEMIBOLD), ButtonKind::Primary).padding([10.0, tokens::S5]);
                 let body: Element<'a, Msg> = column![
                     kit.icons.view(Icon::Volume2, 40.0, kit.palette().faint),
                     text(format!("#{name}")).size(tokens::FS_HEAD).font(fonts::BOLD).style(style::text::strong),
@@ -294,32 +165,32 @@ impl State {
                 let idle: Element<'a, Msg> = container(column![body, join.on_press(Msg::JoinChannel { community, channel, name: name.to_owned() })].spacing(tokens::S4).align_x(Alignment::Center))
                     .center(Length::Fill)
                     .into();
-                Element::from(column![call_header(kit, name, "No one here".into(), &self.search), idle]).map(map)
+                Pane::headed(call_header(kit, name, "No one here".into(), &self.search), idle).map(map)
             }
             Board::Lobby => self.lobby(cx, kit).map(map),
             Board::Call => {
                 let Some(call) = self.call() else { return chat };
                 if self.fullscreen {
                     let full: Element<'a, Msg> = container(self.stage_view(cx, kit, video, false)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).into();
-                    return full.map(map);
+                    return Pane::whole(full.map(map));
                 }
                 if call.scope == CallScope::Channel {
                     // The channel's header (`CallHeader`), then the stage filling the pane: a voice channel's text is not
                     // shown beside it.
                     let name = call.channel_name.as_deref().or(voice_channel).unwrap_or("");
                     let stage = container(self.stage_view(cx, kit, video, false)).padding(tokens::S2).width(Length::Fill).height(Length::Fill);
-                    return Element::from(column![call_header(kit, name, format!("{} in call", call.participants.len() + 1), &self.search), stage]).map(map);
+                    return Pane::headed(call_header(kit, name, format!("{} in call", call.participants.len() + 1), &self.search), stage).map(map);
                 }
-                self.split_view(cx, kit, video, chat, map)
+                self.split_view(cx, kit, video, chat.into_element(), map)
             }
         }
     }
 
-    fn split_view<'a, M: Clone + 'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit, video: Option<&'a VideoHub>, chat: Element<'a, M>, map: fn(Msg) -> M) -> Element<'a, M> {
+    fn split_view<'a, M: Clone + 'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit, video: Option<&'a VideoHub>, chat: Element<'a, M>, map: fn(Msg) -> M) -> Pane<'a, M> {
         let compact = self.collapsed;
         let stage = self.stage_view(cx, kit, video, compact).map(map);
         if compact {
-            return column![self.split_header(kit, map), container(stage).padding([tokens::S2, tokens::S2]), container(chat).height(Length::Fill)].into();
+            return Pane::headed(self.split_header(kit, map), column![container(stage).padding([tokens::S2, tokens::S2]), container(chat).height(Length::Fill)]);
         }
         let height = self.split_height;
         let stage_px = if height > 0.0 {
@@ -328,11 +199,7 @@ impl State {
             300.0
         };
         let divider = mouse_area(
-            container(container(Space::new()).width(40).height(4).style(|theme: &Theme| container::Style {
-                background: Some(Background::Color(Palette::of(theme).border)),
-                border: border::rounded(2.0),
-                ..Default::default()
-            }))
+            container(container(Space::new()).width(40).height(4).style(style::container::grip))
             .center_x(Length::Fill)
             .center_y(layout::DIVIDER_PX),
         )
@@ -346,7 +213,7 @@ impl State {
         ];
         let tracked = mouse_area(body).on_move(move |p| map(Msg::DragMove(p))).on_release(map(Msg::DragEnd));
         let split: Element<'a, M> = sensor(tracked).on_show(move |s| map(Msg::SplitSize(s))).on_resize(move |s| map(Msg::SplitSize(s))).into();
-        column![self.split_header(kit, map), split].into()
+        Pane::headed(self.split_header(kit, map), split)
     }
 
     /// A direct or group call's header over the split (`CallHeader`): the person or group, the count, the pill. The
@@ -358,18 +225,17 @@ impl State {
             kit.icons.view(Icon::Volume2, tokens::ICON_LG, kit.palette().muted),
             text(name).size(tokens::FS_BODY).font(fonts::SEMIBOLD).style(style::text::strong).wrapping(text::Wrapping::None),
             text(format!("{count} in call")).size(tokens::FS_META).style(style::text::muted),
-            ok_pill(Some(kit.icons.view(Icon::Lock, 12.0, kit.palette().success_text).into()), "End-to-end encrypted".into()),
+            encrypted_pill(kit),
         ]
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
-        header_bar(title.into(), Some(header_search(kit, &self.search))).map(map)
+        header_bar(title.into(), Some(search_field(&kit.icons, "Search", &self.search, Msg::Search))).map(map)
     }
 
     /// The stage: the route banner, the tiles and the controls; one strip of avatars and the controls when compact.
     fn stage_view<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit, video: Option<&'a VideoHub>, compact: bool) -> Element<'a, Msg> {
         let Some(call) = self.call() else { return Space::new().into() };
         let controls = self.controls(kit, call);
-        let surface = |theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).ink)), border: border::rounded(tokens::R2), ..Default::default() };
         if compact {
             let mut people = row![].spacing(tokens::S2).align_y(Alignment::Center);
             if let Some((root, name)) = self.me() {
@@ -380,7 +246,7 @@ impl State {
             }
             return container(row![container(people).width(Length::Fill), controls].spacing(tokens::S3).align_y(Alignment::Center))
                 .padding([tokens::S2, tokens::S3])
-                .style(surface)
+                .style(style::container::ink)
                 .into();
         }
         let plan = self.plan(cx.route);
@@ -404,7 +270,7 @@ impl State {
         if self.stats_open {
             layers.push(container(self.stats(kit, video, call)).align_right(Length::Fill).align_top(Length::Fill).padding(tokens::S3).into());
         }
-        container(stack(layers)).width(Length::Fill).height(Length::Fill).style(surface).into()
+        container(stack(layers)).width(Length::Fill).height(Length::Fill).style(style::container::ink).into()
     }
 
     fn controls<'a>(&'a self, kit: &'a Kit, call: &'a CallView) -> Element<'a, Msg> {
@@ -428,12 +294,7 @@ impl State {
         .align_y(Alignment::Center);
         if self.screen() {
             r = r.push(control(kit, Icon::Settings2, "Stream settings", false, Some(Msg::OpenStreamSettings), None));
-            let stop = button(container(kit.icons.view(Icon::MonitorOff, 28.0, Color::WHITE)).center(Length::Fill))
-                .width(CONTROL)
-                .height(CONTROL)
-                .padding(0)
-                .style(round_style(false, true))
-                .on_press(Msg::Toggle(Toggle::Screen));
+            let stop = round_button(&kit.icons, Icon::MonitorOff, Some(Msg::Toggle(Toggle::Screen)), Round::Danger, CONTROL, CONTROL);
             r = r.push(tip(stop, "Stop streaming", TipPosition::Top));
         } else {
             r = r.push(control(kit, Icon::Monitor, "Share screen", false, (!tor).then_some(Msg::OpenShare), Some(TOR_NO_VIDEO)));
@@ -447,27 +308,21 @@ impl State {
             r = r.push(control(kit, Icon::Info, if self.stats_open { "Hide call stats" } else { "Call stats" }, self.stats_open, Some(Msg::ToggleStats), None));
         }
         if let Some(key) = self.env.as_ref().and_then(|e| e.ptt_key.as_deref()) {
-            let pill = if self.ptt_held { crate::ui::Pill::Success } else { crate::ui::Pill::Neutral };
-            r = r.push(tip(crate::ui::pill(format!("PTT {key}"), pill), "Push to talk", TipPosition::Top));
+            let pill = if self.ptt_held { Pill::Success } else { Pill::Neutral };
+            r = r.push(tip(atoms::pill(format!("PTT {key}"), pill), "Push to talk", TipPosition::Top));
         }
-        let leave = button(container(kit.icons.view(Icon::PhoneOff, 28.0, Color::WHITE)).center(Length::Fill))
-            .width(72)
-            .height(CONTROL)
-            .padding(0)
-            .style(round_style(false, true))
-            .on_press(Msg::Leave);
+        let leave = round_button(&kit.icons, Icon::PhoneOff, Some(Msg::Leave), Round::Danger, 72.0, CONTROL);
         r.push(tip(leave, "Leave call", TipPosition::Top)).into()
     }
 
     fn route_banner<'a>(&'a self, kit: &'a Kit, call: &'a CallView) -> Element<'a, Msg> {
         let p = kit.palette();
-        let style = |theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).sidebar)), border: border::rounded(tokens::R2), ..Default::default() };
         if call.cannot_decrypt {
             let line = "You can\u{2019}t hear this call: its audio is arriving, and this device can\u{2019}t decrypt it. Try leaving and joining again.";
             return container(row![kit.icons.view(Icon::TriangleAlert, 20.0, p.danger_text), text(line).color(p.danger_text)].spacing(tokens::S3))
                 .padding([10.0, tokens::S4])
                 .width(Length::Fill)
-                .style(style)
+                .style(style::container::band)
                 .into();
         }
         let (forwarder, backup, volunteer) = route_parties(call);
@@ -491,7 +346,7 @@ impl State {
         let banner = row![kit.icons.view(Icon::ShieldCheck, 20.0, p.accent_text), words, text(reading).font(fonts::MONO).size(tokens::FS_META).style(style::text::muted)]
             .spacing(tokens::S3)
             .align_y(Alignment::Center);
-        container(container(banner).padding([10.0, tokens::S4]).width(Length::Fill).style(style)).padding(iced::Padding { top: tokens::S3, right: tokens::S3, bottom: 0.0, left: tokens::S3 }).into()
+        container(container(banner).padding([10.0, tokens::S4]).width(Length::Fill).style(style::container::band)).padding(iced::Padding { top: tokens::S3, right: tokens::S3, bottom: 0.0, left: tokens::S3 }).into()
     }
 
     /// One person's tile: the camera while it has pictures, else the avatar, with the name, mute flag and badges.
@@ -534,7 +389,7 @@ impl State {
             }
             if p.video_paused && has_picture {
                 layers.push(
-                    container(badge(row![kit.icons.view(Icon::Pause, 14.0, Color::WHITE), text("Paused to save bandwidth").size(tokens::FS_META)].spacing(6)))
+                    container(badge(row![kit.icons.view(Icon::Pause, 14.0, ON_MEDIA), text("Paused to save bandwidth").size(tokens::FS_META)].spacing(6)))
                         .align_top(Length::Fill)
                         .align_left(Length::Fill)
                         .padding(10)
@@ -546,14 +401,10 @@ impl State {
         }
         layers.push(container(top_right).align_top(Length::Fill).align_right(Length::Fill).padding(10).into());
         let bg = tile_bg(root);
-        let tile = container(stack(layers)).width(size.width).height(size.height).clip(true).style(move |theme: &Theme| container::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { color: if speaking { Palette::of(theme).success } else { Color::TRANSPARENT }, width: if speaking { 3.0 } else { 0.0 }, radius: tokens::R2.into() },
-            ..Default::default()
-        });
+        let tile = container(stack(layers)).width(size.width).height(size.height).clip(true).style(style::container::call_tile(bg, speaking));
         let spotlit = matches!(&self.mode, layout::Mode::Spotlight(r) if r == root);
         let on = Msg::Spotlight((!spotlit).then(|| root.to_owned()));
-        button(tile).padding(0).style(plain_style).on_press(on).into()
+        button_with(tile, ButtonKind::Bare).padding(0).on_press(on).into()
     }
 
     fn grid<'a>(&'a self, kit: &'a Kit, video: Option<&'a VideoHub>, call: &'a CallView, cols: usize, tile: Size) -> Element<'a, Msg> {
@@ -595,7 +446,6 @@ impl State {
     }
 
     fn screen_stage<'a>(&'a self, kit: &'a Kit, video: Option<&'a VideoHub>, call: &'a CallView, main: Main, strip: Vec<Strip>, strip_tile: Size) -> Element<'a, Msg> {
-        let black = |_: &Theme| container::Style { background: Some(Background::Color(Color::BLACK)), border: border::rounded(tokens::R2), ..Default::default() };
         let main_view: Element<'a, Msg> = match &main {
             Main::Camera(root) => match self.root_ref(call, root) {
                 Some(root) => container(self.person_tile_fill(kit, video, call, root)).width(Length::Fill).height(Length::Fill).into(),
@@ -609,7 +459,7 @@ impl State {
                     container(
                         column![
                             text(format!("{name}\u{2019}s screen is in its own window.")),
-                            button(text("Bring it back")).style(style::button::secondary).padding([6.0, tokens::S3]).on_press(Msg::BringBack),
+                            button_with(text("Bring it back"), ButtonKind::Secondary).padding([6.0, tokens::S3]).on_press(Msg::BringBack),
                         ]
                         .spacing(tokens::S2)
                         .align_x(Alignment::Center),
@@ -619,7 +469,7 @@ impl State {
                 } else {
                     self.screen_picture(video, root)
                 };
-                let who = badge(row![kit.icons.view(Icon::Monitor, 14.0, Color::WHITE), text(if mine { format!("{name} (you)") } else { name.to_owned() }).size(tokens::FS_CAPTION)].spacing(6));
+                let who = badge(row![kit.icons.view(Icon::Monitor, 14.0, ON_MEDIA), text(if mine { format!("{name} (you)") } else { name.to_owned() }).size(tokens::FS_CAPTION)].spacing(6));
                 let mut top_left = row![].spacing(6);
                 if let Some(h) = video.and_then(|v| v.stats(&StreamKey::screen(root))).map(|s| s.height).filter(|h| *h > 0) {
                     top_left = top_left.push(badge(text(format!("{h}p")).size(11).font(fonts::SEMIBOLD)));
@@ -630,11 +480,10 @@ impl State {
                 if sound {
                     let volume = self.volume_of(root);
                     let r = root.clone();
-                    let mute = button(kit.icons.view(if volume > 0 { Icon::Volume2 } else { Icon::VolumeX }, 16.0, Color::WHITE))
+                    let mute = button_with(kit.icons.view(if volume > 0 { Icon::Volume2 } else { Icon::VolumeX }, 16.0, ON_MEDIA), ButtonKind::Bare)
                         .padding(8)
-                        .style(plain_style)
                         .on_press(Msg::ToggleStreamMute(root.clone()));
-                    tools = tools.push(badge(row![tip(mute, if volume > 0 { "Mute the stream" } else { "Unmute the stream" }, TipPosition::Bottom), slider(0..=200u32, volume, move |v| Msg::ScreenVolume(r.clone(), v)).step(5u32).width(80)].align_y(Alignment::Center)));
+                    tools = tools.push(badge(row![tip(mute, if volume > 0 { "Mute the stream" } else { "Unmute the stream" }, TipPosition::Bottom), kit_slider(0..=200u32, volume, move |v| Msg::ScreenVolume(r.clone(), v)).step(5u32).width(80)].align_y(Alignment::Center)));
                 }
                 if !mine && !popped {
                     tools = tools.push(stage_button(kit, Icon::ExternalLink, "Open in its own window", Msg::PopOut(root.clone())));
@@ -643,7 +492,7 @@ impl State {
                 tools = tools.push(stage_button(kit, if self.on_top { Icon::PinOff } else { Icon::Pin }, if self.on_top { "Stop staying on top" } else { "Stay on top" }, Msg::ToggleOnTop));
                 tools = tools.push(stage_button(kit, if self.fullscreen { Icon::Minimize } else { Icon::Maximize }, if self.fullscreen { "Exit full screen" } else { "Full screen" }, Msg::ToggleFullscreen));
                 let layers = stack![
-                    container(picture).width(Length::Fill).height(Length::Fill).style(black),
+                    container(picture).width(Length::Fill).height(Length::Fill).style(style::container::media(tokens::R2)),
                     container(who).align_bottom(Length::Fill).align_left(Length::Fill).padding(10),
                     container(top_left).align_top(Length::Fill).align_left(Length::Fill).padding(10),
                     container(tools).align_top(Length::Fill).align_right(Length::Fill).padding(10),
@@ -658,11 +507,11 @@ impl State {
                     let name = self.name_of(call, &root);
                     let mine = self.me().is_some_and(|(m, _)| m == root);
                     let inner = stack![
-                        container(self.screen_picture(video, &root)).width(Length::Fill).height(Length::Fill).style(black),
+                        container(self.screen_picture(video, &root)).width(Length::Fill).height(Length::Fill).style(style::container::media(tokens::R2)),
                         container(live_badge()).align_top(Length::Fill).align_right(Length::Fill).padding(6),
                         container(badge(text(if mine { "You".to_owned() } else { name.to_owned() }).size(tokens::FS_CAPTION))).align_bottom(Length::Fill).align_left(Length::Fill).padding(6),
                     ];
-                    button(container(inner).width(strip_tile.width).height(strip_tile.height)).padding(0).style(plain_style).on_press(Msg::PickSharer(root)).into()
+                    button_with(container(inner).width(strip_tile.width).height(strip_tile.height), ButtonKind::Bare).padding(0).on_press(Msg::PickSharer(root)).into()
                 }
                 Strip::Person(root) => match self.root_ref(call, &root) {
                 Some(root) => self.person_tile(kit, video, call, root, strip_tile, Fit::Cover),
@@ -773,12 +622,7 @@ impl State {
             Avatar::new(&r.caller.root_id, &r.caller.display_name).size(AvatarSize::Xl).into()
         };
         // The pulsing rings held still, as with reduced motion: faint 2 px success circles.
-        let ring = |d: f32, a: f32| -> Element<'a, Msg> {
-            container(Space::new()).width(d).height(d).style(move |theme: &Theme| container::Style {
-                border: Border { color: Color { a, ..Palette::of(theme).success }, width: 2.0, radius: (d / 2.0).into() },
-                ..Default::default()
-            }).into()
-        };
+        let ring = |d: f32, a: f32| -> Element<'a, Msg> { container(Space::new()).width(d).height(d).style(style::container::ring(a)).into() };
         let stage = stack![
             container(ring(200.0, 0.2)).center(200),
             container(ring(170.0, 0.35)).center(200),
@@ -787,21 +631,8 @@ impl State {
         .width(200)
         .height(200);
         let pill = |icon: Option<Icon>, label: String, ok: bool| -> Element<'a, Msg> {
-            let color = if ok { p.success_text } else { p.muted };
-            let mut r = row![].spacing(6).align_y(Alignment::Center);
-            if let Some(i) = icon {
-                r = r.push(kit.icons.view(i, 14.0, color));
-            }
-            r = r.push(text(label).size(tokens::FS_META).font(fonts::SEMIBOLD).color(color));
-            container(r)
-                .height(26)
-                .center_y(26)
-                .padding([0.0, 10.0])
-                .style(move |theme: &Theme| {
-                    let pal = Palette::of(theme);
-                    container::Style { background: Some(Background::Color(if ok { pal.success_tint } else { pal.elevated })), border: border::rounded(tokens::PILL), ..Default::default() }
-                })
-                .into()
+            let mark = icon.map(|i| kit.icons.view(i, 14.0, if ok { p.success_text } else { p.muted }).into());
+            tag(mark, label, if ok { Pill::Success } else { Pill::Muted }, TagSize::Lg)
         };
         let mut pills = row![pill(Some(Icon::Lock), "End-to-end encrypted".into(), true)].spacing(tokens::S2);
         if r.verified {
@@ -809,20 +640,8 @@ impl State {
         }
         pills = pills.push(pill(None, if group { format!("{} of {} in call", r.in_call, r.total) } else { "Direct call".into() }, false));
         let answer_button = |label: &'static str, accept: bool, on: Msg| -> Element<'a, Msg> {
-            let icon = if accept { Icon::Phone } else { Icon::PhoneOff };
-            let mut b = button(container(kit.icons.view(icon, 28.0, Color::WHITE)).center(Length::Fill)).width(72).height(72).padding(0).style(move |theme: &Theme, status| {
-                let p = Palette::of(theme);
-                let bg = if accept { p.success } else { Color::from_rgb8(0xd9, 0x30, 0x2c) };
-                button::Style {
-                    background: Some(Background::Color(if status == button::Status::Disabled { Color { a: 0.5, ..bg } } else { bg })),
-                    text_color: Color::WHITE,
-                    border: border::rounded(36.0),
-                    ..Default::default()
-                }
-            });
-            if !self.settling {
-                b = b.on_press(on);
-            }
+            let (icon, look) = if accept { (Icon::Phone, Round::Accept) } else { (Icon::PhoneOff, Round::Decline) };
+            let b = round_button(&kit.icons, icon, (!self.settling).then_some(on), look, 72.0, 72.0);
             column![b, text(label).size(tokens::FS_UI)].spacing(tokens::S2).align_x(Alignment::Center).into()
         };
         let mut body = column![
@@ -842,7 +661,7 @@ impl State {
             body = body.push(
                 container(row![faces, text(line).size(tokens::FS_UI)].spacing(tokens::S3).align_y(Alignment::Center))
                     .padding([8.0, 14.0])
-                    .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).panel)), border: border::rounded(tokens::R2), ..Default::default() }),
+                    .style(style::container::panel),
             );
         }
         body = body.push(
@@ -850,28 +669,18 @@ impl State {
                 .padding(iced::Padding { top: tokens::S4, ..Default::default() }),
         );
         let replies = row(QUICK_REPLIES.iter().map(|t| {
-            let mut b = button(container(text(*t).size(tokens::FS_UI)).center_y(Length::Fill)).height(32).padding([0.0, tokens::S3]).style(|theme: &Theme, status| {
-                let p = Palette::of(theme);
-                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: hovered.then_some(Background::Color(p.hover)),
-                    text_color: p.text,
-                    border: Border { color: p.border, width: 1.0, radius: tokens::PILL.into() },
-                    ..Default::default()
-                }
-            });
-            if !self.settling {
-                b = b.on_press(Msg::QuickReply((*t).to_owned()));
-            }
-            b.into()
+            button_with(container(text(*t).size(tokens::FS_UI)).center_y(Length::Fill), ButtonKind::Chip)
+                .height(32)
+                .padding([0.0, tokens::S3])
+                .on_press_maybe((!self.settling).then(|| Msg::QuickReply((*t).to_owned())))
+                .into()
         }))
         .spacing(tokens::S2)
         .wrap()
         .align_x(Alignment::Center);
-        let line = container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
         body = body.push(
             column![
-                line,
+                separator(),
                 text("CAN\u{2019}T TALK? SEND A QUICK REPLY").size(tokens::FS_META).font(fonts::SEMIBOLD).style(style::text::muted),
                 container(replies).center_x(Length::Fill),
             ]
@@ -880,36 +689,22 @@ impl State {
             .padding(iced::Padding { top: tokens::S4, ..Default::default() }),
         );
         body = body.push(
-            checkbox(self.start_muted)
-                .label("Start with my microphone muted")
-                .size(18)
-                .text_size(tokens::FS_META)
-                .on_toggle(Msg::StartMuted)
-                .style(style::checkbox::default),
+            kit_checkbox(self.start_muted).label("Start with my microphone muted").size(18).text_size(tokens::FS_META).on_toggle(Msg::StartMuted),
         );
         container(body)
             .width(540)
             .padding(iced::Padding { top: tokens::S8, right: tokens::S8, bottom: tokens::S6, left: tokens::S8 })
-            .style(|theme: &Theme| {
-                let p = Palette::of(theme);
-                container::Style {
-                    background: Some(Background::Color(p.chat)),
-                    text_color: Some(p.text),
-                    border: border::rounded(12.0),
-                    shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: iced::Vector::new(0.0, 24.0), blur_radius: 64.0 },
-                    snap: true,
-                }
-            })
+            .style(style::container::ringing)
             .into()
     }
 
     fn share_dialog<'a>(&'a self, kit: &'a Kit, d: &'a share::Dialog) -> Element<'a, Msg> {
         let title = if d.live { "Stream settings" } else { "Screen Share" };
-        let mut dialog = crate::ui::modal::dialog(title).close(&kit.icons, Msg::CloseShare).wide();
+        let mut dialog = crate::ui::organisms::dialog(title).close(&kit.icons, Msg::CloseShare).wide();
         if d.choosing {
             let tabs = row![
-                button(text("Applications")).style(style::button::tab(d.tab == Tab::Windows)).padding([6.0, tokens::S3]).on_press(Msg::ShareTab(Tab::Windows)),
-                button(text("Screens")).style(style::button::tab(d.tab == Tab::Screens)).padding([6.0, tokens::S3]).on_press(Msg::ShareTab(Tab::Screens)),
+                button_with(text("Applications"), ButtonKind::Tab { selected: d.tab == Tab::Windows }).padding([6.0, tokens::S3]).on_press(Msg::ShareTab(Tab::Windows)),
+                button_with(text("Screens"), ButtonKind::Tab { selected: d.tab == Tab::Screens }).padding([6.0, tokens::S3]).on_press(Msg::ShareTab(Tab::Screens)),
             ]
             .spacing(tokens::S1);
             dialog = dialog.push(tabs);
@@ -929,8 +724,8 @@ impl State {
                         Some(h) => image(h.clone()).width(Length::Fill).height(150).into(),
                         None => container(kit.icons.view(Icon::Monitor, 24.0, kit.palette().muted)).center_x(Length::Fill).center_y(150).into(),
                     };
-                    let thumb = container(thumb).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(Color::BLACK)), border: border::rounded(6.0), ..Default::default() });
-                    button(column![thumb, text(share::Dialog::label(s)).size(tokens::FS_SM)].spacing(tokens::S1)).width(Length::Fill).padding(tokens::S1).style(style::button::ghost).on_press(Msg::SharePick(i)).into()
+                    let thumb = container(thumb).width(Length::Fill).style(style::container::media(tokens::R3));
+                    button_with(column![thumb, text(share::Dialog::label(s)).size(tokens::FS_SM)].spacing(tokens::S1), ButtonKind::Ghost).width(Length::Fill).padding(tokens::S1).on_press(Msg::SharePick(i)).into()
                 })
                 .collect();
             let mut grid = column![].spacing(tokens::S2);
@@ -941,15 +736,15 @@ impl State {
             }
             dialog = dialog.push(scrollable(grid).height(320));
             dialog = dialog.action(match &d.source {
-                Some(_) => button(text("Back")).style(style::button::outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(false)),
-                None => button(text("Cancel")).style(style::button::outline).padding([10.0, tokens::S5]).on_press(Msg::CloseShare),
+                Some(_) => button_with(text("Back"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(false)),
+                None => button_with(text("Cancel"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::CloseShare),
             });
             return dialog.into();
         }
         let what = row![
             kit.icons.view(Icon::Monitor, 16.0, kit.palette().text_strong),
             container(text(d.source.as_ref().map_or("Your screen", |s| s.name.as_str()))).width(Length::Fill),
-            button(text("Change").size(tokens::FS_SM)).style(style::button::outline).padding([4.0, tokens::S3]).on_press(Msg::ShareChoose(true)),
+            button_with(text("Change").size(tokens::FS_SM), ButtonKind::Outline).padding([4.0, tokens::S3]).on_press(Msg::ShareChoose(true)),
         ]
         .spacing(tokens::S2)
         .align_y(Alignment::Center);
@@ -958,7 +753,7 @@ impl State {
             (None, Some(false)) => "Not available on this system. People hear your microphone only.".into(),
             _ => "What other apps play. The call\u{2019}s own voices are left out.".into(),
         };
-        let mut sound = checkbox(d.sound).label("Share your computer\u{2019}s sound").style(style::checkbox::default);
+        let mut sound = kit_checkbox(d.sound).label("Share your computer\u{2019}s sound");
         if d.sound_available != Some(false) {
             sound = sound.on_toggle(Msg::ShareSound);
         }
@@ -974,42 +769,37 @@ impl State {
         };
         let segments = |label: &'static str, options: &'static [(u32, &'static str)], value: u32, on: fn(u32) -> Msg| -> Element<'a, Msg> {
             let buttons = row(options.iter().map(|(v, t)| {
-                button(container(text(*t).size(tokens::FS_META).font(fonts::SEMIBOLD)).center_x(Length::Fill))
+                button_with(container(text(*t).size(tokens::FS_META).font(fonts::SEMIBOLD)).center_x(Length::Fill), if *v == value { ButtonKind::Primary } else { ButtonKind::Secondary })
                     .width(Length::Fill)
                     .padding([8.0, 4.0])
-                    .style(if *v == value { style::button::primary } else { style::button::secondary })
                     .on_press(on(*v))
                     .into()
             }));
             column![section_title(label), buttons].spacing(tokens::S1).width(Length::Fill).into()
         };
         let quality = column![
-            pick_list(presets, Some(s.preset().to_owned()), Msg::SharePreset),
+            select(presets, Some(s.preset().to_owned()), Msg::SharePreset),
             row![segments("RESOLUTION", &share::HEIGHTS, s.height, Msg::ShareHeight), segments("FRAME RATE", &share::RATES, s.fps, Msg::ShareFps)].spacing(tokens::S3),
             row![section_title("BITRATE"), Space::new().width(Length::Fill), text(s.bitrate_label()).size(tokens::FS_META).style(style::text::muted)],
-            slider(share::BITRATE_MIN..=share::BITRATE_MAX, s.kbps, Msg::ShareKbps).step(share::BITRATE_STEP),
+            kit_slider(share::BITRATE_MIN..=share::BITRATE_MAX, s.kbps, Msg::ShareKbps).step(share::BITRATE_STEP),
             text("A slow connection lowers the frame rate first, so text stays sharp. Your computer may not reach 60 fps at high resolutions.").size(tokens::FS_META).style(style::text::muted),
         ]
         .spacing(tokens::S3);
         dialog = dialog.push(column![section_title("STREAM QUALITY"), container(quality).padding(tokens::S3).style(style::container::card)].spacing(tokens::S1));
         if d.live {
-            dialog = dialog.action(button(text("Done")).style(style::button::primary).padding([10.0, tokens::S5]).on_press(Msg::CloseShare));
+            dialog = dialog.action(button_with(text("Done"), ButtonKind::Primary).padding([10.0, tokens::S5]).on_press(Msg::CloseShare));
         } else {
-            dialog = dialog.action(button(text("Back")).style(style::button::outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(true)));
-            let mut go = button(text("Go Live")).style(style::button::primary).padding([10.0, tokens::S5]);
-            if d.source.is_some() {
-                go = go.on_press(Msg::GoLive);
-            }
-            dialog = dialog.action(go);
+            dialog = dialog.action(button_with(text("Back"), ButtonKind::Outline).padding([10.0, tokens::S5]).on_press(Msg::ShareChoose(true)));
+            dialog = dialog.action(button_with(text("Go Live"), ButtonKind::Primary).padding([10.0, tokens::S5]).on_press_maybe(d.source.is_some().then_some(Msg::GoLive)));
         }
         dialog.into()
     }
 
     // ----- The lobby -----
 
-    fn lobby<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit) -> Element<'a, Msg> {
-        let Some(info) = self.live.as_ref().and_then(|(_, q)| q.value()) else { return Space::new().into() };
-        let Some(live) = &info.live else { return Space::new().into() };
+    fn lobby<'a>(&'a self, cx: &Cx<'a>, kit: &'a Kit) -> Pane<'a, Msg> {
+        let Some(info) = self.live.as_ref().and_then(|(_, q)| q.value()) else { return Pane::whole(Space::new()) };
+        let Some(live) = &info.live else { return Pane::whole(Space::new()) };
         let p = kit.palette();
         let minutes = (self.now_ms.saturating_sub(live.started_ms) as f64 / 60_000.0).round().max(1.0) as u64;
         let started = if live.started_by.is_empty() { if info.group { "Someone".to_owned() } else { info.name.clone() } } else { live.started_by.clone() };
@@ -1027,11 +817,7 @@ impl State {
                 layers.push(iced::widget::pin(Avatar::new(r, n).custom_px(20.0, 7.0)).into());
             }
             if let Some((r, n)) = faces.next() {
-                let ring = container(Avatar::new(r, n).custom_px(20.0, 7.0)).padding(2).style(|theme: &Theme| container::Style {
-                    background: Some(Background::Color(Palette::of(theme).chat)),
-                    border: border::rounded(12.0),
-                    ..Default::default()
-                });
+                let ring = container(Avatar::new(r, n).custom_px(20.0, 7.0)).padding(2).style(style::container::cutout);
                 // `right-0 bottom-0` with a 2 px ring outside the face.
                 layers.push(iced::widget::pin(ring).x(10.0).y(10.0).into());
             }
@@ -1050,14 +836,10 @@ impl State {
             title = title.push(text(format!("{} member{}", info.members, if info.members == 1 { "" } else { "s" })).size(tokens::FS_META).style(style::text::muted));
             title = title.push(ok_pill(None, "Members only".into()));
         }
-        let dot = container(Space::new()).width(8).height(8).style(|theme: &Theme| container::Style {
-            background: Some(Background::Color(Palette::of(theme).success)),
-            border: border::rounded(4.0),
-            ..Default::default()
-        });
+        let dot = atoms::dot(8.0, |p| p.success);
         let since = clock_label(live.started_ms);
-        title = title.push(ok_pill(Some(dot.into()), if since.is_empty() { "Call in progress".into() } else { format!("Call in progress \u{b7} {since}") }));
-        let join = button(container(text("Join").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_y(Length::Fill)).height(32).padding([0.0, tokens::S4]).style(success_button).on_press(Msg::JoinLive);
+        title = title.push(ok_pill(Some(dot), if since.is_empty() { "Call in progress".into() } else { format!("Call in progress \u{b7} {since}") }));
+        let join = button_with(container(text("Join").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center_y(Length::Fill), ButtonKind::Success).height(32).padding([0.0, tokens::S4]).on_press(Msg::JoinLive);
         let header = header_bar(title.into(), Some(container(join).center_y(32).into()));
 
         let face: Element<'a, Msg> = match self.self_camera.as_ref().filter(|_| self.lobby_camera) {
@@ -1072,15 +854,15 @@ impl State {
         let lit = meter_bars(self.level.map(|l| l.db), self.lobby_mic_on);
         let meter = row((0..METER_BARS).map(|i| {
             let on = i < lit;
-            let color = if !on { p.elevated } else if i >= 12 { Color::from_rgb8(0xe0, 0xa0, 0x30) } else { p.success };
-            container(Space::new()).width(6).height(if on { 12 } else { 6 }).style(move |_| container::Style { background: Some(Background::Color(color)), border: border::rounded(1.0), ..Default::default() }).into()
+            let color = if !on { p.elevated } else if i >= 12 { palette::METER_HOT } else { p.success };
+            container(Space::new()).width(6).height(if on { 12 } else { 6 }).style(style::container::block(color, 1.0)).into()
         }))
         .spacing(2)
         .height(14)
         .align_y(Alignment::Center);
         // The preview's own small ghost buttons (`size="icon"`, 16 px glyphs), not the call's round controls.
         let small = |icon: Icon, label: &'static str, on: Option<Msg>| -> Element<'a, Msg> {
-            let b = button(container(kit.icons.view(icon, tokens::ICON_SM, p.text)).center(Length::Fill)).width(tokens::HIT).height(tokens::HIT).padding(0).style(style::button::icon).on_press_maybe(on);
+            let b = button_with(container(kit.icons.view(icon, tokens::ICON_SM, p.text)).center(Length::Fill), ButtonKind::Icon).width(tokens::HIT).height(tokens::HIT).padding(0).on_press_maybe(on);
             tip(b, label, TipPosition::Top)
         };
         let mic = small(if self.lobby_mic_on { Icon::Mic } else { Icon::MicOff }, if self.lobby_mic_on { "Mute" } else { "Unmute" }, Some(Msg::LobbyMic));
@@ -1090,11 +872,9 @@ impl State {
             if !cam_on { TOR_NO_VIDEO } else if self.lobby_camera { "Turn Off Camera" } else { "Turn On Camera" },
             cam_on.then_some(Msg::LobbyCamera),
         );
-        let note_badge = container(text("Only you can see this preview").size(11).font(fonts::SEMIBOLD).color(Color::WHITE).line_height(text::LineHeight::Absolute(16.into())))
-            .padding([4.0, 8.0])
-            .style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.6))), border: border::rounded(4.0), ..Default::default() });
+        let note_badge = atoms::badge(text("Only you can see this preview").size(11).font(fonts::SEMIBOLD).line_height(text::LineHeight::Absolute(16.into())), Badge::Caption);
         let preview = stack![
-            container(face).width(Length::Fill).height(300).style(|_| container::Style { background: Some(Background::Color(Color::from_rgb8(0x0f, 0x10, 0x12))), border: border::rounded(10.0), ..Default::default() }),
+            container(face).width(Length::Fill).height(300).style(style::container::preview),
             container(note_badge).padding(tokens::S3),
             container(cam).align_right(Length::Fill).align_top(Length::Fill).padding(tokens::S3),
             container(row![meter, Space::new().width(Length::Fill), mic].align_y(Alignment::Center)).align_bottom(Length::Fill).padding(tokens::S3),
@@ -1105,11 +885,7 @@ impl State {
                 let field = |label: &'static str, list: &'a [dissent_app::voice::DeviceEntry], chosen: &'a Option<String>, on: fn(String) -> Msg| -> Element<'a, Msg> {
                     let mut options = vec![SYSTEM_DEFAULT.to_owned()];
                     options.extend(list.iter().map(|e| e.name.clone()));
-                    let select = pick_list(options, Some(chosen.clone().unwrap_or_else(|| SYSTEM_DEFAULT.to_owned())), on)
-                        .width(Length::Fill)
-                        .text_size(tokens::FS_UI)
-                        .padding([8.0, tokens::S3])
-                        .style(select_style);
+                    let select = select(options, Some(chosen.clone().unwrap_or_else(|| SYSTEM_DEFAULT.to_owned())), on).style(style::select::rail);
                     column![section_title(label), select].spacing(tokens::S1).into()
                 };
                 container(column![field("MICROPHONE", &d.inputs, &d.input, Msg::ChooseInput), field("SPEAKER", &d.outputs, &d.output, Msg::ChooseOutput)].spacing(tokens::S4))
@@ -1126,7 +902,7 @@ impl State {
             container(row![kit.icons.view(Icon::ShieldCheck, 16.0, p.success_text), text(note).size(tokens::FS_UI).style(style::text::muted)].spacing(tokens::S2))
                 .padding([12.0, tokens::S4])
                 .width(Length::Fill)
-                .style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).panel)), border: border::rounded(tokens::R2), ..Default::default() }),
+                .style(style::container::panel),
         ]
         .spacing(tokens::S4)
         .max_width(760.0 - 2.0 * tokens::S6);
@@ -1135,16 +911,16 @@ impl State {
         }
         body = body.push(
             row![
-                button(container(text("Not now").size(tokens::FS_UI)).center_y(Length::Fill)).style(style::button::ghost).height(40).padding([0.0, tokens::S4]).on_press(Msg::LobbyDismiss),
+                button_with(container(text("Not now").size(tokens::FS_UI)).center_y(Length::Fill), ButtonKind::Ghost).height(40).padding([0.0, tokens::S4]).on_press(Msg::LobbyDismiss),
                 Space::new().width(Length::Fill),
                 text(format!("{} \u{b7} {}", if self.lobby_mic_on { "Mic on" } else { "Mic off" }, if self.lobby_camera { "camera on" } else { "camera off" })).size(tokens::FS_META).style(style::text::muted),
-                button(container(text("Join call").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center(Length::Fill)).width(120).height(40).padding([0.0, tokens::S4]).style(success_button).on_press(Msg::JoinLive),
+                button_with(container(text("Join call").size(tokens::FS_UI).font(fonts::SEMIBOLD)).center(Length::Fill), ButtonKind::Success).width(120).height(40).padding([0.0, tokens::S4]).on_press(Msg::JoinLive),
             ]
             .spacing(tokens::S3)
             .align_y(Alignment::Center),
         );
         let page = scrollable(container(body).padding([tokens::S8, tokens::S6]).center_x(Length::Fill)).height(Length::Fill);
-        column![header, page].into()
+        Pane::headed(header, page)
     }
 
     /// The right column's content for the open place, in place of the member list: the lobby's roster
@@ -1156,7 +932,7 @@ impl State {
             Board::Call => self.call().filter(|c| c.scope == CallScope::Channel && !self.fullscreen).map(|c| self.details(c)),
             _ => None,
         }?;
-        Some(crate::ui::right_column(card, tokens::RIGHT_W))
+        Some(crate::ui::organisms::right_column(card, tokens::RIGHT_W))
     }
 
     fn lobby_roster<'a>(&'a self, kit: &'a Kit) -> Option<Element<'a, Msg>> {
@@ -1198,7 +974,6 @@ impl State {
     /// 1 px line, under a 48 px title.
     fn details<'a>(&'a self, call: &'a CallView) -> Element<'a, Msg> {
         let (forwarder, backup, volunteer) = route_parties(call);
-        let line = || container(Space::new()).width(Length::Fill).height(1).style(|theme: &Theme| container::Style { background: Some(Background::Color(Palette::of(theme).border)), ..Default::default() });
         let section = |title: &'static str, body: String| -> Element<'a, Msg> {
             column![
                 container(column![
@@ -1206,7 +981,7 @@ impl State {
                     text(body).size(tokens::FS_SM).line_height(text::LineHeight::Absolute(19.into())),
                 ].spacing(tokens::S1))
                 .padding([tokens::S3, tokens::S4]),
-                line(),
+                separator(),
             ]
             .into()
         };
@@ -1236,7 +1011,7 @@ impl State {
             col = col.push(section("What the forwarder sees", "Who is speaking and how loudly, so it can pick the active speakers. Never what is said.".into()));
         }
         let title = container(text("Call details").size(tokens::FS_SM).font(fonts::SEMIBOLD).style(style::text::strong)).padding([0.0, tokens::S4]).height(48).center_y(48);
-        column![title, line(), scrollable(container(col).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: tokens::S2, left: tokens::S2 })).height(Length::Fill)].into()
+        column![title, separator(), scrollable(container(col).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: tokens::S2, left: tokens::S2 })).height(Length::Fill)].into()
     }
 
     // ----- Elsewhere in the shell -----
@@ -1263,20 +1038,19 @@ impl State {
             text(status).size(tokens::FS_SM).font(fonts::SEMIBOLD).color(color),
             text(place).size(tokens::FS_META).style(style::text::muted).wrapping(text::Wrapping::None),
         ];
-        let mut name = button(words).padding(0).width(Length::Fill).style(plain_style);
+        let mut name = button_with(words, ButtonKind::Bare).padding(0).width(Length::Fill);
         if let Some(route) = target {
             name = name.on_press(Msg::Out(super::Out::Navigate(route)));
         }
         let mut r = row![name].spacing(tokens::S2).align_y(Alignment::Center);
         if let Some(key) = self.env.as_ref().and_then(|e| e.ptt_key.as_deref()).filter(|_| call.is_some()) {
-            r = r.push(tip(crate::ui::pill(key, if self.ptt_held { crate::ui::Pill::Success } else { crate::ui::Pill::Neutral }), "Push to talk", TipPosition::Top));
+            r = r.push(tip(atoms::pill(key, if self.ptt_held { Pill::Success } else { Pill::Neutral }), "Push to talk", TipPosition::Top));
         }
         if call.is_some() {
-            let leave = button(container(kit.icons.view(Icon::PhoneOff, tokens::ICON, p.danger_text)).center(Length::Fill))
+            let leave = button_with(container(kit.icons.view(Icon::PhoneOff, tokens::ICON, p.danger_text)).center(Length::Fill), ButtonKind::Icon)
                 .width(tokens::HIT)
                 .height(tokens::HIT)
                 .padding(0)
-                .style(style::button::icon)
                 .on_press(Msg::Leave);
             r = r.push(tip(leave, "Disconnect", TipPosition::Top));
         }
@@ -1292,10 +1066,9 @@ impl State {
             let place = Place::Channel { community: community.to_owned(), channel: ch.id.clone() };
             let joining = self.joining().is_some_and(|j| *j == place);
             let connected = call.is_some_and(|c| c.scope == CallScope::Channel) && self.connection.as_ref() == Some(&place);
-            let head = button(row![kit.icons.view(Icon::Volume2, 18.0, p.muted), text(ch.name.as_str())].spacing(tokens::S2).align_y(Alignment::Center))
+            let head = button_with(row![kit.icons.view(Icon::Volume2, 18.0, p.muted), text(ch.name.as_str())].spacing(tokens::S2).align_y(Alignment::Center), ButtonKind::Row { selected: connected })
                 .width(Length::Fill)
                 .padding([6.0, tokens::S2])
-                .style(style::button::row(connected))
                 .on_press(Msg::JoinChannel { community: community.to_owned(), channel: ch.id.clone(), name: ch.name.clone() });
             let mut col = column![head].spacing(2);
             let me = self.me();
@@ -1344,7 +1117,7 @@ impl State {
     pub fn stream_window<'a>(&'a self, kit: &'a Kit, video: Option<&'a VideoHub>) -> Element<'a, Msg> {
         let Some(popout) = &self.popout else { return Space::new().into() };
         let picture: Element<'a, Msg> = video.and_then(|v| v.tile(&StreamKey::screen(&popout.root_id))).map_or_else(
-            || container(text("This stream can\u{2019}t be shown here. Close this window to watch it in the call.").color(Color::WHITE)).center(Length::Fill).into(),
+            || container(text("This stream can\u{2019}t be shown here. Close this window to watch it in the call.").color(ON_MEDIA)).center(Length::Fill).into(),
             |t| t.fit(Fit::Contain).view(),
         );
         let picture = sensor(container(picture).width(Length::Fill).height(Length::Fill)).on_show(Msg::PopoutSize).on_resize(Msg::PopoutSize);
@@ -1354,8 +1127,8 @@ impl State {
         ]
         .spacing(6);
         let layers = stack![
-            container(picture).width(Length::Fill).height(Length::Fill).style(|_| container::Style { background: Some(Background::Color(Color::BLACK)), ..Default::default() }),
-            container(badge(row![kit.icons.view(Icon::Monitor, 14.0, Color::WHITE), text(popout.name.as_str()).size(tokens::FS_CAPTION)].spacing(6))).align_bottom(Length::Fill).align_left(Length::Fill).padding(10),
+            container(picture).width(Length::Fill).height(Length::Fill).style(style::container::media(0.0)),
+            container(badge(row![kit.icons.view(Icon::Monitor, 14.0, ON_MEDIA), text(popout.name.as_str()).size(tokens::FS_CAPTION)].spacing(6))).align_bottom(Length::Fill).align_left(Length::Fill).padding(10),
             container(tools).align_top(Length::Fill).align_right(Length::Fill).padding(10),
         ];
         mouse_area(layers).on_double_click(Msg::PopoutFullscreen).into()

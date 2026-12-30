@@ -7,12 +7,17 @@ use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::ui::fonts;
 use crate::ui::icons::{Icon, Icons};
-use crate::ui::palette::Palette;
+use crate::ui::palette::{Palette, ON_MEDIA};
 use crate::ui::style;
 use crate::ui::tokens::{FS_SM, FS_UI, HIT, ICON_SM, R3, S2, S3, S5};
 
+/// A round call control's glyph.
+const ICON_ROUND: f32 = 28.0;
+
 /// The button kinds (`variant` in `button.tsx`).
 pub use crate::ui::style::button::Button as ButtonKind;
+/// The round call controls' looks ([`ButtonKind::Round`]).
+pub use crate::ui::style::button::Round;
 
 /// A button (size default): 40 px high, 20 px sides, a 13 px label, semibold for the filled kinds and medium for
 /// outline and ghost. `None` draws it disabled.
@@ -44,6 +49,25 @@ pub fn icon_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: Option<M>,
         .height(HIT)
         .padding(0)
         .style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// A button of `kind` around any `content`, for a size [`btn`] doesn't draw (a 32 px Join, a segment, a tile). The
+/// caller sets the padding, size and handler.
+pub fn button_with<'a, M: Clone + 'a>(content: impl Into<Element<'a, M>>, kind: ButtonKind) -> button::Button<'a, M> {
+    button(content).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// A round call control, `w` by `h`, with a 28 px glyph in the look's ink (`call-controls.tsx`, `incoming.tsx`).
+/// `None` draws it at half strength.
+pub fn round_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: Option<M>, look: Round, w: f32, h: f32) -> button::Button<'a, M> {
+    let kind = ButtonKind::Round(look);
+    let glyph = icons.themed(icon, ICON_ROUND, move |p| style::button::style(p, kind, button::Status::Active).text_color);
+    button(container(glyph).center(Length::Fill)).on_press_maybe(msg).width(w).height(h).padding(0).style(move |t, s| style::button::style(Palette::of(t), kind, s))
+}
+
+/// A 32 px dark button over a video ([`ButtonKind::Overlay`]) with a white 16 px glyph.
+pub fn overlay_button<'a, M: Clone + 'a>(icons: &Icons, icon: Icon, msg: M) -> button::Button<'a, M> {
+    button(icons.view(icon, ICON_SM, ON_MEDIA)).on_press(msg).width(HIT).height(HIT).padding(S2).style(move |t, s| style::button::style(Palette::of(t), ButtonKind::Overlay, s))
 }
 
 fn label_text<'a>(label: impl text::IntoFragment<'a>, kind: ButtonKind) -> text::Text<'a> {

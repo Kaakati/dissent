@@ -4,6 +4,7 @@
 //! See `docs/design/21-atomic-ui.md`.
 
 pub mod avatar_group;
+pub mod bullet_list;
 pub mod callout;
 pub mod copy_field;
 pub mod count_tab;
@@ -20,6 +21,7 @@ pub mod tabs;
 pub mod toast;
 
 pub use avatar_group::{avatar_group, Face};
+pub use bullet_list::bullet_list;
 pub use callout::{callout, CalloutKind};
 pub use copy_field::copy_field;
 pub use count_tab::count_tab;

@@ -628,6 +628,29 @@ pub mod slider {
     }
 }
 
+pub mod select {
+    use iced::widget::pick_list::{Status, Style};
+
+    use super::*;
+
+    /// A select on the rail colour (the call lobby's devices): body text, a 1 px border that turns strong while
+    /// hovered or open, 8 px corners. Use on `atoms::select`.
+    pub fn rail_style(p: &Palette, status: Status) -> Style {
+        let lit = matches!(status, Status::Hovered | Status::Opened { .. });
+        Style {
+            text_color: p.text,
+            placeholder_color: p.muted,
+            handle_color: p.text,
+            background: Background::Color(p.rail),
+            border: Border { color: if lit { p.text_strong } else { p.border }, width: 1.0, radius: R2.into() },
+        }
+    }
+
+    pub fn rail(theme: &Theme, status: Status) -> Style {
+        rail_style(Palette::of(theme), status)
+    }
+}
+
 pub mod progress {
     use iced::widget::progress_bar::Style;
 
@@ -640,6 +663,11 @@ pub mod progress {
 
     pub fn default(theme: &Theme) -> Style {
         style(Palette::of(theme))
+    }
+
+    /// The 8 px download bar: 4 px corners.
+    pub fn large(theme: &Theme) -> Style {
+        Style { border: border::rounded(4.0), ..style(Palette::of(theme)) }
     }
 }
 
@@ -854,6 +882,77 @@ pub mod container {
         menu(theme)
     }
 
+    /// The ink well a call's stage sits in: ink fill, 8 px corners.
+    pub fn ink(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).ink), border: border::rounded(R2), ..Default::default() }
+    }
+
+    /// A borderless panel: panel fill, 8 px corners (a note under a form, the faces of who is in a call).
+    pub fn panel(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).panel), border: border::rounded(R2), ..Default::default() }
+    }
+
+    /// A band on the sidebar colour, 8 px corners (the call's route line).
+    pub fn band(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).sidebar), border: border::rounded(R2), ..Default::default() }
+    }
+
+    /// Black behind a video or a shared screen, with `radius` px corners.
+    pub fn media(radius: f32) -> impl Fn(&Theme) -> Style {
+        move |_| Style { background: bg(MEDIA), border: border::rounded(radius), ..Default::default() }
+    }
+
+    /// The call lobby's camera preview while the camera is off: near-black, 10 px corners.
+    pub fn preview(_: &Theme) -> Style {
+        Style { background: bg(PREVIEW), border: border::rounded(10.0), ..Default::default() }
+    }
+
+    /// A label over a video: [`OVERLAY`] (or the caption's darker [`OVERLAY_CAPTION`]) with white text, `radius` px
+    /// corners.
+    pub fn overlay(caption: bool, radius: f32) -> impl Fn(&Theme) -> Style {
+        move |_| Style { background: bg(if caption { OVERLAY_CAPTION } else { OVERLAY }), text_color: Some(ON_MEDIA), border: border::rounded(radius), ..Default::default() }
+    }
+
+    /// The "LIVE" label: danger fill, white text, 4 px corners.
+    pub fn live(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).danger), text_color: Some(ON_MEDIA), border: border::rounded(R1), ..Default::default() }
+    }
+
+    /// A solid block in a palette colour with `radius` px corners (a bar of the mic meter, a progress fill).
+    pub fn block(fill: Color, radius: f32) -> impl Fn(&Theme) -> Style {
+        move |_| Style { background: bg(fill), border: border::rounded(radius), ..Default::default() }
+    }
+
+    /// The handle of a drag divider: border colour, 2 px corners.
+    pub fn grip(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).border), border: border::rounded(2.0), ..Default::default() }
+    }
+
+    /// A circle's 2 px success outline at `alpha` (the ringing dialog's still rings).
+    pub fn ring(alpha: f32) -> impl Fn(&Theme) -> Style {
+        move |theme| Style { border: Border { color: Palette::of(theme).success.scale_alpha(alpha), width: 2.0, radius: PILL.into() }, ..Default::default() }
+    }
+
+    /// The chat colour around an overlapping face (`ring-2 ring-chat`).
+    pub fn cutout(theme: &Theme) -> Style {
+        Style { background: bg(Palette::of(theme).chat), border: border::rounded(PILL), ..Default::default() }
+    }
+
+    /// A call tile: `fill` behind the face, a 3 px success edge while the person speaks, 8 px corners.
+    pub fn call_tile(fill: Color, speaking: bool) -> impl Fn(&Theme) -> Style {
+        move |theme| Style {
+            background: bg(fill),
+            border: Border { color: if speaking { Palette::of(theme).success } else { Color::TRANSPARENT }, width: if speaking { 3.0 } else { 0.0 }, radius: R2.into() },
+            ..Default::default()
+        }
+    }
+
+    /// The ringing dialog (`incoming.tsx`): chat fill, 12 px corners, its own deep shadow.
+    pub fn ringing(theme: &Theme) -> Style {
+        let p = Palette::of(theme);
+        Style { background: bg(p.chat), text_color: Some(p.text), border: border::rounded(12.0), shadow: RINGING_SHADOW, snap: true }
+    }
+
     /// A pill or badge.
     pub fn pill(p: &Palette, kind: Pill) -> Style {
         let (fill, text) = match kind {
@@ -864,6 +963,8 @@ pub mod container {
             Pill::Warn => (p.warn_tint, p.warn),
             Pill::Danger => (p.danger_tint, p.danger_text),
             Pill::AccentTint => (p.accent_tint, p.accent_text),
+            Pill::Muted => (p.elevated, p.muted),
+            Pill::Rail => (p.rail, p.muted),
         };
         Style { background: bg(fill), text_color: Some(text), border: border::rounded(PILL), ..Default::default() }
     }
@@ -886,6 +987,10 @@ pub mod container {
         Warn,
         Danger,
         AccentTint,
+        /// Elevated fill, muted text (a plain fact beside status pills).
+        Muted,
+        /// Rail fill, muted text (waiting).
+        Rail,
     }
 }
 

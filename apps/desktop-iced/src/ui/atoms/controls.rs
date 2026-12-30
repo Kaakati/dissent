@@ -27,7 +27,7 @@ pub fn radio<'a, M: Clone + 'a, V: Copy + Eq>(label: impl Into<String>, value: V
     iced_radio(label, value, selected, on).size(16).style(style::radio::default)
 }
 
-/// A slider with the 4 px accent rail.
-pub fn slider<'a, M: Clone + 'a>(range: RangeInclusive<f32>, value: f32, on: impl Fn(f32) -> M + 'a) -> Slider<'a, f32, M> {
+/// A slider with the 4 px accent rail, over any number type iced's slider takes (`f32`, `u32`, ...).
+pub fn slider<'a, T: Copy + From<u8> + PartialOrd + 'a, M: Clone + 'a>(range: RangeInclusive<T>, value: T, on: impl Fn(T) -> M + 'a) -> Slider<'a, T, M> {
     iced_slider(range, value, on).style(style::slider::default)
 }

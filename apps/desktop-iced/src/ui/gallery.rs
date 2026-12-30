@@ -225,6 +225,39 @@ impl Gallery {
 
         let glyphs = row(Icon::ALL.iter().take(36).map(|i| icons.themed(*i, 20.0, |p| p.text).into())).spacing(tokens::S2);
         let area = container(atoms::text_area(&self.notes).on_action(Msg::Edit)).width(420);
+        // Batch A: call controls, buttons of any size, status tags, labels over video, the rail select, the long bar.
+        let calls = row![
+            atoms::round_button(icons, Icon::Mic, Some(Msg::Noop), atoms::Round::Plain { pressed: false }, 56.0, 56.0),
+            atoms::round_button(icons, Icon::MicOff, Some(Msg::Noop), atoms::Round::Plain { pressed: true }, 56.0, 56.0),
+            atoms::round_button(icons, Icon::Monitor, None, atoms::Round::Plain { pressed: false }, 56.0, 56.0),
+            atoms::round_button(icons, Icon::PhoneOff, Some(Msg::Noop), atoms::Round::Danger, 72.0, 56.0),
+            atoms::round_button(icons, Icon::Phone, Some(Msg::Noop), atoms::Round::Accept, 56.0, 56.0),
+            atoms::round_button(icons, Icon::PhoneOff, Some(Msg::Noop), atoms::Round::Decline, 56.0, 56.0),
+            container(row![
+                atoms::overlay_button(icons, Icon::Maximize, Msg::Noop),
+                atoms::badge(text("Maya").size(tokens::FS_CAPTION), atoms::Badge::Overlay),
+                atoms::badge(text("Only you can see this").size(tokens::FS_META), atoms::Badge::Caption),
+                atoms::live_badge(),
+            ]
+            .spacing(tokens::S2)
+            .align_y(Alignment::Center))
+            .padding(tokens::S3)
+            .style(style::container::media(tokens::R2)),
+            atoms::button_with(text("Join").size(tokens::FS_UI).font(fonts::SEMIBOLD), ButtonKind::Success).padding([6.0, tokens::S4]).on_press(Msg::Noop),
+            atoms::button_with(text("On my way!").size(tokens::FS_UI), ButtonKind::Chip).padding([6.0, tokens::S3]).on_press(Msg::Noop),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+        let tags = row![        let tags = row![
+            atoms::tag(Some(icons.themed(Icon::Lock, 12.0, |p| p.success_text).into()), "End-to-end encrypted", Pill::Success, atoms::TagSize::Md),
+            atoms::tag(None, "Direct call", Pill::Muted, atoms::TagSize::Lg),
+            atoms::tag(Some(icons.themed(Icon::Check, 14.0, |p| p.success_text).into()), "Approved", Pill::Success, atoms::TagSize::Sm),
+            atoms::tag(None, "Waiting", Pill::Rail, atoms::TagSize::Sm),
+            container(atoms::select(vec!["System default".to_string(), "USB microphone".into()], Some("System default".to_string()), |_| Msg::Noop).style(style::select::rail)).width(220),
+            container(atoms::progress_lg(0.4)).width(160),
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
 
         // Batch E: the shell's and the files pages' atoms (owl, edge mark, small, large and choice buttons, glyph buttons,
         // toggle chip, tall pill, route tag, file tiles, the field select).
@@ -329,6 +362,11 @@ impl Gallery {
         ]
         .spacing(tokens::S4);
         let copy = container(molecules::copy_field(icons, "dissent://invite/abc123", Msg::Noop)).width(480);
+        let bullets = container(molecules::bullet_list(
+            vec![atoms::body("Match the dialogs to the shipped design").into(), atoms::body("Add the update dialog").into()],
+            20.0,
+        ))
+        .width(420);
         let heads = column![
             molecules::section_header("Text channels", false, Some(atoms::icon_button(icons, Icon::Plus, Some(Msg::Noop), ButtonKind::Ghost).into())),
             molecules::section_header("Direct Messages", true, None),
@@ -419,6 +457,8 @@ impl Gallery {
             avatars,
             glyphs,
             area,
+            calls,
+            tags,
             shell,
             people,
             choice,
@@ -427,6 +467,7 @@ impl Gallery {
             fields,
             notes,
             copy,
+            bullets,
             row![heads, menu_rows, cards].spacing(tokens::S6).align_y(Alignment::Start),
             shell_molecules,
             strip,
