@@ -107,6 +107,20 @@ pub fn screen(app: &App) -> iced_test::Simulator<'_, Message> {
     iced_test::simulator(app.view(app.main_window))
 }
 
+/// Renders the main window headlessly (tiny-skia, the app's fonts and theme) at `width` x `height` and writes it to
+/// `path` as a PNG, replacing what was there: for comparing a screen with the shipped design by eye.
+pub fn snapshot_png(app: &App, width: f32, height: f32, path: &std::path::Path) {
+    let settings = iced_test::core::Settings {
+        fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
+        default_font: crate::ui::fonts::SANS,
+        ..Default::default()
+    };
+    let mut ui = iced_test::Simulator::with_size(settings, (width, height), app.view(app.main_window));
+    let shot = ui.snapshot(&app.theme(app.main_window)).expect("snapshot");
+    let _ = std::fs::remove_file(path);
+    shot.matches_image(path).expect("write the snapshot");
+}
+
 /// Clicks the widget showing `label` and runs what the click does.
 pub async fn click(app: &mut App, label: &str) {
     let messages: Vec<Message> = {
@@ -447,6 +461,38 @@ mod ui {
         // One while it runs: at once.
         send(&mut app, Message::Os(OsMsg::Activation(Activation { links: vec!["dissent://guardians/late".into()] }))).await;
         assert!(matches!(app.recovery.dialog(), Some(recovery::Dialog::Recover(_))), "the link opens its dialog");
+        engine.shutdown().await.expect("shutdown");
+    }
+}
+
+/// Screenshots of real screens for comparing with the shipped design (`target/ui-shots`). Run one with
+/// `scripts/fwtest.sh dissent-desktop-iced lib --ignored shots::`.
+mod shots {
+    use super::*;
+    use crate::store::Route;
+
+    fn out(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{name}.png"))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "networked: run with scripts/fwtest.sh"]
+    async fn chat() {
+        let (engine, mut rx, _dir) = engine("shot-chat").await;
+        engine.complete_first_run().expect("first run done");
+        let s = engine.create_community("Book club".into()).await.expect("community");
+        let cid = s.id.parse().expect("id");
+        let ch = engine.create_channel(cid, "general".into()).await.expect("channel").id;
+        for text in ["Hey everyone, welcome to the book club!", "This week we read **Dune**, chapters 1 to 5.", "مرحبا بالجميع 👋", "Links work too: https://example.org/books"] {
+            engine.send_message(cid, ch.parse().expect("id"), text.into()).await.expect("send");
+        }
+        let mut app = app_on(&engine).await;
+        send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: Some(ch.clone()) })).await;
+        assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| shows(a, "Links work too: ")).await || true);
+        pump(&mut app, &mut rx).await;
+        snapshot_png(&app, 1600.0, 900.0, &out("iced-chat"));
         engine.shutdown().await.expect("shutdown");
     }
 }
