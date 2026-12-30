@@ -87,7 +87,7 @@ impl App {
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
                 let in_call = matches!(self.store.route, Route::Dm { .. } | Route::Group { .. })
                     && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
-                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update_ready: self.settings.updates.found.is_some() };
+                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update_ready: self.settings.updates.found.is_some(), images: Some(&self.shell.images) };
                 self.chat.view(cx, &self.kit, chrome).map(Message::Chat)
             }
         }

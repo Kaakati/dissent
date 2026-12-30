@@ -74,6 +74,9 @@ fn place(target: &Target, title: &str) -> PlaceInfo {
     for (id, name) in [(ME, "Sami"), (MAYA, "Maya"), (JONAS, "Jonas"), (OMAR, "Omar")] {
         p.names.insert(id.into(), name.into());
     }
+    // Maya and Omar have profile pictures; Sami and Jonas show initials.
+    p.avatars.insert(MAYA.into(), "maya.png".into());
+    p.avatars.insert(OMAR.into(), "omar.png".into());
     match target {
         Target::Dm { peer } => p.peer = Some(peer.clone()),
         Target::Group { .. } => p.group = vec![(MAYA.into(), "Maya".into()), (JONAS.into(), "Jonas".into()), (ME.into(), "Sami".into()), (OMAR.into(), "Omar".into())],
@@ -95,6 +98,26 @@ fn state(target: Target, title: &str, items: Vec<Item>, history_start: bool) -> 
     s
 }
 
+/// A picture cache holding Maya's and Omar's avatars: two gradients, so a picture is told apart from initials.
+pub(super) fn avatar_cache() -> crate::ui::ImageCache {
+    use crate::ui::images::{Decoded, Loaded};
+    let mut cache = crate::ui::ImageCache::default();
+    for (path, (r, g, b)) in [("maya.png", (230u8, 120u8, 60u8)), ("omar.png", (60, 160, 220))] {
+        let side = 64u32;
+        let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+        for y in 0..side {
+            for x in 0..side {
+                let t = (x + y) as f32 / (2 * side) as f32;
+                rgba.extend([(r as f32 * (1.0 - t)) as u8, (g as f32 * (0.5 + t)) as u8, b.saturating_add((t * 60.0) as u8), 255]);
+            }
+        }
+        let handle = iced::widget::image::Handle::from_rgba(side, side, rgba);
+        let decoded = Decoded { handle, width: side, height: side };
+        cache.on_loaded(Loaded { kind: crate::ui::ImageKind::Avatar, path: path.into(), result: Ok(decoded) });
+    }
+    cache
+}
+
 fn channel() -> Target {
     Target::Channel { community: "c".into(), channel: "general".into() }
 }
@@ -109,6 +132,8 @@ fn shot_with(s: &State, name: &str, update: bool) {
     let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
     let chrome = super::Chrome { members_open: members, update_ready: update, ..Default::default() };
     let kit = Kit::default();
+    let images = avatar_cache();
+    let chrome = super::Chrome { images: Some(&images), ..chrome };
     let settings = iced_test::core::Settings {
         fonts: crate::ui::fonts::ALL.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect(),
         default_font: crate::ui::fonts::SANS,

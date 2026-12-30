@@ -17,7 +17,7 @@ use dissent_ui_model::time::{clock_label, head_stamp_label, Locale};
 use dissent_ui_model::typing::{typing_parts, Part};
 use dissent_ui_model::ui_prefs::Density;
 use iced::widget::text::LineHeight;
-use iced::widget::{button, column, container, lazy, mouse_area, pin, row, scrollable, stack, svg, text, text_editor, text_input, Column, Row as IRow, Space};
+use iced::widget::{button, column, container, image, lazy, mouse_area, pin, row, scrollable, stack, svg, text, text_editor, text_input, Column, Row as IRow, Space};
 use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Theme};
 
 use super::attachments::Look;
@@ -28,7 +28,7 @@ use super::target::Target;
 use super::{attachments, composer, composer_id, edit_id, InviteCard, Msg, PlaceInfo, State};
 use crate::ui::avatar::{hue_of, oklch};
 use crate::ui::menu::{self, Entry, Item as MenuItem};
-use crate::ui::{fonts, style, Avatar, AvatarSize, Icon, Icons, Kit, Mode, Palette, Pill, Placement};
+use crate::ui::{fonts, style, Avatar, AvatarSize, Icon, ImageCache, ImageKind, Icons, Kit, Mode, Palette, Pill, Placement};
 
 /// `--msg-gutter`, `--msg-right`: the avatar column and the room kept right of the text for the hover bar.
 const GUTTER: f32 = 72.0;
@@ -94,8 +94,8 @@ fn author_color(author: &str) -> Color {
 }
 
 /// What the pane's header shows that the app decides.
-#[derive(Clone, Copy, Debug)]
-pub struct Chrome {
+#[derive(Clone, Copy)]
+pub struct Chrome<'a> {
     /// Draw the header at all (not below a call's stage, which has its own).
     pub header: bool,
     /// Whether the member list beside the conversation is open, for the header's toggle; `None` where there is no
@@ -103,24 +103,47 @@ pub struct Chrome {
     pub members_open: Option<bool>,
     /// An update is ready to install: the header shows its green download button.
     pub update_ready: bool,
+    /// The app's decoded pictures, where people's avatars are (the shell loads them); `None` shows initials.
+    pub images: Option<&'a ImageCache>,
 }
 
-impl Default for Chrome {
+impl Default for Chrome<'_> {
     fn default() -> Self {
-        Self { header: true, members_open: None, update_ready: false }
+        Self { header: true, members_open: None, update_ready: false, images: None }
+    }
+}
+
+/// The open place and the picture cache: who a root id is and what their avatar looks like.
+#[derive(Clone, Copy)]
+struct Faces<'a> {
+    place: Option<&'a PlaceInfo>,
+    images: Option<&'a ImageCache>,
+}
+
+impl<'a> Faces<'a> {
+    /// The person's picture once loaded; initials show until then, or when they have none.
+    fn pic(&self, root: &str) -> Option<&'a image::Handle> {
+        let path = self.place?.avatars.get(root)?;
+        self.images?.get(ImageKind::Avatar, std::path::Path::new(path))
+    }
+
+    /// `Avatar::new` with the person's picture.
+    fn avatar(&self, root: &'a str, name: &'a str) -> Avatar<'a> {
+        Avatar::new(root, name).picture(self.pic(root))
     }
 }
 
 /// The pane with no app around it: what [`State::view`] shows, and what the screenshot tests render.
-pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome) -> Element<'a, Msg> {
+pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome<'a>) -> Element<'a, Msg> {
     let Some(target) = state.open() else {
         return container(text("Pick a conversation").style(style::text::muted)).center(Length::Fill).into();
     };
     let p = kit.palette();
     let place = state.place();
+    let faces = Faces { place, images: chrome.images };
     let mut main = Column::new().width(Length::Fill).height(Length::Fill);
     if chrome.header {
-        main = main.push(header(state, target, place, chrome, kit));
+        main = main.push(header(state, target, faces, chrome, kit));
     }
     if let Some(e) = state.error() {
         main = main.push(
@@ -134,7 +157,7 @@ pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome) -> Element<'a, M
     if state.show_pins {
         main = main.push(pins(state, place));
     }
-    main = main.push(timeline(state, target, place, kit));
+    main = main.push(timeline(state, target, faces, kit));
     main = main.push(typing_line(state));
     main = main.push(composer_view(state, target, place, kit));
     let base: Element<'a, Msg> = container(main).style(move |_| style::container::surface(p, p.chat)).width(Length::Fill).height(Length::Fill).into();
@@ -146,13 +169,13 @@ pub fn pane<'a>(state: &'a State, kit: &'a Kit, chrome: Chrome) -> Element<'a, M
 }
 
 /// The two first members of a group, overlapping (`GroupTitle`).
-fn pair<'a>(members: &'a [(String, String)], p: &'static Palette) -> Element<'a, Msg> {
+fn pair<'a>(members: &'a [(String, String)], faces: Faces<'a>, p: &'static Palette) -> Element<'a, Msg> {
     let mut layers: Vec<Element<'a, Msg>> = Vec::new();
     if let Some((id, name)) = members.first() {
-        layers.push(pin(Avatar::new(id, name).custom_px(20.0, 7.0)).into());
+        layers.push(pin(faces.avatar(id, name).custom_px(20.0, 7.0)).into());
     }
     if let Some((id, name)) = members.get(1) {
-        let ring = container(Avatar::new(id, name).custom_px(20.0, 7.0)).padding(2).style(move |_| container::Style {
+        let ring = container(faces.avatar(id, name).custom_px(20.0, 7.0)).padding(2).style(move |_| container::Style {
             background: Some(Background::Color(p.chat)),
             border: border::rounded(12),
             ..Default::default()
@@ -163,19 +186,20 @@ fn pair<'a>(members: &'a [(String, String)], p: &'static Palette) -> Element<'a,
 }
 
 /// `.chat-header`: the title, the channel's tools and the search, 56 px with a 1 px line under it.
-fn header<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInfo>, chrome: Chrome, kit: &'a Kit) -> Element<'a, Msg> {
+fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Chrome<'a>, kit: &'a Kit) -> Element<'a, Msg> {
+    let place = faces.place;
     let p = kit.palette();
     let title = place.map_or("", |p| p.title.as_str());
     let name = text(title.to_string()).size(16).line_height(LineHeight::Absolute(19.0.into())).font(fonts::SEMIBOLD).color(p.text_strong);
     let mut head = IRow::new().spacing(8).align_y(Alignment::Center);
     match target {
         Target::Channel { .. } => head = head.push(kit.icons.themed(Icon::Hash, 24.0, |p| p.muted)).push(name),
-        Target::Dm { peer } => head = head.push(Avatar::new(peer, title).size(AvatarSize::Sm)).push(name),
+        Target::Dm { peer } => head = head.push(faces.avatar(peer, title).size(AvatarSize::Sm)).push(name),
         Target::Group { .. } => {
             let members = place.map_or(&[][..], |p| p.group.as_slice());
             let n = members.len();
             head = head
-                .push(pair(members, p))
+                .push(pair(members, faces, p))
                 .push(name)
                 .push(text(format!("{n} member{}", if n == 1 { "" } else { "s" })).size(11).color(p.muted))
                 .push(container(text("Members only").size(11).font(fonts::SEMIBOLD)).padding([3, 8]).style(style::container::pill_of(Pill::Success)));
@@ -255,7 +279,8 @@ struct Dep {
 
 /// `.welcome`: the start of a conversation. A channel: the round `#`, "Welcome to #name!" and a line. A person: their
 /// avatar, name and tag. A group: its members' faces.
-fn welcome<'a>(target: &'a Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -> Element<'a, Msg> {
+fn welcome<'a>(target: &'a Target, faces: Faces<'a>, kit: &'a Kit) -> Element<'a, Msg> {
+    let place = faces.place;
     let p = kit.palette();
     let title = place.map_or("", |p| p.title.as_str());
     let h2 = |s: String| text(s).size(23).line_height(LineHeight::Absolute(30.0.into())).font(fonts::BOLD).color(p.text_strong);
@@ -273,7 +298,7 @@ fn welcome<'a>(target: &'a Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -
             muted(format!("This is the start of the #{title} channel.")),
         ],
         Target::Dm { peer } => column![
-            Avatar::new(peer, title).size(AvatarSize::Xl),
+            faces.avatar(peer, title).size(AvatarSize::Xl),
             Space::new().height(12),
             h2(title.to_string()),
             text(format!("{title}·{}", dissent_ui_model::people::short_address(peer))).size(16).font(fonts::MONO).color(p.muted),
@@ -283,7 +308,7 @@ fn welcome<'a>(target: &'a Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -
         Target::Group { .. } => {
             let members = place.map_or(&[][..], |p| p.group.as_slice());
             let faces = IRow::with_children(members.iter().map(|(id, name)| {
-                container(Avatar::new(id, name).custom_px(56.0, 17.0))
+                container(faces.avatar(id, name).custom_px(56.0, 17.0))
                     .padding(4)
                     .style(move |_| container::Style { background: Some(Background::Color(p.chat)), border: border::rounded(32), ..Default::default() })
                     .into()
@@ -318,7 +343,8 @@ fn empty_node<'a>(icons: &Icons, icon: Icon, title: &str, line: String) -> Eleme
     .into()
 }
 
-fn timeline<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -> Element<'a, Msg> {
+fn timeline<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, kit: &'a Kit) -> Element<'a, Msg> {
+    let place = faces.place;
     let Some(tl) = state.timeline() else { return Column::new().height(Length::Fill).into() };
     if !tl.loaded() {
         return container(text("Loading messages…").style(style::text::muted)).center(Length::Fill).into();
@@ -358,7 +384,7 @@ fn timeline<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInf
         children.push(container(text(format!("Showing the newest {HISTORY_CAP} messages.")).size(11).style(style::text::faint)).center_x(Length::Fill).padding([8, 0]).into());
     }
     if tl.history_start && !searching {
-        children.push(welcome(target, place, kit));
+        children.push(welcome(target, faces, kit));
     }
     if all.is_empty() {
         let icon = if target.is_channel() { Icon::Hash } else { Icon::MessageCircle };
@@ -379,7 +405,7 @@ fn timeline<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInf
             }
             Row::Message { index, start } => {
                 let i = index_of[index];
-                message(state, target, place, all[i], names[i], start, kit)
+                message(state, target, faces, all[i], names[i], start, kit)
             }
         };
         children.push(el);
@@ -408,7 +434,7 @@ fn timeline<'a>(state: &'a State, target: &'a Target, place: Option<&'a PlaceInf
 #[cfg(test)]
 pub(super) fn timeline_for_tests<'a>(state: &'a State, kit: &'a Kit) -> Element<'a, Msg> {
     let target = state.open().expect("a conversation is open");
-    timeline(state, target, state.place(), kit)
+    timeline(state, target, Faces { place: state.place(), images: None }, kit)
 }
 
 /// `.date-divider` and `.new-divider`: a label between two 1 px lines.
@@ -427,7 +453,7 @@ fn gutter_w(density: Density) -> f32 {
 }
 
 /// `.reply-ref`: the line above a reply, with a connector from the avatar column, the original's author and a snippet.
-fn reply_line<'a>(r: &'a dissent_core::ReplyPreview, here: &links::MessagePlace, gutter: f32, p: &'static Palette) -> Element<'a, Msg> {
+fn reply_line<'a>(r: &'a dissent_core::ReplyPreview, here: &links::MessagePlace, gutter: f32, faces: Faces<'a>, p: &'static Palette) -> Element<'a, Msg> {
     let missing = r.text.is_none() || r.locked;
     let connector = stack![
         pin(container(Space::new()).width(32).height(2).style(fill(p.border_strong))).x(36).y(11),
@@ -444,7 +470,7 @@ fn reply_line<'a>(r: &'a dissent_core::ReplyPreview, here: &links::MessagePlace,
         let who = if r.author_name.is_empty() { "unknown".to_string() } else { r.author_name.clone() };
         let snippet: String = r.text.as_deref().map(dissent_ui_model::markdown::markdown_plain).unwrap_or_default().lines().next().unwrap_or("").to_string();
         line = line
-            .push(Avatar::new(seed, &r.author_name).size(AvatarSize::Xs))
+            .push(faces.avatar(seed, &r.author_name).size(AvatarSize::Xs))
             .push(text(who).size(13).font(fonts::MEDIUM).color(p.text).wrapping(text::Wrapping::None))
             .push(text(snippet).size(13).font(fonts::MEDIUM).color(p.muted).wrapping(text::Wrapping::None));
     }
@@ -452,7 +478,8 @@ fn reply_line<'a>(r: &'a dissent_core::ReplyPreview, here: &links::MessagePlace,
     button(container(line).height(22).clip(true)).padding(Padding { bottom: 2.0, ..Padding::ZERO }).width(Length::Fill).style(button::text).on_press_maybe(jump).into()
 }
 
-fn message<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>, m: &'a Item, name: &'a str, start: bool, kit: &'a Kit) -> Element<'a, Msg> {
+fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item, name: &'a str, start: bool, kit: &'a Kit) -> Element<'a, Msg> {
+    let place = faces.place;
     let p = kit.palette();
     let density = state.density();
     let gutter = gutter_w(density);
@@ -511,8 +538,8 @@ fn message<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>, 
     // The gutter: the author's avatar at the head of a group, else the time while the row is hovered.
     let gutter_el: Element<'a, Msg> = if start {
         let avatar = match density {
-            Density::Cozy => Avatar::new(&m.author, name).size(AvatarSize::Lg),
-            Density::Compact => Avatar::new(&m.author, name).custom_px(28.0, 11.0),
+            Density::Cozy => faces.avatar(&m.author, name).size(AvatarSize::Lg),
+            Density::Compact => faces.avatar(&m.author, name).custom_px(28.0, 11.0),
         };
         container(avatar).padding(Padding { left: 16.0, ..Padding::ZERO }).into()
     } else if hovered {
@@ -536,7 +563,7 @@ fn message<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>, 
     let (_, pad) = row_padding(density, false);
     let mut inner = Column::new();
     if let Some(r) = &m.reply_to {
-        inner = inner.push(reply_line(r, &here, gutter, p));
+        inner = inner.push(reply_line(r, &here, gutter, faces, p));
     }
     inner = inner.push(container(line).padding(Padding { top: pad, bottom: pad, left: 0.0, right: MSG_RIGHT }));
 
@@ -1042,5 +1069,18 @@ mod tests {
         assert_eq!(row_padding(Density::Cozy, false), (2.0, 2.0));
         assert_eq!(row_padding(Density::Compact, true), (11.0, 1.0));
         assert_eq!(row_padding(Density::Compact, false), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_person_with_a_loaded_picture_shows_it_and_others_show_initials() {
+        let images = super::super::shots::avatar_cache();
+        let mut place = PlaceInfo::default();
+        place.avatars.insert("maya".into(), "maya.png".into());
+        place.avatars.insert("lea".into(), "not-loaded-yet.png".into());
+        let faces = Faces { place: Some(&place), images: Some(&images) };
+        assert!(faces.pic("maya").is_some(), "a loaded picture shows");
+        assert!(faces.pic("lea").is_none(), "initials until the picture loads");
+        assert!(faces.pic("jonas").is_none(), "initials for someone with no picture");
+        assert!(Faces { place: Some(&place), images: None }.pic("maya").is_none(), "no cache, initials");
     }
 }

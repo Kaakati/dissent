@@ -78,6 +78,8 @@ pub struct PlaceInfo {
     pub group: Vec<(String, String)>,
     /// Display names by root id, for a conversation's messages, which carry none.
     pub names: HashMap<String, String>,
+    /// Avatar picture paths by root id, for the app's picture cache (the shell loads them).
+    pub avatars: HashMap<String, String>,
     pub members: Vec<MentionMember>,
     /// The user may mention everyone here.
     pub everyone: bool,
@@ -102,6 +104,9 @@ impl PlaceInfo {
             ..Default::default()
         };
         info.names.insert(me.root_id.clone(), me.display_name.clone());
+        if let Some(a) = &me.avatar {
+            info.avatars.insert(me.root_id.clone(), a.clone());
+        }
         match target {
             Target::Channel { community, channel } => {
                 let id = community.parse().map_err(|_| format!("bad id {community}"))?;
@@ -114,6 +119,9 @@ impl PlaceInfo {
                 info.upload_limit = info.upload_limit.min(view.max_file_size);
                 for m in &view.members {
                     info.names.insert(m.root_id.clone(), m.display_name.clone());
+                    if let Some(a) = &m.avatar {
+                        info.avatars.insert(m.root_id.clone(), a.clone());
+                    }
                     info.members.push(MentionMember {
                         root_id: m.root_id.clone(),
                         display_name: m.display_name.clone(),
@@ -130,6 +138,9 @@ impl PlaceInfo {
                 let name = conv.as_ref().map_or_else(|| peer.chars().take(8).collect(), |c| c.display_name.clone());
                 info.title = name.clone();
                 info.peer = Some(peer.clone());
+                if let Some(a) = conv.as_ref().and_then(|c| c.avatar.clone()) {
+                    info.avatars.insert(peer.clone(), a);
+                }
                 info.names.insert(peer.clone(), name.clone());
                 info.members.push(MentionMember { root_id: peer.clone(), display_name: name, ..Default::default() });
             }
@@ -139,6 +150,9 @@ impl PlaceInfo {
                     info.title = if c.display_name.is_empty() { c.name.clone() } else { c.display_name.clone() };
                     for m in &c.members {
                         info.group.push((m.root_id.clone(), m.display_name.clone()));
+                        if let Some(a) = &m.avatar {
+                            info.avatars.insert(m.root_id.clone(), a.clone());
+                        }
                         info.names.insert(m.root_id.clone(), m.display_name.clone());
                         info.members.push(MentionMember { root_id: m.root_id.clone(), display_name: m.display_name.clone(), ..Default::default() });
                     }
@@ -1461,14 +1475,14 @@ impl State {
 
     /// The pane, its header showing what `chrome` says. Its questions are [`State::layers`], which the app hosts
     /// over the window.
-    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit, chrome: Chrome) -> iced::Element<'a, Msg> {
+    pub fn view<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit, chrome: Chrome<'a>) -> iced::Element<'a, Msg> {
         view::pane(self, kit, chrome)
     }
 
     /// The pane without its header, for below a call's stage, where the call's header heads the page
     /// (`dm-call-split.tsx` renders `<ChatBody />`).
-    pub fn view_body<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit) -> iced::Element<'a, Msg> {
-        view::pane(self, kit, Chrome { header: false, ..Chrome::default() })
+    pub fn view_body<'a>(&'a self, _cx: &Cx<'a>, kit: &'a Kit, images: Option<&'a crate::ui::ImageCache>) -> iced::Element<'a, Msg> {
+        view::pane(self, kit, Chrome { header: false, images, ..Chrome::default() })
     }
 }
 
