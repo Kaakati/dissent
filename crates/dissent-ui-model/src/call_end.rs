@@ -19,7 +19,9 @@ pub enum EndReason {
     Cancelled,
     /// Everyone else had left, then the user hung up.
     TheyLeft,
-    /// A direct call that nobody answered: declined, or it rang out.
+    /// The other person of a direct call pressed Decline.
+    Declined,
+    /// A direct call that rang out without an answer. A call the other side's call setting refuses reads this way too.
     NoAnswer,
     /// The engine left because nobody else was in the call for the alone timeout.
     Alone,
@@ -34,6 +36,8 @@ pub struct EndFacts {
     pub you_left: bool,
     /// The engine said it left a call nobody else was in.
     pub left_alone: bool,
+    /// The engine said the person called declined it.
+    pub declined: bool,
     /// Someone else was in the call at some point.
     pub had_others: bool,
     /// How many others were in it at the last look.
@@ -50,6 +54,8 @@ pub fn classify(kind: CallKind, f: EndFacts) -> EndReason {
         EndReason::TheyLeft
     } else if f.you_left {
         EndReason::YouLeft
+    } else if kind == CallKind::Direct && !f.had_others && f.declined {
+        EndReason::Declined
     } else if kind == CallKind::Direct && !f.had_others {
         EndReason::NoAnswer
     } else {
@@ -62,6 +68,7 @@ pub fn title(reason: EndReason) -> &'static str {
     match reason {
         EndReason::Dropped => "Call dropped",
         EndReason::NoAnswer => "No answer",
+        EndReason::Declined => "Call declined",
         _ => "Call ended",
     }
 }
@@ -77,6 +84,7 @@ pub fn reason_text(reason: EndReason, kind: CallKind, name: &str, alone_after_se
         (EndReason::TheyLeft, CallKind::Direct) => format!("{name} hung up."),
         (EndReason::TheyLeft, _) => "Everyone else had left.".into(),
         (EndReason::NoAnswer, _) => format!("{name} didn\u{2019}t pick up."),
+        (EndReason::Declined, _) => format!("{name} declined the call."),
         (EndReason::Alone, _) => format!("Nobody else was here for {after}, so Dissent hung up for you."),
         (EndReason::Dropped, _) => "The connection was lost. Check your network, then try again.".into(),
     }
@@ -96,7 +104,7 @@ pub fn is_problem(reason: EndReason) -> bool {
 /// The one action after a call: call the person again, or go back into the room.
 pub fn again_label(kind: CallKind, reason: EndReason) -> &'static str {
     match (kind, reason) {
-        (CallKind::Direct, EndReason::NoAnswer | EndReason::Cancelled) => "Call again",
+        (CallKind::Direct, EndReason::NoAnswer | EndReason::Declined | EndReason::Cancelled) => "Call again",
         (CallKind::Direct, _) => "Call back",
         _ => "Rejoin",
     }
@@ -115,7 +123,7 @@ pub fn clock(ms: u64) -> String {
 
 /// "Lasted 12:04", or `None` for a call nobody answered.
 pub fn lasted(reason: EndReason, ms: u64) -> Option<String> {
-    (!matches!(reason, EndReason::NoAnswer | EndReason::Cancelled)).then(|| format!("Lasted {}", clock(ms)))
+    (!matches!(reason, EndReason::NoAnswer | EndReason::Declined | EndReason::Cancelled)).then(|| format!("Lasted {}", clock(ms)))
 }
 
 /// Who else was there: "With Ana", "With Ana and Ben", "With Ana, Ben and 3 others". `None` for nobody.
@@ -204,7 +212,23 @@ mod tests {
     use super::*;
 
     fn facts(you_left: bool, left_alone: bool, had_others: bool, others_at_end: usize) -> EndFacts {
-        EndFacts { you_left, left_alone, had_others, others_at_end }
+        EndFacts { you_left, left_alone, had_others, others_at_end, declined: false }
+    }
+
+    #[test]
+    fn a_declined_direct_call_says_so_and_a_rung_out_one_does_not() {
+        use CallKind::*;
+        let declined = EndFacts { declined: true, ..facts(false, false, false, 0) };
+        assert_eq!(classify(Direct, declined), EndReason::Declined);
+        assert_eq!(classify(Direct, facts(false, false, false, 0)), EndReason::NoAnswer, "rang out");
+        assert_eq!(classify(Direct, EndFacts { you_left: true, ..declined }), EndReason::Cancelled, "the user hung up first");
+        assert_eq!(classify(Group, EndFacts { had_others: true, others_at_end: 1, ..declined }), EndReason::Dropped, "groups unchanged");
+        assert_eq!(title(EndReason::Declined), "Call declined");
+        assert_eq!(title(EndReason::NoAnswer), "No answer");
+        assert_eq!(reason_text(EndReason::Declined, Direct, "Ana", 180), "Ana declined the call.");
+        assert_eq!(again_label(Direct, EndReason::Declined), again_label(Direct, EndReason::NoAnswer));
+        assert_eq!(lasted(EndReason::Declined, 5_000), None);
+        assert_eq!(toast_elsewhere(EndReason::Declined, Direct, "Ana", 180).as_deref(), Some("Ana declined the call."));
     }
 
     #[test]

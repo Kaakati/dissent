@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use dissent_core::{CallPolicy, ConvId, DmPolicy, EngineEvent};
 use tokio::sync::broadcast;
 
-use crate::calls::group_id_named;
+use crate::calls::{group_id_named, saw_declined};
 use crate::common::*;
 
 /// Every incoming-call event `rx` sees within `window`.
@@ -82,10 +82,12 @@ async fn each_setting_against_a_contact_and_a_blocked_caller() {
 
         // Friends only: a contact rings.
         bob.engine.set_call_policy(CallPolicy::Friends).expect("friends only");
+        let mut alice_events = alice.engine.subscribe();
         alice.engine.call_dm(bob.identity.root_id()).await.expect("call");
         let call = next_incoming(&mut bob_events).await;
         bob.engine.decline_call(call).await.expect("bob declines");
         eventually("alice's call ends", || alice.engine.call_state().is_none().then_some(())).await;
+        assert!(saw_declined(&mut alice_events), "a contact's Decline reads as declined");
 
         // No one: nobody rings, the contact included, and the entry says so.
         bob.engine.set_call_policy(CallPolicy::NoOne).expect("no one");
@@ -97,6 +99,8 @@ async fn each_setting_against_a_contact_and_a_blocked_caller() {
             vec!["Missed call from alice: you are not taking calls".to_string()]
         );
         eventually("alice's call ends", || alice.engine.call_state().is_none().then_some(())).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!saw_declined(&mut alice_events), "refused under No one, it reads as rang out");
 
         // Everyone, but alice is blocked: nothing rings and nothing is written.
         bob.engine.set_call_policy(CallPolicy::Everyone).expect("everyone");
@@ -193,6 +197,7 @@ async fn a_refused_call_looks_to_the_caller_like_an_unanswered_one() {
         let (refused, refused_took, refused_ringing) = caller_view(&alice, &bob).await;
         let (unanswered, unanswered_took, unanswered_ringing) = caller_view(&alice, &carol).await;
         assert_eq!(refused, unanswered, "the same call events");
+        assert!(!refused.iter().any(|k| k == "call_declined"), "a refused call reads as rang out, never declined: {refused:?}");
         assert_eq!(refused_ringing, unanswered_ringing, "the same look while it rings");
         let gap = refused_took.abs_diff(unanswered_took);
         assert!(gap < Duration::from_millis(1500), "ends {refused_took:?} and {unanswered_took:?} apart by {gap:?}");

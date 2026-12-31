@@ -667,6 +667,9 @@ pub(crate) struct Room {
     my_sid: u64,
     /// When the call started on this device, in milliseconds.
     started_ms: u64,
+    /// When this room was made. A caller makes it before inviting anyone, so no device can have started ringing
+    /// earlier: a `Decline` within the ring timeout of it was pressed, not rung out. See `declined_by_hand`.
+    made_at: Instant,
     /// The other person of a direct call.
     peer: Option<RootId>,
     deafened: AtomicBool,
@@ -1138,6 +1141,8 @@ pub struct CallView {
     pub scope: CallScope,
     /// Base32 root id of the other person, for a direct call.
     pub peer: Option<String>,
+    /// The other person's shown name, for a direct call, known before anyone answers.
+    pub peer_name: Option<String>,
     /// This device's mute state.
     pub muted: bool,
     /// Not built yet, so always false.
@@ -1310,6 +1315,7 @@ impl Room {
             scope,
             my_sid,
             started_ms: now_ms(),
+            made_at: Instant::now(),
             peer,
             deafened: AtomicBool::new(false),
             targets: Mutex::new(Vec::new()),
@@ -2754,9 +2760,13 @@ impl Engine {
                 // A group call keeps going: one member declining says nothing about the others.
                 let unanswered = self
                     .current_room(&room)
-                    .is_some_and(|r| matches!(r.scope, Scope::Dm) && lock(&r.peers).is_empty());
-                if unanswered {
+                    .filter(|r| matches!(r.scope, Scope::Dm) && lock(&r.peers).is_empty());
+                if let Some(r) = unanswered {
+                    let ring_timeout = *lock(&self.inner.calls.ring_timeout);
                     *lock(&self.inner.calls.current) = None;
+                    if declined_by_hand(r.made_at.elapsed(), ring_timeout) {
+                        self.emit(EngineEvent::CallDeclined { call_id: hex(&room) });
+                    }
                     self.emit(EngineEvent::CallUpdated);
                 }
                 CallReply::Ack
@@ -4022,6 +4032,7 @@ impl Engine {
             id: hex(&room.id),
             scope,
             peer: room.peer.map(|p| p.to_string()),
+            peer_name: room.peer.map(|p| w.display_name(&p)),
             muted: room.is_muted(),
             deafened: room.deafened.load(Ordering::Relaxed),
             camera: camera_on,
@@ -4574,6 +4585,15 @@ fn peer_gone(joined: Instant, media: Option<Instant>, roster: Option<Instant>, n
 /// How often the alone check looks: often enough to leave within a few percent of `after`, at most once a second.
 fn alone_check_every(after: Duration) -> Duration {
     (after / 20).clamp(Duration::from_millis(100), Duration::from_secs(1))
+}
+
+/// Whether a `Decline` for an unanswered direct call, `since` the caller made its room, was the other person's choice
+/// rather than their ring running out. The callee starts ringing only once the caller's invite arrives, after the room
+/// was made, and sends its ring-out `Decline` (also the one `ring_quietly` sends for a refused call) a full ring
+/// timeout later. Both sides ring for `Timings::ring_timeout`, so a `Decline` sooner than that was pressed. One that
+/// lands later reads as rang out, which is the safe side: a refused call never reads as declined.
+fn declined_by_hand(since: Duration, ring_timeout: Duration) -> bool {
+    since < ring_timeout
 }
 
 fn may_lead_moves(since: Option<Instant>, now: Instant, after: Duration) -> bool {
@@ -6452,6 +6472,15 @@ mod lonely_tests {
         assert!(!clock.note(true, left, ALONE_AFTER), "alone again: a fresh clock");
         assert!(!clock.note(true, left + Duration::from_secs(179), ALONE_AFTER), "earlier time alone does not count");
         assert!(clock.note(true, left + ALONE_AFTER, ALONE_AFTER));
+    }
+
+    #[test]
+    fn a_decline_within_the_ring_reads_as_declined_and_one_at_its_end_as_rang_out() {
+        let ring = Duration::from_secs(45);
+        assert!(declined_by_hand(Duration::from_secs(3), ring), "pressed Decline");
+        assert!(declined_by_hand(ring - Duration::from_millis(1), ring));
+        assert!(!declined_by_hand(ring, ring), "the callee's ring ran out: its timer started after the room");
+        assert!(!declined_by_hand(ring + Duration::from_secs(2), ring), "a late ring-out or a quietly refused call");
     }
 
     const PEER_TIMEOUT: Duration = Duration::from_secs(90);

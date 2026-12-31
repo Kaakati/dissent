@@ -157,6 +157,8 @@ struct Seen {
     alone_since: Option<u64>,
     /// The engine said it left this call for being alone.
     left_alone: bool,
+    /// The engine said the person called declined this call.
+    declined: bool,
     /// Where the call was, kept after Leave forgets `connection`.
     place: Option<Place>,
     name: String,
@@ -705,6 +707,14 @@ impl State {
                     }
                     None => Task::none(),
                 }
+            }
+            // Comes before the `CallUpdated` that ends the call; should the summary already be written, it is this one.
+            EngineEvent::CallDeclined { .. } => {
+                self.seen.declined = true;
+                if let Some(e) = self.ended.as_mut().filter(|e| e.reason == EndReason::NoAnswer) {
+                    e.reason = EndReason::Declined;
+                }
+                Task::none()
             }
             _ => Task::none(),
         }
@@ -1571,7 +1581,7 @@ impl State {
         let seen = std::mem::take(&mut self.seen);
         let Some(place) = seen.place.clone().or_else(|| self.connection.clone()) else { return Task::none() };
         let kind = kind_of(c.scope);
-        let facts = EndFacts { you_left, left_alone: seen.left_alone, had_others: !seen.people.is_empty(), others_at_end: c.participants.len() };
+        let facts = EndFacts { you_left, left_alone: seen.left_alone, declined: seen.declined, had_others: !seen.people.is_empty(), others_at_end: c.participants.len() };
         let reason = call_end::classify(kind, facts);
         let name = match kind {
             CallKind::Direct => seen.people.first().map(|(_, n)| n.clone()).or_else(|| self.live_name()).unwrap_or(seen.name),

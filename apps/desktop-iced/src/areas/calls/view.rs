@@ -113,7 +113,7 @@ impl State {
         };
         match call.scope {
             CallScope::Channel => call.channel_name.as_ref().map_or_else(|| "Voice channel".into(), |n| format!("#{n}")),
-            CallScope::Dm => call.participants.first().map(|p| p.display_name.clone()).or_else(|| self.live_name()).unwrap_or_else(|| "Direct call".into()),
+            CallScope::Dm => call.participants.first().map(|p| p.display_name.clone()).or_else(|| self.live_name()).or_else(|| call.peer_name.clone()).unwrap_or_else(|| "Direct call".into()),
             CallScope::Group => self.group_name.clone().or_else(|| self.live_name()).unwrap_or_else(|| "Group call".into()),
         }
     }

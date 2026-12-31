@@ -599,7 +599,8 @@ The SFrame header stays in the clear, so the forwarder still routes by key ID. A
 
 ## How a call ends (desktop UI)
 
-The engine reports no end reason, so the calls area works it out from what it saw (`dissent_ui_model::call_end`):
+The engine reports no end reason beyond `CallLeftAlone` and `CallDeclined`, so the calls area works it out from what it
+saw (`dissent_ui_model::call_end`):
 
 | Seen | Reason | Words |
 |---|---|---|
@@ -607,7 +608,8 @@ The engine reports no end reason, so the calls area works it out from what it sa
 | Leave pressed, others had left | They left | "Ana hung up." / "Everyone else had left." |
 | Leave pressed in a direct call nobody answered | Cancelled | "You hung up before Ana answered." |
 | Leave pressed | You left | "You hung up." / "You left #general." |
-| A direct call went away with nobody ever in it (declined, or rang out) | No answer | "Ana didn't pick up." |
+| A direct call went away with nobody ever in it, after the engine sent `CallDeclined` | Declined ("Call declined") | "Ana declined the call." |
+| A direct call went away with nobody ever in it (rang out) | No answer | "Ana didn't pick up." |
 | Anything else (the call went away on its own) | Dropped | "The connection was lost. Check your network, then try again." |
 
 While this device is alone in a call, the stage shows a strip in place of the route banner: "Calling Ana…" for a
@@ -615,12 +617,24 @@ direct call still ringing, else who left and "The call ends in 2:41 unless someo
 `Timings::alone_leave_after` (`ALONE_AFTER_MS` in the area mirrors it). A direct call stays up after the other side
 hangs up until then; whether a direct call should end at once when the other side hangs up is an open decision.
 
+Declined or rang out, without a wire change: the callee answers both with the same `CallMsg::Decline`, sent at once
+when the user presses Decline and a full `Timings::ring_timeout` after the invite arrived when the call rings out. The
+caller's engine times a `Decline` for its unanswered direct call from when it made the room, before inviting anyone,
+so no callee device can have started ringing earlier: one sooner than the ring timeout was pressed and is reported with
+`CallDeclined` just before the `CallUpdated` that ends the call; one at or after it, and the caller's own ring-out,
+read as no answer. Both sides ring for the same 45 seconds (pinned by a unit test in `timings.rs`; it is not a user
+setting, and every release so far has used 45), so the rule holds against older clients too. A late user Decline (a
+press in the last instant, or a slow path) reads as no answer: the error falls on the private side. A call the callee's
+"Who can call you" setting refuses (`call_privacy::ring_quietly`) sends its `Decline` only after the full ring timeout,
+so it always reads as no answer and never tells the caller they were turned away. Group and channel calls are
+unchanged.
+
 When the call ends the summary shows where the call was: a voice channel's board becomes a card (why, "Lasted 12:04 ·
 With Ana and Ben", the faces, Rejoin and Dismiss); a direct or group call's conversation gets a strip across its top
 with Call back or Rejoin. The summary is written the moment Leave is pressed, not after the engine has told every
 peer, and goes when dismissed, when a new call starts, or when the user moves on from its place. The call bar keeps
 saying "Call ended" for 6 seconds instead of vanishing under the pointer. An end the user did not cause (dropped,
-alone, no answer) is toasted when its place is not on screen. The join and leave sounds play on roster changes.
+alone, declined, no answer) is toasted when its place is not on screen. The join and leave sounds play on roster changes.
 
 ## Limits of the spike
 

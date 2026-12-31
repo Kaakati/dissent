@@ -8,6 +8,19 @@ use dissent_core::{
 };
 use std::time::Duration;
 
+/// Whether `rx` holds a `CallDeclined` among the events it has queued.
+pub(crate) fn saw_declined(rx: &mut tokio::sync::broadcast::Receiver<EngineEvent>) -> bool {
+    use tokio::sync::broadcast::error::TryRecvError;
+    let mut seen = false;
+    loop {
+        match rx.try_recv() {
+            Ok(e) => seen |= matches!(e, EngineEvent::CallDeclined { .. }),
+            Err(TryRecvError::Lagged(_)) => {}
+            Err(_) => return seen,
+        }
+    }
+}
+
 /// Makes `a` and `b` contacts of each other, so a DM call between them is allowed.
 /// Creates a community with a voice channel and joins every peer to it. Returns the community,
 /// the voice channel, and the peers in the same order.
@@ -298,6 +311,7 @@ async fn unanswered_call_rings_then_counts_as_missed_with_no_media() {
     make_contacts_ready(&alice, &bob).await;
     alice.engine.set_ring_timeout(Duration::from_secs(2));
     bob.engine.set_ring_timeout(Duration::from_secs(2));
+    let mut alice_events = alice.engine.subscribe();
     let mut bob_events = bob.engine.subscribe();
 
     alice
@@ -334,6 +348,9 @@ async fn unanswered_call_rings_then_counts_as_missed_with_no_media() {
         alice.engine.call_state().is_none().then_some(())
     })
     .await;
+    // Give bob's ring-out Decline time to land too: a call that rang out never reads as declined.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!saw_declined(&mut alice_events), "a rung-out call is not declined");
     assert!(
         bob.engine.accept_call(call_id).await.is_err(),
         "a missed call cannot be accepted"
@@ -347,6 +364,7 @@ async fn declined_call_never_connects() {
     let alice = peer("alice").await;
     let bob = peer("bob").await;
     make_contacts_ready(&alice, &bob).await;
+    let mut alice_events = alice.engine.subscribe();
     let mut bob_events = bob.engine.subscribe();
     alice
         .engine
@@ -357,6 +375,7 @@ async fn declined_call_never_connects() {
 
     bob.engine.decline_call(call_id.clone()).await.expect("decline");
     eventually("alice's call ends", || alice.engine.call_state().is_none().then_some(())).await;
+    assert!(saw_declined(&mut alice_events), "alice is told bob declined, not that it rang out");
     assert!(bob.engine.call_state().is_none());
     assert!(bob.engine.accept_call(call_id).await.is_err());
     finish(vec![alice, bob]).await;

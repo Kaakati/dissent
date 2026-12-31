@@ -48,6 +48,7 @@ fn call(scope: CallScope, peer: Option<&str>, count: usize) -> CallView {
         id: "call".into(),
         scope,
         peer: peer.map(Into::into),
+        peer_name: peer.map(|_| PEOPLE[0].1.into()),
         muted: false,
         deafened: false,
         camera: false,
@@ -233,7 +234,8 @@ fn land(app: &mut App, call: Option<CallView>) {
 }
 
 /// How a call ends: alone in a voice channel (counting down), the channel's summary after the automatic leave, a
-/// direct call still ringing, the other side gone, and a dropped direct call's strip over the conversation.
+/// direct call still ringing, the other side gone, a dropped direct call's strip over the conversation, and a direct
+/// call declined or rung out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh dissent-desktop-iced lib --ignored calls::shots::"]
 async fn how_a_call_ends() {
@@ -269,5 +271,15 @@ async fn how_a_call_ends() {
     land(&mut app, None);
     assert_eq!(app.calls.ended().map(|e| e.reason), Some(EndReason::Dropped));
     shoot(&mut app, "iced-call-ended-dm").await;
+    // A direct call Maya declines says so; one that rings out says she didn't pick up.
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 0)));
+    app.calls.seen.declined = true;
+    land(&mut app, None);
+    assert_eq!(app.calls.ended().map(|e| e.reason), Some(EndReason::Declined));
+    shoot(&mut app, "iced-call-declined").await;
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 0)));
+    land(&mut app, None);
+    assert_eq!(app.calls.ended().map(|e| e.reason), Some(EndReason::NoAnswer));
+    shoot(&mut app, "iced-call-no-answer").await;
     engine.shutdown().await.expect("shutdown");
 }

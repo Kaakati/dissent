@@ -51,6 +51,7 @@ fn dm_call(peer: &str, screen: bool) -> CallView {
         id: "call".into(),
         scope: CallScope::Dm,
         peer: Some(peer.into()),
+        peer_name: None,
         muted: false,
         deafened: false,
         camera: false,
@@ -390,9 +391,9 @@ async fn a_declined_call_stops_ringing_and_a_quick_reply_reaches_the_caller() {
     bob.act(Msg::QuickReply("Can't talk now".into())).await;
     assert!(bob.state.ringing().is_none(), "the reply declines the call");
     assert!(bob.state.call().is_none());
-    // Declined with nobody else in it, Alice's call ends on its own and says so.
+    // Declined with nobody else in it, Alice's call ends on its own and says Bob declined, not that it rang out.
     alice.until("alice's call ends unanswered", |s| s.state.call().is_none()).await;
-    assert_eq!(alice.state.ended().map(|e| e.reason), Some(EndReason::NoAnswer));
+    assert_eq!(alice.state.ended().map(|e| e.reason), Some(EndReason::Declined));
     let end = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let got = alice.engine.conversations().into_iter().any(|c| c.kind == "dm" && c.peer == b_root && c.last_text.contains("Can't talk now"));
