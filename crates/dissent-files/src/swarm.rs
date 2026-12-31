@@ -1,7 +1,12 @@
 //! Downloads from many providers at once. The missing ciphertext is cut into slices; each provider works through the
-//! slices one at a time, and a slice a provider fails on goes back for another. Every chunk is verified against the
-//! blob's hash as it arrives, as in a single-provider fetch, so a bad provider costs only its own slice. See
+//! slices, and a slice a provider fails on goes back for another. Every chunk is verified against the blob's hash as it
+//! arrives, as in a single-provider fetch, so a bad provider costs only its own slices. See
 //! `docs/design/14-file-tracker.md`, "Downloads".
+//!
+//! A provider asks for one slice at a time to begin with. Each request costs a round trip with nothing moving, so a
+//! fast provider asks for several slices in one request, enough for about [`REQUEST_TARGET`] at the rate its last
+//! request ran. A provider that runs out of slices waits while others still have slices in flight, so a slice one of
+//! them gives back is taken up again by whoever is free.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -18,7 +23,7 @@ use tokio::sync::mpsc;
 use crate::error::{FilesError, Result};
 use crate::file_ref::FileRef;
 use crate::store::{store_err, Files, Timeouts, DISK_MARGIN};
-use crate::tally::{SourceCount, PIECE_BYTES};
+use crate::tally::{ReportPace, SourceCount, PIECE_BYTES};
 
 /// A slice: 4 MiB of ciphertext, in 1 KiB chunks. A multiple of the store's 16 KiB chunk groups.
 const SLICE_CHUNKS: u64 = 4096;
@@ -29,9 +34,11 @@ const MAX_FAILURES: u32 = 2;
 /// The pause after a busy answer, doubling up to the longest, and back to the first after a slice comes in.
 const BUSY_FIRST: std::time::Duration = std::time::Duration::from_millis(250);
 const BUSY_LONGEST: std::time::Duration = std::time::Duration::from_secs(4);
-/// The shortest time between two reports of a download. Bytes arrive per 16 KiB, thousands of times a second on a fast
-/// link, and each report takes a lock and may reach the UI.
-const REPORT_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long one request should run at the provider's last rate: long enough that the round trip between two requests
+/// costs little, short enough that the slices still spread over the providers.
+const REQUEST_TARGET: std::time::Duration = std::time::Duration::from_secs(1);
+/// Most slices in one request: 64 MiB.
+const MAX_BATCH: usize = 16;
 
 /// A shared download cap: bytes per second for every swarm download together, or none.
 #[derive(Default)]
@@ -157,7 +164,11 @@ impl Files {
             }
             start = end;
         }
-        let queue = Arc::new(Mutex::new(slices));
+        let workers = from.len().min(MAX_PARALLEL);
+        let queue = Arc::new(Queue {
+            state: Mutex::new(QueueState { slices, in_flight: 0, workers }),
+            changed: tokio::sync::Notify::new(),
+        });
         let (tx, mut rx) = mpsc::channel::<Event>(256);
         let mut workers = tokio::task::JoinSet::new();
         for (provider, addr) in from.iter().take(MAX_PARALLEL).enumerate() {
@@ -180,7 +191,7 @@ impl Files {
         let mut held = base;
         let mut last_error = String::from("no provider had the blob");
         let mut failed: Vec<usize> = Vec::new();
-        let mut reported = std::time::Instant::now();
+        let mut pace = ReportPace::new();
         while let Some(event) = rx.recv().await {
             match event {
                 Event::Bytes { provider, bytes } => {
@@ -189,8 +200,7 @@ impl Files {
                     c.busy = false;
                     c.bytes += bytes;
                     c.pieces = c.bytes / PIECE_BYTES;
-                    if reported.elapsed() >= REPORT_EVERY {
-                        reported = std::time::Instant::now();
+                    if pace.due() {
                         progress(held, cipher_size);
                         sources(&counts);
                     }
@@ -295,11 +305,80 @@ async fn missing(store: &FsStore, hash: Hash) -> Result<ChunkRanges> {
     Ok(missing.ranges.as_single().map(|(_, r)| r.clone()).unwrap_or_else(ChunkRanges::empty))
 }
 
-/// Why one slice did not come from a provider.
+/// Why one request did not come from a provider.
 enum SliceError {
     /// Its upload slots are full.
     Busy,
     Failed(FilesError),
+}
+
+/// The slices no provider holds now, shared by the workers of one download.
+struct Queue {
+    state: Mutex<QueueState>,
+    /// Told when slices come back or a request ends, so a worker waiting for work looks again.
+    changed: tokio::sync::Notify,
+}
+
+struct QueueState {
+    slices: VecDeque<ChunkRanges>,
+    /// Requests running now. Their slices may come back.
+    in_flight: usize,
+    /// Workers still running.
+    workers: usize,
+}
+
+impl Queue {
+    fn lock(&self) -> std::sync::MutexGuard<'_, QueueState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Up to `want` slices for one request, taken from the front so they are next to each other, and never more than
+    /// this worker's share of what is left. Waits while the queue is empty and other requests run, since their slices
+    /// may come back. `None` once nothing is left to fetch.
+    async fn take(&self, want: usize) -> Option<Vec<ChunkRanges>> {
+        loop {
+            // Made before the look, so a change between the look and the wait is not missed.
+            let changed = self.changed.notified();
+            {
+                let mut q = self.lock();
+                if !q.slices.is_empty() {
+                    let share = q.slices.len().div_ceil(q.workers.max(1));
+                    let n = want.min(share).max(1);
+                    let batch: Vec<ChunkRanges> = (0..n).filter_map(|_| q.slices.pop_front()).collect();
+                    q.in_flight += 1;
+                    return Some(batch);
+                }
+                if q.in_flight == 0 {
+                    return None;
+                }
+            }
+            changed.await;
+        }
+    }
+
+    /// Ends a request, putting back the slices in `back`.
+    fn done(&self, back: Vec<ChunkRanges>) {
+        let mut q = self.lock();
+        q.in_flight = q.in_flight.saturating_sub(1);
+        q.slices.extend(back);
+        drop(q);
+        self.changed.notify_waiters();
+    }
+
+    /// A worker stopped.
+    fn leave(&self) {
+        let mut q = self.lock();
+        q.workers = q.workers.saturating_sub(1);
+        drop(q);
+        self.changed.notify_waiters();
+    }
+}
+
+/// How many slices the next request asks for, after one that moved `bytes` in `took`.
+fn next_batch(bytes: u64, took: std::time::Duration) -> usize {
+    let rate = bytes as f64 / took.as_secs_f64().max(0.001);
+    let slices = rate * REQUEST_TARGET.as_secs_f64() / (SLICE_CHUNKS * 1024) as f64;
+    (slices.ceil() as usize).clamp(1, MAX_BATCH)
 }
 
 struct Worker {
@@ -311,12 +390,17 @@ struct Worker {
     addr: EndpointAddr,
     hash: Hash,
     provider: usize,
-    queue: Arc<Mutex<VecDeque<ChunkRanges>>>,
+    queue: Arc<Queue>,
     tx: mpsc::Sender<Event>,
 }
 
 impl Worker {
     async fn run(self) {
+        self.work().await;
+        self.queue.leave();
+    }
+
+    async fn work(&self) {
         let timeouts = self.timeouts;
         let conn = match tokio::time::timeout(timeouts.connect, self.endpoint.connect(self.addr.clone(), iroh_blobs::ALPN)).await {
             Ok(Ok(conn)) => conn,
@@ -325,23 +409,30 @@ impl Worker {
         };
         let mut failures = 0;
         let mut pause = BUSY_FIRST;
-        loop {
-            let Some(slice) = self.queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front() else {
-                break;
-            };
+        let mut want = 1;
+        while let Some(batch) = self.queue.take(want).await {
             // Another provider may have filled part of it since, after a failure.
             let wanted = match missing(&self.store, self.hash).await {
-                Ok(missing) => slice.clone() & missing,
-                Err(e) => return self.fail(e.to_string()).await,
+                Ok(missing) => batch.iter().fold(ChunkRanges::empty(), |all, s| all | (s.clone() & missing.clone())),
+                Err(e) => {
+                    self.queue.done(batch);
+                    return self.fail(e.to_string()).await;
+                }
             };
             if wanted.is_empty() {
+                self.queue.done(Vec::new());
                 continue;
             }
-            match self.get(&conn, wanted).await {
-                Ok(()) => pause = BUSY_FIRST,
-                // Others may take the slice meanwhile; this provider is asked again after the pause, for whatever is left.
+            let started = std::time::Instant::now();
+            match self.get(&conn, wanted, batch.len() as u64).await {
+                Ok(bytes) => {
+                    self.queue.done(Vec::new());
+                    pause = BUSY_FIRST;
+                    want = next_batch(bytes, started.elapsed());
+                }
+                // Others may take the slices meanwhile; this provider is asked again after the pause, for whatever is left.
                 Err(SliceError::Busy) if self.busy_retry => {
-                    self.queue.lock().unwrap_or_else(PoisonError::into_inner).push_back(slice);
+                    self.queue.done(batch);
                     let _ = self.tx.send(Event::Busy { provider: self.provider }).await;
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(BUSY_LONGEST);
@@ -351,8 +442,9 @@ impl Worker {
                         SliceError::Busy => FilesError::Fetch("the provider's upload slots are full".to_owned()),
                         SliceError::Failed(e) => e,
                     };
-                    self.queue.lock().unwrap_or_else(PoisonError::into_inner).push_back(slice);
+                    self.queue.done(batch);
                     failures += 1;
+                    want = 1;
                     let _ = self.tx.send(Event::Failed { provider: self.provider, error: e.to_string() }).await;
                     if failures >= MAX_FAILURES {
                         break;
@@ -363,9 +455,10 @@ impl Worker {
         conn.close(0u32.into(), b"done");
     }
 
-    /// Fetches one slice. A provider that sends more than a slice holds is cut off.
-    async fn get(&self, conn: &iroh::endpoint::Connection, ranges: ChunkRanges) -> std::result::Result<(), SliceError> {
-        let limit = SLICE_CHUNKS * 1024;
+    /// Fetches the `ranges` of `slices` slices, and says how many bytes came. A provider that sends more than the slices
+    /// hold is cut off.
+    async fn get(&self, conn: &iroh::endpoint::Connection, ranges: ChunkRanges, slices: u64) -> std::result::Result<u64, SliceError> {
+        let limit = slices * SLICE_CHUNKS * 1024;
         let timeouts = self.timeouts;
         let request = GetRequest::blob_ranges(self.hash, ranges);
         let stream = self.store.remote().execute_get(conn.clone(), request).stream();
@@ -388,7 +481,7 @@ impl Worker {
                         }
                     }
                 }
-                Ok(Some(GetProgressItem::Done(_))) => return Ok(()),
+                Ok(Some(GetProgressItem::Done(_))) => return Ok(last),
                 Ok(Some(GetProgressItem::Error(e))) if e.iroh_error_code() == Some(iroh_blobs::protocol::ERR_LIMIT) => {
                     return Err(SliceError::Busy);
                 }
@@ -399,6 +492,62 @@ impl Worker {
 
     async fn fail(&self, error: String) {
         let _ = self.tx.send(Event::Failed { provider: self.provider, error }).await;
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_fast_provider_asks_for_about_a_second_of_slices_and_a_slow_one_for_one() {
+        let slice = SLICE_CHUNKS * 1024;
+        // 4 MiB in 2 s: one slice is already two seconds' worth.
+        assert_eq!(next_batch(slice, Duration::from_secs(2)), 1);
+        // 4 MiB in 100 ms (40 MB/s): ten slices last about a second.
+        assert_eq!(next_batch(slice, Duration::from_millis(100)), 10);
+        // Faster than that is capped, and nothing moved asks for one.
+        assert_eq!(next_batch(slice, Duration::from_millis(1)), MAX_BATCH);
+        assert_eq!(next_batch(0, Duration::from_secs(1)), 1);
+    }
+
+    fn queue(slices: usize, workers: usize) -> Queue {
+        Queue {
+            state: Mutex::new(QueueState {
+                slices: (0..slices as u64).map(|i| ChunkRanges::chunks(i * SLICE_CHUNKS..(i + 1) * SLICE_CHUNKS)).collect(),
+                in_flight: 0,
+                workers,
+            }),
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_no_more_than_a_workers_share_of_what_is_left() {
+        let q = queue(8, 2);
+        assert_eq!(q.take(16).await.unwrap().len(), 4, "half of eight for one of two workers");
+        assert_eq!(q.take(1).await.unwrap().len(), 1);
+        assert_eq!(q.take(16).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_free_worker_waits_for_slices_another_gives_back_and_stops_when_none_are_left() {
+        let q = Arc::new(queue(1, 2));
+        let first = q.take(1).await.unwrap();
+        // The queue is empty but a request runs: the second worker waits instead of stopping.
+        let waiting = tokio::spawn({
+            let q = q.clone();
+            async move { q.take(1).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "it waits while a slice is in flight");
+        // The first worker fails and gives its slice back; the waiting worker takes it.
+        q.done(first);
+        let taken = tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap();
+        assert_eq!(taken.map(|b| b.len()), Some(1));
+        q.done(Vec::new());
+        assert!(q.take(1).await.is_none(), "nothing left and nothing in flight");
     }
 }
 

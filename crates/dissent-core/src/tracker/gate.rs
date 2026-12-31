@@ -83,7 +83,7 @@ impl Engine {
         let take = state.slots.take(key, device, max, knows, Instant::now());
         match take {
             Take::Busy => *state.slot_refusals.entry(device).or_default() += 1,
-            Take::Held(_) => *state.slot_holds.entry(device).or_default() += 1,
+            Take::Held(..) => *state.slot_holds.entry(device).or_default() += 1,
             Take::Granted => {}
         }
         take
@@ -98,8 +98,9 @@ impl Engine {
 
     /// Forgets a held request that waited too long. It is refused.
     pub(crate) fn forget_slot(&self, key: RequestKey, device: DeviceId) {
+        let max = self.upload_slots_max();
         let mut state = self.inner.tracker.lock().unwrap_or_else(PoisonError::into_inner);
-        state.slots.forget(key);
+        state.slots.forget(key, max, Instant::now());
         *state.slot_refusals.entry(device).or_default() += 1;
     }
 

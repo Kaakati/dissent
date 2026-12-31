@@ -309,6 +309,15 @@ Not events, and not gossip: each device asks (built in phase 3, `tracker::swarm`
   holders first (freshest answer first), then partial holders, then the listers' devices. A provider that fails a
   slice (bad chunk, stall, or no copy) puts it back for another; after two failures it is dropped. Rarest-first
   ordering of slices is not built: slices go in file order.
+- **One request per provider at a time, sized to its speed**: each request costs a round trip with nothing moving, so
+  a provider's next request asks for as many neighbouring slices as its last request's rate moves in about 1 s, up to
+  16 (64 MiB), and never more than its share of what is left. A provider that runs out of slices waits while others
+  still have requests running, so a slice one of them gives back is taken up by whoever is free; before, it stopped, and
+  the last slices could be left to the one provider that kept failing them.
+- **Windows stay at the QUIC defaults** (1.25 MB per stream): one stream moves at most one window per round trip, about
+  8 MB/s per request over a relay's 150 ms. A larger stream window is not safe with noq: its reassembler closes the
+  connection ("too many gaps in stream buffer") once a stream holds more than 1024 out-of-order fragments, which a lossy
+  path reaches with several MB in flight.
 - Receipt: on completion the downloader publishes `FileReceipt` with the bytes each provider's root delivered.
   Providers that failed any slice get no credit, nor does the downloader's own root.
 - Download rules (ratio after N GB, seed for N h) are kept by the member's own app; `seed_hours` sets the seed limit
@@ -457,14 +466,17 @@ whatever the slots say.
 
 - **Counted at the blob gate**, per request, from the GET until its transfer events end. Requests from one device count
   together.
-- **Full**: a downloader whose app answers `Request::Features` with `FEATURE_SEED_SLOTS` is refused at once with
-  iroh-blobs' `RateLimited` (reset code `ERR_LIMIT`). Its swarm download puts the slice back for other holders, shows the
-  provider as busy, and asks it again after 250 ms, doubling to 4 s, back to 250 ms after a slice comes in. A busy answer is
-  not one of the two failures that drop a provider.
+- **Full**: a downloader whose app answers `Request::Features` with `FEATURE_SEED_SLOTS` is held for up to 1 s
+  (`BUSY_HOLD`), so a slot that frees meanwhile goes to it at once, then refused with iroh-blobs' `RateLimited` (reset code
+  `ERR_LIMIT`). Refused at once, as before, it paused 250 ms or more, and the slot it was owed stood idle until it asked
+  again. Its swarm download puts the slice back for other holders, shows the provider as busy, and asks it again after
+  250 ms, doubling to 4 s, back to 250 ms after a slice comes in. A busy answer is not one of the two failures that drop a
+  provider. When the hold is full (below) it is refused at once.
 - **Older downloaders**, and devices that have not answered the probe yet, would count a refusal as a failure, so their
   request is held instead until a slot frees: at most 30 s, 16 requests in all and 4 per device, then refused.
 - **Fair**: a freed slot goes to whoever waited longest, held or refused in the last 10 s, before a device that just
-  finished a slice and asks again. No device takes more than half the slots, rounded up, while another wants one.
+  finished a slice and asks again. A held request that gives up keeps its claim from when it began to wait; a slot granted
+  to it just as it gave up is handed on, not lost. No device takes more than half the slots, rounded up, while another wants one.
 - **Shown**: My seeding has "Uploading n of m"; a file page shows a busy provider as "Busy, asking again", and "Waiting
   for a free upload slot" while every provider is busy.
 

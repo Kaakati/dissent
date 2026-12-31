@@ -1,10 +1,11 @@
 //! Upload slots: how many tracker seeds this device sends at once. Every seed is available; `SeedingSettings::max_active`
 //! is the number of GET requests for seeds served at the same time. See `docs/design/14-file-tracker.md`, "Upload slots".
 //!
-//! A request that finds the slots full is answered at once: a downloader that knows the busy answer (`FEATURE_SEED_SLOTS`)
-//! is refused with iroh-blobs' `RateLimited`, moves on to other holders and asks again later. A downloader that does not
-//! know it would count the refusal as a failure and drop this device, so its request is held instead, for a while, until a
-//! slot frees. A freed slot goes to whoever waited longest, so nobody keeps a slot by asking again the moment a slice ends.
+//! A request that finds the slots full is held, so a slot that frees goes on at once instead of standing idle until
+//! someone asks again. A downloader that knows the busy answer (`FEATURE_SEED_SLOTS`) is held for [`BUSY_HOLD`], then
+//! refused with iroh-blobs' `RateLimited`, moves on to other holders and asks again later. A downloader that does not know
+//! it would count the refusal as a failure and drop this device, so it is held for longer, [`HOLD`]. A freed slot goes to
+//! whoever waited longest, so nobody keeps a slot by asking again the moment a slice ends.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -17,8 +18,11 @@ pub(crate) type RequestKey = (u64, u64);
 
 /// How long a refused downloader keeps its claim on the next free slot.
 const CLAIM: Duration = Duration::from_secs(10);
-/// How long a held request waits for a slot before it is refused.
+/// How long a held request of a downloader that does not know the busy answer waits for a slot before it is refused.
 pub(crate) const HOLD: Duration = Duration::from_secs(30);
+/// How long a held request of a downloader that knows the busy answer waits. Refused at once, it paused 250 ms to 4 s
+/// before asking again, and a slot that freed meanwhile stood idle, owed to it.
+pub(crate) const BUSY_HOLD: Duration = Duration::from_secs(1);
 /// Most requests held at once, and most from one device.
 const MAX_HELD: usize = 16;
 const MAX_HELD_PER_PEER: usize = 4;
@@ -30,8 +34,9 @@ pub(crate) enum Take {
     Granted,
     /// Refused: the slots are full.
     Busy,
-    /// Held: the receiver says when it was granted a slot. Dropped unanswered, or after `HOLD`, it is refused.
-    Held(oneshot::Receiver<()>),
+    /// Held: the receiver says when it was granted a slot. Dropped unanswered, or after the duration given, it is
+    /// refused.
+    Held(oneshot::Receiver<()>, Duration),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,20 +98,28 @@ impl Slots {
             self.active.insert(key, device);
             return Take::Granted;
         }
+        let from_peer = self.held.iter().filter(|h| h.device == device).count();
+        let room_to_hold = self.held.len() < MAX_HELD && from_peer < MAX_HELD_PER_PEER;
         if knows_busy {
             // A device that already has its share is not owed the next slot: it is already being served.
+            if room == Room::Full && room_to_hold {
+                return self.hold(key, device, now, BUSY_HOLD);
+            }
             if room == Room::Full && !self.claims.iter().any(|(d, _)| *d == device) {
                 self.claims.push((device, now));
             }
             return Take::Busy;
         }
-        let from_peer = self.held.iter().filter(|h| h.device == device).count();
-        if self.held.len() >= MAX_HELD || from_peer >= MAX_HELD_PER_PEER {
+        if !room_to_hold {
             return Take::Busy;
         }
+        self.hold(key, device, now, HOLD)
+    }
+
+    fn hold(&mut self, key: RequestKey, device: DeviceId, now: Instant, for_at_most: Duration) -> Take {
         let (grant, wait) = oneshot::channel();
         self.held.push_back(Held { key, device, since: now, grant });
-        Take::Held(wait)
+        Take::Held(wait, for_at_most)
     }
 
     /// Ends a served request, and hands its slot on to the longest-held request that may take it.
@@ -115,9 +128,19 @@ impl Slots {
         self.hand_on(max.max(1), now);
     }
 
-    /// Forgets a held request that stopped waiting.
-    pub(crate) fn forget(&mut self, key: RequestKey) {
-        self.held.retain(|h| h.key != key);
+    /// Forgets a held request that stopped waiting. It keeps its claim on the next slot, from when it began to wait. A slot
+    /// granted to it as it gave up is handed on, or it would stay taken with nothing sent.
+    pub(crate) fn forget(&mut self, key: RequestKey, max: usize, now: Instant) {
+        if let Some(i) = self.held.iter().position(|h| h.key == key) {
+            if let Some(h) = self.held.remove(i) {
+                if !self.claims.iter().any(|(d, _)| *d == h.device) {
+                    self.claims.push((h.device, h.since));
+                }
+            }
+        }
+        if self.active.remove(&key).is_some() {
+            self.hand_on(max.max(1), now);
+        }
     }
 
     fn hand_on(&mut self, max: usize, now: Instant) {
@@ -165,10 +188,45 @@ mod tests {
         let now = Instant::now();
         assert!(granted(&s.take((1, 1), dev(1), 2, true, now)));
         assert!(granted(&s.take((2, 1), dev(2), 2, true, now)));
+        // The hold is full, so the next is refused at once.
+        let mut waits = Vec::new();
+        for n in 0..MAX_HELD as u64 {
+            let Take::Held(w, BUSY_HOLD) = s.take((10 + n, 1), dev(10 + n as u8), 2, true, now) else { panic!("held briefly") };
+            waits.push(w);
+        }
         assert!(matches!(s.take((3, 1), dev(3), 2, true, now), Take::Busy));
         assert_eq!(s.active(), 2);
         s.release((1, 1), 2, now);
+        assert_eq!(s.active(), 2, "the slot went straight to the longest-held request");
+    }
+
+    #[test]
+    fn a_slot_that_frees_goes_at_once_to_a_held_downloader_that_knows_busy() {
+        let mut s = Slots::default();
+        let now = Instant::now();
+        assert!(granted(&s.take((1, 1), dev(1), 1, true, now)));
+        let Take::Held(mut wait, for_at_most) = s.take((2, 1), dev(2), 1, true, now) else { panic!("held") };
+        assert_eq!(for_at_most, BUSY_HOLD, "held briefly, then refused");
+        assert!(wait.try_recv().is_err());
+        s.release((1, 1), 1, now);
+        assert!(wait.try_recv().is_ok(), "no slot stands idle while someone waits");
+        // The one that just finished asks again: it is held behind nobody, and the slot is taken.
+        assert!(matches!(s.take((1, 2), dev(1), 1, true, now), Take::Held(..)));
+    }
+
+    #[test]
+    fn a_slot_granted_as_its_request_gave_up_is_handed_on() {
+        let mut s = Slots::default();
+        let now = Instant::now();
+        assert!(granted(&s.take((1, 1), dev(1), 1, true, now)));
+        let Take::Held(_first, _) = s.take((2, 1), dev(2), 1, false, now) else { panic!("held") };
+        let Take::Held(mut second, _) = s.take((3, 1), dev(3), 1, false, now) else { panic!("held") };
+        // The slot frees and goes to the first held request, whose wait ended at the same moment.
+        s.release((1, 1), 1, now);
         assert_eq!(s.active(), 1);
+        s.forget((2, 1), 1, now);
+        assert_eq!(s.active(), 1, "the slot was not lost");
+        assert!(second.try_recv().is_ok(), "it went to the next one waiting");
     }
 
     #[test]
@@ -176,14 +234,25 @@ mod tests {
         let mut s = Slots::default();
         let now = Instant::now();
         assert!(granted(&s.take((1, 1), dev(1), 1, true, now)));
-        assert!(matches!(s.take((2, 1), dev(2), 1, true, now), Take::Busy));
+        // The second is held briefly and gives up before the slot frees: it keeps its claim.
+        assert!(matches!(s.take((2, 1), dev(2), 1, true, now), Take::Held(..)));
+        s.forget((2, 1), 1, now);
         s.release((1, 1), 1, now);
-        // The first asks again straight away for its next slice: the slot is owed to the second.
-        assert!(matches!(s.take((1, 2), dev(1), 1, true, now), Take::Busy));
+        // The first asks again straight away for its next slice: the slot is owed to the second, so the first waits.
+        let Take::Held(mut first, _) = s.take((1, 2), dev(1), 1, true, now) else { panic!("held") };
         assert!(granted(&s.take((2, 2), dev(2), 1, true, now)));
-        // A claim lapses, so a downloader that went away does not block the slot for good.
+        assert!(first.try_recv().is_err());
+        // When the second's request ends, the first takes the slot at once.
         s.release((2, 2), 1, now);
-        assert!(matches!(s.take((3, 1), dev(3), 1, true, now), Take::Busy), "the first is owed it now");
+        assert!(first.try_recv().is_ok());
+        s.release((1, 2), 1, now);
+        // A claim lapses, so a downloader that went away does not block the slot for good.
+        assert!(granted(&s.take((4, 1), dev(4), 1, true, now)));
+        assert!(matches!(s.take((5, 1), dev(5), 1, true, now), Take::Held(..)));
+        s.forget((5, 1), 1, now);
+        s.release((4, 1), 1, now);
+        assert!(matches!(s.take((3, 1), dev(3), 1, true, now), Take::Held(..)), "the slot is owed to the fifth");
+        s.forget((3, 1), 1, now);
         let later = now + CLAIM + Duration::from_secs(1);
         assert!(granted(&s.take((3, 2), dev(3), 1, true, later)));
     }
@@ -209,15 +278,17 @@ mod tests {
         let mut s = Slots::default();
         let now = Instant::now();
         assert!(granted(&s.take((1, 1), dev(1), 1, true, now)));
-        let Take::Held(mut wait) = s.take((2, 1), dev(2), 1, false, now) else { panic!("held") };
+        let Take::Held(mut wait, for_at_most) = s.take((2, 1), dev(2), 1, false, now) else { panic!("held") };
+        assert_eq!(for_at_most, HOLD);
         assert_eq!(s.held(), 1);
         assert!(wait.try_recv().is_err(), "not yet");
         // A new client asking meanwhile does not jump the queue.
-        assert!(matches!(s.take((3, 1), dev(3), 1, true, now), Take::Busy));
+        let Take::Held(mut third, _) = s.take((3, 1), dev(3), 1, true, now) else { panic!("held") };
         s.release((1, 1), 1, now);
         assert!(wait.try_recv().is_ok(), "granted when the slot freed");
+        assert!(third.try_recv().is_err(), "the later one still waits");
         assert_eq!(s.active(), 1);
-        assert_eq!(s.held(), 0);
+        assert_eq!(s.held(), 1);
     }
 
     #[test]
@@ -227,18 +298,18 @@ mod tests {
         assert!(granted(&s.take((0, 0), dev(9), 1, true, now)));
         let mut waits = Vec::new();
         for r in 0..MAX_HELD_PER_PEER as u64 {
-            let Take::Held(w) = s.take((1, r), dev(1), 1, false, now) else { panic!("held") };
+            let Take::Held(w, _) = s.take((1, r), dev(1), 1, false, now) else { panic!("held") };
             waits.push(w);
         }
         assert!(matches!(s.take((1, 99), dev(1), 1, false, now), Take::Busy), "one device's share of the hold");
         for n in 2..(2 + (MAX_HELD - MAX_HELD_PER_PEER) as u8) {
-            assert!(matches!(s.take((n as u64, 0), dev(n), 1, false, now), Take::Held(_)));
+            assert!(matches!(s.take((n as u64, 0), dev(n), 1, false, now), Take::Held(..)));
         }
         assert!(matches!(s.take((50, 0), dev(50), 1, false, now), Take::Busy), "the whole hold is full");
         // The first held request gave up: the slot goes to the next one still waiting.
         let first = waits.remove(0);
         drop(first);
-        s.forget((1, 0));
+        s.forget((1, 0), 1, now);
         s.release((0, 0), 1, now);
         let mut second = waits.remove(0);
         assert!(second.try_recv().is_ok());

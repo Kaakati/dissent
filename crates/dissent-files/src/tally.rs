@@ -23,6 +23,33 @@ pub fn pieces_of(cipher_size: u64) -> u64 {
     cipher_size.div_ceil(PIECE_BYTES)
 }
 
+/// The shortest time between two reports of a download. Bytes arrive per 16 KiB, thousands of times a second on a fast
+/// link. Each report takes the caller's locks and may reach the UI, and iroh-blobs waits for its progress to be read
+/// before it reads more from the network, so a report per chunk slowed the download itself.
+pub(crate) const REPORT_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Says when a download's next report is due: at most one per [`REPORT_EVERY`].
+pub(crate) struct ReportPace {
+    last: Option<std::time::Instant>,
+}
+
+impl ReportPace {
+    /// A pace whose first report is due at once.
+    pub(crate) fn new() -> Self {
+        Self { last: None }
+    }
+
+    /// Whether a report is due now. A due report starts the next interval.
+    pub(crate) fn due(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        if self.last.is_some_and(|at| now.duration_since(at) < REPORT_EVERY) {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
 /// Credits progress to the provider attempt that is running, and reports the counts after each change.
 pub(crate) struct Observer<'a> {
     counts: Vec<SourceCount>,
@@ -99,6 +126,15 @@ mod tests {
             }
         }
         last
+    }
+
+    #[test]
+    fn reports_are_paced_and_the_first_is_due_at_once() {
+        let mut pace = ReportPace::new();
+        assert!(pace.due());
+        assert!((0..1000).all(|_| !pace.due()), "a burst of chunks makes no more reports");
+        std::thread::sleep(REPORT_EVERY);
+        assert!(pace.due());
     }
 
     #[test]

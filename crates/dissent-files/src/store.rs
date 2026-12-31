@@ -751,6 +751,9 @@ impl Files {
         let closer = conn.clone();
         let stream = self.store.remote().fetch(conn, hf).stream();
         let mut stream = std::pin::pin!(stream);
+        // Reports are paced; the last reading is always reported, so a provider that fails keeps its share.
+        let mut pace = crate::tally::ReportPace::new();
+        let mut unreported = None;
         let outcome = loop {
             match tokio::time::timeout(timeouts.stall, stream.next()).await {
                 Err(_) => {
@@ -766,11 +769,21 @@ impl Files {
                         "peer sent more than the declared {total} bytes"
                     )));
                 }
-                Ok(Some(GetProgressItem::Progress(done))) => progress(base + done, total),
+                Ok(Some(GetProgressItem::Progress(done))) => {
+                    if pace.due() {
+                        progress(base + done, total);
+                        unreported = None;
+                    } else {
+                        unreported = Some(base + done);
+                    }
+                }
                 Ok(Some(GetProgressItem::Done(_))) => break Ok(()),
                 Ok(Some(GetProgressItem::Error(e))) => break Err(fetch_error(e.to_string())),
             }
         };
+        if let Some(held) = unreported {
+            progress(held, total);
+        }
         // Read before closing: once this side closes, the close reason is its own.
         let outcome = match outcome {
             Err(e) if refused_by_gate(&closer) => Err(FilesError::Refused(format!("the provider refused this device: {e}"))),

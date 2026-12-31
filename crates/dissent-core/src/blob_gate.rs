@@ -407,8 +407,9 @@ impl Engine {
     }
 }
 
-/// Whether the gate asks `Engine::throttle` before each chunk it sends. Off: the tracker turns it on with its upload
-/// caps. Each ask is one in-process round trip per 16 KiB.
+/// Whether the blob server asks `Engine::throttle` before each chunk it sends, for the tracker's upload caps. Each ask is
+/// one in-process round trip per 16 KiB, so it is answered on its own task (`run_events`), never behind a request's
+/// check.
 const THROTTLE: ThrottleMode = ThrottleMode::Intercept;
 
 impl Engine {
@@ -444,8 +445,50 @@ pub(crate) fn gate_events(inner: &Arc<Inner>) -> EventSender {
         throttle: THROTTLE,
     };
     let (events, rx) = EventSender::channel(GATE_QUEUE, mask);
-    tokio::spawn(run_gate(Arc::downgrade(inner), rx));
+    let (checks, checks_rx) = tokio::sync::mpsc::channel(GATE_QUEUE);
+    let sending: Sending = Arc::default();
+    tokio::spawn(run_gate(Arc::downgrade(inner), checks_rx, sending.clone()));
+    tokio::spawn(run_events(Arc::downgrade(inner), rx, checks, sending));
     events
+}
+
+/// Reads the blob server's messages: answers each chunk's throttle ask at once, and passes everything else, in order,
+/// to the gate. A request's check reads the world and may rebuild the scope index; while it ran, every upload of this
+/// device waited for its next chunk's answer.
+async fn run_events(
+    inner: Weak<Inner>,
+    mut rx: tokio::sync::mpsc::Receiver<ProviderMessage>,
+    checks: tokio::sync::mpsc::Sender<ProviderMessage>,
+    sending: Sending,
+) {
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            ProviderMessage::Throttle(m) => {
+                let Some(inner) = inner.upgrade() else {
+                    return;
+                };
+                let engine = Engine { inner };
+                let blob = sending.lock().unwrap_or_else(PoisonError::into_inner).get(&(m.connection_id, m.request_id)).copied();
+                let wait = blob.map_or(Duration::ZERO, |(device, hash)| engine.throttle(device, hash, m.size));
+                // No cap, no timer. This is asked per 16 KiB, and a zero sleep still waits for the next timer tick
+                // (about 10 ms on Windows), which held every upload to about 1.6 MB/s per request.
+                if wait.is_zero() {
+                    m.tx.send(Ok(())).await.ok();
+                    continue;
+                }
+                // The wait runs on its own, so one slow transfer does not hold the others.
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    m.tx.send(Ok(())).await.ok();
+                });
+            }
+            other => {
+                if checks.send(other).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 fn answer(verdict: Verdict) -> std::result::Result<(), AbortReason> {
@@ -503,12 +546,12 @@ async fn answer_seed(engine: Engine, device: DeviceId, key: (u64, u64), sending:
     let granted = match engine.take_slot(key, device, m.request.hash.as_bytes()) {
         crate::tracker::slots::Take::Granted => true,
         crate::tracker::slots::Take::Busy => false,
-        crate::tracker::slots::Take::Held(wait) => {
+        crate::tracker::slots::Take::Held(wait, for_at_most) => {
             // Its own task, so a held request does not hold the gate.
             let held = engine.clone();
             engine.spawn_task(async move {
                 let engine = held;
-                let granted = matches!(tokio::time::timeout(crate::tracker::slots::HOLD, wait).await, Ok(Ok(())));
+                let granted = matches!(tokio::time::timeout(for_at_most, wait).await, Ok(Ok(())));
                 if !granted {
                     engine.forget_slot(key, device);
                     m.tx.send(Err(AbortReason::RateLimited)).await.ok();
@@ -528,10 +571,9 @@ async fn answer_seed(engine: Engine, device: DeviceId, key: (u64, u64), sending:
     }
 }
 
-async fn run_gate(inner: Weak<Inner>, mut rx: tokio::sync::mpsc::Receiver<ProviderMessage>) {
+async fn run_gate(inner: Weak<Inner>, mut rx: tokio::sync::mpsc::Receiver<ProviderMessage>, sending: Sending) {
     // The device on each open connection, from its connect event.
     let mut devices: BTreeMap<u64, DeviceId> = BTreeMap::new();
-    let sending: Sending = Arc::default();
     while let Some(msg) = rx.recv().await {
         let Some(inner) = inner.upgrade() else {
             return;
@@ -556,24 +598,6 @@ async fn run_gate(inner: Weak<Inner>, mut rx: tokio::sync::mpsc::Receiver<Provid
             }
             ProviderMessage::ConnectionClosed(m) => {
                 devices.remove(&m.connection_id);
-                continue;
-            }
-            ProviderMessage::Throttle(m) => {
-                let blob = sending.lock().unwrap_or_else(PoisonError::into_inner).get(&(m.connection_id, m.request_id)).copied();
-                let wait = blob.map_or(Duration::ZERO, |(device, hash)| engine.throttle(device, hash, m.size));
-                if let ProviderMessage::Throttle(m) = msg {
-                    // No cap, no timer. This is asked per 16 KiB, and a zero sleep still waits for the next timer tick
-                    // (about 10 ms on Windows), which held every upload to about 1.6 MB/s per request.
-                    if wait.is_zero() {
-                        m.tx.send(Ok(())).await.ok();
-                        continue;
-                    }
-                    // The wait runs on its own, so one slow transfer does not hold the gate.
-                    tokio::spawn(async move {
-                        tokio::time::sleep(wait).await;
-                        m.tx.send(Ok(())).await.ok();
-                    });
-                }
                 continue;
             }
             ProviderMessage::GetRequestReceived(m) => (m.connection_id, m.request_id, vec![*m.request.hash.as_bytes()]),

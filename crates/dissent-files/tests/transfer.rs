@@ -978,7 +978,7 @@ async fn interrupted_fetch_resumes_from_its_partial_ciphertext() {
         &fref,
         &downloads,
         move |done, total| {
-            if done >= total / 2 {
+            if done > 0 && done < total {
                 if let Some(tx) = half_tx.take() {
                     let _ = tx.send(());
                 }
@@ -1216,7 +1216,13 @@ async fn the_ciphertext_copy_is_removed_however_the_decrypt_ends() {
     // A decrypt that succeeds.
     let out = files.fetch(&endpoint, &[alice.addr()], &fref, &downloads, |_, _| {}).await.unwrap();
     assert_eq!(fs::read(out).unwrap(), sample(8 * MIB));
-    assert!(staged(&data).is_empty(), "nothing is left after a good decrypt");
+    // The cancelled decrypt's blocking task may still be finishing (it can start its copy after the wait above saw
+    // an empty folder), so give it the same time to clean up.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !staged(&data).is_empty() {
+        assert!(std::time::Instant::now() < until, "nothing is left after a good decrypt: {:?}", staged(&data));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // A crash left a copy: the next start clears it.
     let dir = TestDir::new();
@@ -1413,8 +1419,9 @@ async fn peer_sending_more_than_declared_is_aborted() {
 
 #[tokio::test]
 async fn two_providers_each_deliver_part_of_the_file() {
-    // Carol holds a full copy and drops off once half of it has reached bob. Alice finishes the file.
-    // Both deliver bytes, the counts add up to the ciphertext, and the pieces add up too.
+    // Carol holds a full copy and drops off at the first report of bytes reaching bob. Alice finishes the file.
+    // Both deliver bytes, the counts add up to the ciphertext, and the pieces add up too. Reports come at most every
+    // 100 ms, so the file is large enough that carol is still sending at the first one.
     let bob = Peer::build(
         None,
         Some(Duration::from_millis(100)),
@@ -1426,7 +1433,7 @@ async fn two_providers_each_deliver_part_of_the_file() {
     )
     .await;
     let alice = Peer::new().await;
-    let plain = sample(8 * MIB);
+    let plain = sample(32 * MIB);
     let src = alice.dir.path().join("split.bin");
     fs::write(&src, &plain).unwrap();
     let fref = alice
@@ -1463,7 +1470,7 @@ async fn two_providers_each_deliver_part_of_the_file() {
         &fref,
         &downloads,
         move |done, total| {
-            if done >= total / 2 {
+            if done > 0 && done < total {
                 if let Some(tx) = half_tx.take() {
                     let _ = tx.send(());
                 }
@@ -1675,4 +1682,38 @@ async fn a_linked_file_is_served_from_disk_without_a_copy() {
     ));
     alice.files.unlink(linked.hash);
     assert!(!alice.files.is_linked(linked.hash));
+}
+
+#[tokio::test]
+async fn progress_is_paced_so_a_slow_reader_does_not_slow_the_download() {
+    // iroh-blobs waits for each progress item to be read before it reads on, so a report per 16 KiB chunk made a
+    // caller that takes a lock per report (the engine takes two) the pace of the download. Reports now come at most
+    // every 100 ms, plus the last.
+    let alice = Peer::new().await;
+    let bob = Peer::new().await;
+    let plain = sample(16 * MIB);
+    let fref = alice
+        .files
+        .add(Input::Bytes { name: "paced.bin".into(), mime: "application/octet-stream".into(), data: plain.clone() })
+        .await
+        .unwrap();
+    let mut reports = 0u32;
+    let mut last = (0, 0);
+    let from = Instant::now();
+    let out = bob
+        .files
+        .fetch(&bob.endpoint, &[alice.addr()], &fref, &bob.downloads(), |done, total| {
+            reports += 1;
+            last = (done, total);
+            // A reader that holds a contended lock for a while on every report.
+            std::thread::sleep(Duration::from_millis(2));
+        })
+        .await
+        .unwrap();
+    let took = from.elapsed();
+    assert_eq!(fs::read(&out).unwrap(), plain);
+    assert_eq!(last, (fref.cipher_size, fref.cipher_size));
+    // 16 MiB is about a thousand chunks: one report each would be over two seconds of sleeping alone.
+    let most = took.as_millis() / 100 + 4;
+    assert!(u128::from(reports) <= most, "{reports} reports in {took:?}, at most {most}");
 }

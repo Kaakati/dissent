@@ -222,7 +222,9 @@ piece grid. The UI shows these only when the engine advertises `multi_source` in
 How the counts are made: `dissent-files` tries the providers one after another (failover), and each
 attempt's bytes are the growth of the store during that attempt. A provider that delivers part of
 the file and then fails keeps its share, and the next provider fetches the rest. The counts add up
-to the file size, but the providers are not downloaded in parallel. The file store does not report
+to the file size, but the providers are not downloaded in parallel. Progress and counts are reported at most every
+100 ms, and always at the end of an attempt: iroh-blobs reads no more from the network until its progress is read, so a
+report per 16 KiB chunk, each taking the engine's locks, set the pace of the download. The file store does not report
 whether a provider was reached directly or by relay, so `route` is always `direct`.
 
 The counts are held in memory for the run. They are not stored or sent on the wire, so after a
