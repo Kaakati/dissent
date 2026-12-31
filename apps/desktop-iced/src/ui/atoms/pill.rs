@@ -10,14 +10,16 @@ use crate::ui::tokens::{FS_META, FS_TINY, R1, R3, S1, S2};
 /// The pill kinds: count, accent, neutral and the tinted status labels.
 pub use crate::ui::style::container::Pill;
 
-/// A pill 16 px high (`h-4 min-w-4 rounded-full px-1 text-tiny font-bold`).
+/// A pill 16 px high (`h-4 min-w-4 rounded-full px-1 text-tiny font-bold`): one character sits in a 16 px circle,
+/// longer labels get 4 px sides.
 pub fn pill<'a, M: 'a>(label: impl text::IntoFragment<'a>, kind: Pill) -> Element<'a, M> {
-    container(text(label).size(FS_TINY).font(fonts::BOLD).line_height(text::LineHeight::Absolute(16.into())))
-        .padding([0.0, 4.0])
+    let label = label.into_fragment();
+    let short = label.chars().count() <= 1;
+    let c = container(text(label).size(FS_TINY).font(fonts::BOLD).line_height(text::LineHeight::Absolute(16.into())).center())
         .height(16)
         .center_y(16)
-        .style(style::container::pill_of(kind))
-        .into()
+        .style(style::container::pill_of(kind));
+    if short { c.center_x(16) } else { c.padding([0.0, 4.0]) }.into()
 }
 
 /// The heights of a [`tag`].

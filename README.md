@@ -111,7 +111,7 @@ Everything listed here is in the app today. There is no paid tier.
 - Video quality climbs back after a dip in a viewer's or sharer's connection, and after a CPU spike ends.
 - Calls heal themselves: a link that dies mid-call is dialled again, a device left without working links rejoins the room its peers are in, and a voice-channel join that went unanswered is retried.
 - A call you are alone in for 3 minutes ends by itself, and a peer whose app crashed without hanging up is dropped from the call after about 90 seconds. While you are alone the call says who left and counts down to that end.
-- When a call ends, a short summary says why in plain words (you hung up, they hung up, no answer, nobody else was there, or the connection was lost), how long it lasted and who was there, with **Call back** or **Rejoin**. Join and leave sounds play as people come and go.
+- When a call ends, a short summary says why in plain words (you hung up, they hung up, they declined, no answer, nobody else was there, or the connection was lost; a call someone's call setting turns away reads as no answer), how long it lasted and who was there, with **Call back** or **Rejoin**. Join and leave sounds play as people come and go.
 - Media is end-to-end encrypted with SFrame under keys from the server's MLS group. Forwarders cannot decrypt what they pass along.
 
 ### File sharing and the tracker
@@ -122,6 +122,9 @@ Everything listed here is in the app today. There is no paid tier.
 - Large transfers are built to last: a download may take up to 30 days, with stall timeouts catching a dead link.
 - Transfers keep the link busy: requests are sized to each source's speed with no idle gap between them, progress updates no longer slow the download, and a seed's free upload slots go to waiting downloaders at once.
 - Every transfer reads the same in chat, on the Transfers page and in the Files area: one bar with the percentage, size done, speed and time left, and a clear word when it is paused, looking for a source, failed (with Retry) or stalled (no data for 15 seconds) instead of a frozen bar.
+- The sender sees its upload too: each file reads "Preparing" with a bar while it is encrypted before the message goes out, then "Uploading" with the percentage and speed while other devices fetch it from yours, and "Delivered to N devices" once whole copies went out.
+- Long dialogs, such as the update dialog's release notes, scroll inside the window, so their buttons stay on screen. Count badges are round.
+- macOS builds are added to each release after Windows and Linux are out, so a busy macOS build never holds a release back; a Mac is only offered an update once its own download is there.
 - An optional "Remove details" switch strips location, time and device metadata from photos and videos before sending.
 - File data is served only to the people who can read the message it belongs to.
 - **Files area (tracker):** each server can keep a catalog of files that members list in categories, with tags, filters and search. Downloads come from every member who holds a file, members seed files back under their own limits, and a category can be linked to a folder on the lister's computer. Reputation comes from signed receipts for what members deliver. See [`docs/design/14-file-tracker.md`](docs/design/14-file-tracker.md).

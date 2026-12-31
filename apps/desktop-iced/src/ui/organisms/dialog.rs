@@ -10,6 +10,7 @@ use crate::ui::atoms::{btn, icon_button, ButtonKind as Kind};
 use crate::ui::fonts;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::palette::Palette;
+use crate::ui::squeeze::Squeeze;
 use crate::ui::style;
 use crate::ui::tokens::{DIALOG_W, DIALOG_WIDE_W, FS_HEAD, FS_SM, S1, S2, S4, S5};
 
@@ -125,7 +126,7 @@ impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
         }
         let side = if d.panel { S4 } else { S5 };
         let header_pad = if has_close { Padding { top: side - S1, right: side - S2, bottom: 0.0, left: side } } else { Padding { top: side, right: side, bottom: 0.0, left: side } };
-        let mut parts = column![container(header).padding(header_pad)];
+        let mut parts: Vec<Element<'a, M>> = vec![container(header).padding(header_pad).into()];
 
         let has_actions = !d.actions.is_empty() || !d.lead.is_empty();
         let actions = has_actions.then(|| {
@@ -146,22 +147,26 @@ impl<'a, M: Clone + 'a> From<Dialog<'a, M>> for Element<'a, M> {
             Some(a) => footer = Some(container(a).padding([S4, S5]).width(Length::Fill).style(style::container::dialog_footer)),
             None => {}
         }
+        // The body scrolls in what the header and footer leave, so the footer's buttons always stay on screen.
+        let mut flex = usize::MAX;
         let has_body = !body.is_empty();
         if has_body {
             let bottom = if footer.is_some() || d.panel { S4 } else { S5 };
             let body = column(body).spacing(S4).padding(Padding { top: S4, right: side, bottom, left: side });
-            parts = parts.push(scrollable(body).direction(style::scroll::thin()).style(style::scroll::default));
+            flex = parts.len();
+            parts.push(scrollable(body).direction(style::scroll::thin()).style(style::scroll::default).into());
         }
         match footer {
             Some(f) => {
                 if !has_body {
-                    parts = parts.push(Space::new().height(d.footer_gap));
+                    parts.push(Space::new().height(d.footer_gap).into());
                 }
-                parts = parts.push(f);
+                parts.push(f.into());
             }
-            None if !has_body => parts = parts.push(Space::new().height(side)),
+            None if !has_body => parts.push(Space::new().height(side).into()),
             None => {}
         }
+        let parts = Squeeze::new(parts, flex);
         let frame = container(parts).width(d.width).max_width(d.width);
         if d.panel {
             frame

@@ -177,7 +177,7 @@ fn notice<'a>(updated: &'a str, gate: bool, checked: bool, busy: bool, error: Op
             Block::Paragraph(p) => container(label(p, Scale::Sm).line_height(lh(19.0)).tone(Tone::Body)).padding(Padding { bottom: tokens::S2, ..Padding::ZERO }).into(),
         });
     }
-    let full = read_only_box(ui::atoms::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(306);
+    let full = read_only_box(ui::atoms::scroll(full.padding(Padding { top: tokens::S3, right: tokens::S4, bottom: tokens::S1, left: tokens::S4 })).height(Length::Fill), ReadOnly::Pane).height(256);
     let mut d = organisms::dialog(disclaimer::TITLE).description(updated).width(680.0);
     if gate {
         d = d.push(label("Before you start, please read how Dissent works and what you agree to.", Scale::Body).line_height(lh(22.0)).tone(Tone::Strong));

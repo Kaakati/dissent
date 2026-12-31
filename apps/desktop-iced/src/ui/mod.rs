@@ -31,6 +31,7 @@ pub mod molecules;
 pub mod organisms;
 pub mod palette;
 pub mod qr;
+pub mod squeeze;
 pub mod style;
 pub mod templates;
 pub mod tokens;
