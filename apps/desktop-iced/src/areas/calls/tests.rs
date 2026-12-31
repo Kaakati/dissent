@@ -19,7 +19,8 @@ use iced::{Size, Task};
 use iced_runtime::Action;
 use tokio::sync::broadcast;
 
-use super::{Board, Msg, Out, Place, Snapshot, State, Toggle};
+use super::{Board, Ended, Msg, Out, Place, Snapshot, State, Toggle};
+use dissent_ui_model::call_end::{CallKind, EndReason, RosterSound};
 use crate::areas::Cx;
 use crate::store::Route;
 use crate::testing;
@@ -98,6 +99,29 @@ fn the_call_board_shows_only_where_the_call_is() {
     assert_eq!(s.board(&dm("carol"), false), None);
     s.joining = Some((Place::of_route(&lounge).expect("a place"), "#v".into()));
     assert_eq!(s.board(&lounge, true), Some(Board::Joining));
+}
+
+#[test]
+fn an_ended_call_shows_its_summary_only_where_it_was() {
+    let mut s = State::default();
+    let lounge = Route::Server { community: "c".into(), channel: Some("v".into()) };
+    s.ended = Some(Ended {
+        place: Place::of_route(&lounge).expect("a place"),
+        kind: CallKind::Channel,
+        name: "#v".into(),
+        reason: EndReason::Alone,
+        lasted_ms: 60_000,
+        people: Vec::new(),
+        at_ms: 0,
+        shown: true,
+    });
+    assert_eq!(s.board(&lounge, true), Some(Board::Ended), "the summary takes the Join board's place");
+    assert_eq!(s.board(&dm(BOB), false), None);
+    with_call(&mut s, Some(dm_call(BOB, false)));
+    assert_eq!(s.board(&dm(BOB), false), Some(Board::Call));
+    assert_eq!(s.board(&lounge, true), Some(Board::Idle), "in another call, the channel offers to join again");
+    s.now_ms = super::ENDED_BAR_MS;
+    assert!(s.ended_recently().is_none(), "the call bar lets go of it after a few seconds");
 }
 
 #[test]
@@ -322,18 +346,35 @@ async fn a_dm_call_rings_shows_decoded_camera_tiles_and_ends_with_no_decoders() 
     bob.act(Msg::Navigated).await;
     assert_eq!(bob.video.as_ref().expect("hub").shown(), vec![key.clone()]);
 
-    // Bob leaves: the call goes from his screen at once, and every decoder thread ends.
+    // Bob leaves: the call goes from his screen at once, its summary takes its place, and every decoder thread ends.
     bob.act(Msg::Leave).await;
     assert!(bob.state.call().is_none());
+    assert_eq!(bob.state.board(&bob.route, false), Some(Board::Ended), "the summary shows at once, not after the engine is done");
+    let ended = bob.state.ended().expect("a summary").clone();
+    assert_eq!((ended.kind, ended.reason, ended.name.as_str()), (CallKind::Direct, EndReason::YouLeft, "alice"));
+    assert_eq!(ended.people.iter().map(|(r, _)| r.as_str()).collect::<Vec<_>>(), [a_root.as_str()]);
     bob.until("bob's call is over", |s| s.state.call().is_none() && s.state.connection().is_none()).await;
     let video = bob.video.as_ref().expect("hub");
     assert!(video.shown().is_empty());
     video.join_ended();
     assert_eq!(video.live_workers(), 0, "no decoder runs after the call");
 
+    // Alice is alone now: her call says Bob left and counts down, and the leave sound played.
+    alice.until("alice sees bob leave", |s| s.state.call().is_some_and(|c| c.participants.is_empty())).await;
+    assert!(alice.state.alone_ms().is_some() && alice.state.had_others());
+    assert!(alice.outs.contains(&Out::Sound(RosterSound::Leave)));
     alice.act(Msg::Leave).await;
     alice.until("alice's call is over", |s| s.state.call().is_none()).await;
     assert!(!alice.state.camera());
+    assert_eq!(alice.state.ended().map(|e| e.reason), Some(EndReason::TheyLeft), "she hung up after he had");
+    // Call back starts a new call to Bob, and the summary goes with it.
+    alice.act(Msg::Again).await;
+    alice.until("alice calls bob again", |s| s.state.call().is_some()).await;
+    assert!(alice.state.ended().is_none());
+    alice.act(Msg::Leave).await;
+    assert_eq!(alice.state.ended().map(|e| e.reason), Some(EndReason::Cancelled));
+    alice.act(Msg::DismissEnded).await;
+    assert_eq!(alice.state.board(&alice.route, false), None, "dismissed, the conversation is back as it was");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -349,6 +390,9 @@ async fn a_declined_call_stops_ringing_and_a_quick_reply_reaches_the_caller() {
     bob.act(Msg::QuickReply("Can't talk now".into())).await;
     assert!(bob.state.ringing().is_none(), "the reply declines the call");
     assert!(bob.state.call().is_none());
+    // Declined with nobody else in it, Alice's call ends on its own and says so.
+    alice.until("alice's call ends unanswered", |s| s.state.call().is_none()).await;
+    assert_eq!(alice.state.ended().map(|e| e.reason), Some(EndReason::NoAnswer));
     let end = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let got = alice.engine.conversations().into_iter().any(|c| c.kind == "dm" && c.peer == b_root && c.last_text.contains("Can't talk now"));

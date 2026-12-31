@@ -597,6 +597,31 @@ The SFrame header stays in the clear, so the forwarder still routes by key ID. A
 1. Keyframe cap: which encoder control to use, `max_qp_allowed` on all frames or a shorter keyframe interval for SVT, and whether OpenH264 needs a re-encode check. Needs an encoder spike.
 2. Screen share is in the first cut, as asked. It is built (see the phase 2 status).
 
+## How a call ends (desktop UI)
+
+The engine reports no end reason, so the calls area works it out from what it saw (`dissent_ui_model::call_end`):
+
+| Seen | Reason | Words |
+|---|---|---|
+| The engine sent `CallLeftAlone` | Alone | "Nobody else was here for 3 minutes, so Dissent hung up for you." |
+| Leave pressed, others had left | They left | "Ana hung up." / "Everyone else had left." |
+| Leave pressed in a direct call nobody answered | Cancelled | "You hung up before Ana answered." |
+| Leave pressed | You left | "You hung up." / "You left #general." |
+| A direct call went away with nobody ever in it (declined, or rang out) | No answer | "Ana didn't pick up." |
+| Anything else (the call went away on its own) | Dropped | "The connection was lost. Check your network, then try again." |
+
+While this device is alone in a call, the stage shows a strip in place of the route banner: "Calling Ana…" for a
+direct call still ringing, else who left and "The call ends in 2:41 unless someone joins", counting down to
+`Timings::alone_leave_after` (`ALONE_AFTER_MS` in the area mirrors it). A direct call stays up after the other side
+hangs up until then; whether a direct call should end at once when the other side hangs up is an open decision.
+
+When the call ends the summary shows where the call was: a voice channel's board becomes a card (why, "Lasted 12:04 ·
+With Ana and Ben", the faces, Rejoin and Dismiss); a direct or group call's conversation gets a strip across its top
+with Call back or Rejoin. The summary is written the moment Leave is pressed, not after the engine has told every
+peer, and goes when dismissed, when a new call starts, or when the user moves on from its place. The call bar keeps
+saying "Call ended" for 6 seconds instead of vanishing under the pointer. An end the user did not cause (dropped,
+alone, no answer) is toasted when its place is not on screen. The join and leave sounds play on roster changes.
+
 ## Limits of the spike
 
 - No Opus codec, audio devices, or video. Frames are synthetic.

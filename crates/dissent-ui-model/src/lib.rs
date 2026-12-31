@@ -21,6 +21,7 @@
 //!   switcher's ranking; the sealed mutes and collapsed categories of the sidebar.
 
 pub mod alerts;
+pub mod call_end;
 pub mod channel_layout;
 pub mod code_highlight;
 pub mod crop;
@@ -45,6 +46,7 @@ pub mod settings;
 pub mod switcher;
 pub mod text;
 pub mod time;
+pub mod transfer;
 pub mod typing;
 pub mod ui_prefs;
 pub mod unread;

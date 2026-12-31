@@ -334,7 +334,12 @@ impl App {
                 }
             }
             Message::Calls(calls::Msg::Out(out)) => self.calls_out(out),
-            Message::Calls(msg) => with_cx!(self, cx => self.calls.update(msg, &cx, self.video.as_mut()).map(Message::Calls)),
+            Message::Calls(msg) => {
+                let task = with_cx!(self, cx => self.calls.update(msg, &cx, self.video.as_mut()).map(Message::Calls));
+                // The network mode the calls area read: with the IP hidden through Tor every transfer is relayed too.
+                self.files.set_relayed(self.calls.tor());
+                task
+            }
             Message::Toast(msg) => {
                 self.toasts.update(msg);
                 Task::none()

@@ -29,6 +29,21 @@ pub use toast::{ToastMsg, Toasts};
 
 use crate::ui::atoms::Presence;
 
+/// A transfer line's colour role (`dissent_ui_model::transfer`) as the bar's plain [`BarTone`].
+impl From<dissent_ui_model::transfer::LineTone> for crate::ui::atoms::BarTone {
+    fn from(t: dissent_ui_model::transfer::LineTone) -> Self {
+        use crate::ui::atoms::BarTone;
+        use dissent_ui_model::transfer::LineTone;
+        match t {
+            LineTone::Active => BarTone::Active,
+            LineTone::Warn => BarTone::Warn,
+            LineTone::Quiet => BarTone::Quiet,
+            LineTone::Success => BarTone::Success,
+            LineTone::Danger => BarTone::Danger,
+        }
+    }
+}
+
 /// The engine's status as the avatar's and the menu row's plain [`Presence`].
 impl From<dissent_core::Presence> for Presence {
     fn from(p: dissent_core::Presence) -> Self {

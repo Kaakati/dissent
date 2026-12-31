@@ -171,6 +171,16 @@ impl Timeline {
         true
     }
 
+    /// A file's size, by message and attachment id.
+    pub fn attachment_size(&self, message: &str, attachment: &str) -> Option<u64> {
+        self.items.iter().find(|m| m.id == message)?.attachments.iter().find(|a| a.id == attachment).map(|a| a.size)
+    }
+
+    /// The shown files being downloaded now (not paused, failed or waiting).
+    pub fn moving_files(&self) -> impl Iterator<Item = &dissent_core::AttachmentView> {
+        self.items.iter().flat_map(|m| m.attachments.iter()).filter(|a| a.state == "downloading")
+    }
+
     /// Whether any shown file is moving, so a transfer change can be about this conversation.
     pub fn shows_moving_file(&self) -> bool {
         self.items.iter().any(|m| m.attachments.iter().any(|a| a.state == "downloading" || a.state == "waiting"))

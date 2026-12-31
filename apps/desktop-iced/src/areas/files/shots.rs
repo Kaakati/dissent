@@ -67,6 +67,24 @@ async fn transfers_and_the_file_tracker() {
     app.files.transfers.finish(g, Arc::new(list));
     shoot(&app, "iced-transfers");
 
+    // Every state a row can be in: moving with its speed, stalled (no bytes for 40 s), paused, failed with its reason.
+    let mut failed = transfer("f", "laser-rates.pdf", 2_400_000, "download", "failed", 0.2, 1, 0);
+    failed.error = Some("Could not reach a device that has this file. Try again when the sender is online.".into());
+    let list = vec![
+        transfer("a", "workshop-walkthrough.mp4", 86_400_000, "download", "active", 0.41, 3, 6_200_000),
+        transfer("s", "raw-footage.mov", 420_000_000, "download", "active", 0.63, 1, 0),
+        transfer("p", "saturday-photos.zip", 62_300_000, "download", "paused", 0.3, 1, 0),
+        transfer("c", "shop-inventory.xlsx", 1_100_000, "download", "waiting", 0.0, 0, 0),
+        failed,
+    ];
+    let (_, handle) = Task::<Msg>::none().abortable();
+    let g = app.files.transfers.begin(handle);
+    app.files.transfers.finish(g, Arc::new(list));
+    let now = super::now_ms();
+    app.files.meters.ensure("s", now - 40_000, (420_000_000.0 * 0.63) as u64);
+    app.files.meter_now = now;
+    shoot(&app, "iced-transfers-states");
+
     send(&mut app, Message::Files(Msg::Show(Some(Page::Tracker { community: s.id.clone() })))).await;
     shoot(&app, "iced-files");
 

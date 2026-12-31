@@ -6,6 +6,7 @@
 
 use dissent_core::AttachmentView;
 use dissent_ui_model::format::{self, FileDanger, FileIcon};
+use dissent_ui_model::transfer::{self, Live, Meters, Phase, Reading};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, image, row, Column, Row};
 use iced::{Alignment, Color, ContentFit, Element, Length};
@@ -15,6 +16,7 @@ use super::pictures::Source;
 use super::target::Staged;
 use super::Msg;
 use crate::ui::atoms::{self, button_with, label, surface, ButtonKind, Chip, IconButton, Round, Scale, Surface, TileSize, Typeset, Weight};
+use crate::ui::molecules::transfer_progress;
 use crate::ui::palette::{DANGER_EDGE, ON_MEDIA, OVERLAY_CAPTION};
 use crate::ui::{Icon, Icons, Palette};
 
@@ -22,6 +24,8 @@ use crate::ui::{Icon, Icons, Palette};
 pub const FETCHABLE: [&str; 4] = ["available", "paused", "failed", "disk_full"];
 /// A tile's side: two tiles and a 4 px gap make the 404 px box (`.att-box`).
 const TILE: f32 = 200.0;
+/// A tile badge's narrowest text box: "100%" at 14 px semibold.
+const BADGE_MIN: f32 = 44.0;
 
 pub fn fetchable(a: &AttachmentView) -> bool {
     FETCHABLE.contains(&a.state.as_str())
@@ -45,13 +49,14 @@ pub fn picture_of(a: &AttachmentView) -> Option<Source> {
 }
 
 /// The files "Download all" fetches, and their total size. `None` when the button does not show: fewer than two
-/// files, or none left to fetch.
+/// files, or fewer than two left to fetch.
 pub fn download_all(attachments: &[AttachmentView]) -> Option<(Vec<String>, u64)> {
     if attachments.len() < 2 {
         return None;
     }
     let left: Vec<&AttachmentView> = attachments.iter().filter(|a| fetchable(a)).collect();
-    (!left.is_empty()).then(|| (left.iter().map(|a| a.id.clone()).collect(), left.iter().map(|a| a.size).sum()))
+    // One file left has its own button on its card; "Download all · 1 file" beside it would say the same twice.
+    (left.len() >= 2).then(|| (left.iter().map(|a| a.id.clone()).collect(), left.iter().map(|a| a.size).sum()))
 }
 
 pub fn download_all_label(count: usize, size: u64) -> String {
@@ -83,6 +88,34 @@ pub fn glyph(icon: FileIcon) -> Icon {
 pub struct Look<'a> {
     pub p: &'static Palette,
     pub icons: &'a Icons,
+    /// The speed and stall of each moving file, by attachment id, and the time they are read at. `None` reads every
+    /// file as the engine last said (the Saved Messages page, the composer).
+    pub meters: Option<(&'a Meters, u64)>,
+}
+
+impl Look<'_> {
+    pub fn live(&self, id: &str) -> Live {
+        self.meters.map_or_else(Live::default, |(m, now)| m.live(id, now))
+    }
+}
+
+/// Where a file's transfer stands, with a stall worked out from its meter.
+pub fn phase_of(a: &AttachmentView, live: Live) -> Option<Phase> {
+    Phase::of_attachment(&a.state).map(|p| p.with_stall(live.stalled_ms.is_some()))
+}
+
+/// The progress line of a file on its way, with its bar: `None` once it is here or before it is asked for.
+pub fn transfer_line(a: &AttachmentView, live: Live) -> Option<(transfer::Line, bool)> {
+    let phase = phase_of(a, live).filter(|p| *p != Phase::Done)?;
+    // The speed is the meter's; with none yet, the providers' own average over the download.
+    let sources: u64 = a.sources.iter().map(|s| s.rate_bps).sum();
+    let rate = live.rate_bps.or((sources > 0 && live.stalled_ms.is_none()).then_some(sources as f64));
+    let error = match phase {
+        Phase::Failed => Some(a.error.as_deref().map_or_else(|| "Download failed.".to_string(), |e| format!("Download failed. {e}"))),
+        _ => None,
+    };
+    let line = transfer::line(phase, &Reading { progress: a.progress, size: a.size, rate_bps: rate, stalled_ms: live.stalled_ms, upload: false, error: error.as_deref() });
+    Some((line, phase.shows_bar()))
 }
 
 fn danger_text(a: &AttachmentView) -> Option<String> {
@@ -102,7 +135,8 @@ fn danger_text(a: &AttachmentView) -> Option<String> {
     ))
 }
 
-/// The card's state line.
+/// The card's state line beside the size, for a file with no transfer to show (not asked for, too large, or here
+/// and not drawable). A file on its way says where it stands in its progress line instead (`transfer_line`).
 pub fn state_text(a: &AttachmentView, unshown: bool) -> Option<String> {
     Some(match a.state.as_str() {
         "available" => match &a.over_limit {
@@ -110,12 +144,7 @@ pub fn state_text(a: &AttachmentView, unshown: bool) -> Option<String> {
             None if is_image(a) => "Download to view".into(),
             None => "Not downloaded".into(),
         },
-        "downloading" => format::transfer_text(a.progress, Some(a.size)),
-        "paused" => format!("Paused · {}", format::transfer_text(a.progress, Some(a.size))),
-        "failed" => "Download failed".into(),
-        "disk_full" => "Not enough disk space".into(),
         "too_large" => format!("Too large to download (over {})", format::MAX_FILE_LABEL),
-        "waiting" => "Waiting for a source".into(),
         "downloaded" if unshown => "Cannot show this picture here. Open it instead.".into(),
         _ => return None,
     })
@@ -131,15 +160,28 @@ fn get(msg: Msg, look: Look<'_>) -> Element<'static, Msg> {
     IconButton::new(look.icons, Icon::Download, ButtonKind::Round(Round::Download)).glyph(look.icons, Icon::Download, 18.0, |p| p.success).on_press(msg).into()
 }
 
-/// The buttons on a card: download, pause and cancel while it moves, retry, open and show in folder once saved.
+/// The buttons on a card: download; pause and cancel while it moves (or stalls); resume and cancel while paused;
+/// cancel while it looks for a source; retry once failed; open and show in folder once saved.
 fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static, Msg> {
     let download = Msg::Download { message: message.to_string(), attachment: a.id.clone() };
+    let cancel = |t: &String| square(Icon::X, Msg::Cancel(t.clone()), look);
     let mut r = Row::new().spacing(6).align_y(Alignment::Center);
     match a.state.as_str() {
-        "available" | "paused" => r = r.push(get(download, look)),
+        "available" => r = r.push(get(download, look)),
+        "paused" => {
+            r = r.push(square(Icon::Play, download, look));
+            if let Some(t) = &a.transfer_id {
+                r = r.push(cancel(t));
+            }
+        }
         "downloading" => {
             if let Some(t) = &a.transfer_id {
-                r = r.push(square(Icon::Pause, Msg::Pause(t.clone()), look)).push(square(Icon::X, Msg::Cancel(t.clone()), look));
+                r = r.push(square(Icon::Pause, Msg::Pause(t.clone()), look)).push(cancel(t));
+            }
+        }
+        "waiting" => {
+            if let Some(t) = &a.transfer_id {
+                r = r.push(cancel(t));
             }
         }
         "failed" | "disk_full" => {
@@ -153,9 +195,9 @@ fn actions(a: &AttachmentView, message: &str, look: Look<'_>) -> Element<'static
         "downloaded" => {
             if let Some(path) = &a.local_path {
                 if a.danger.is_none() {
-                    r = r.push(square(Icon::ExternalLink, Msg::OpenFile(path.clone()), look));
+                    r = r.push(atoms::tip(square(Icon::ExternalLink, Msg::OpenFile(path.clone()), look), "Open", atoms::TipPosition::Top));
                 }
-                r = r.push(square(Icon::FolderOpen, Msg::RevealFile(path.clone()), look));
+                r = r.push(atoms::tip(square(Icon::FolderOpen, Msg::RevealFile(path.clone()), look), "Show in folder", atoms::TipPosition::Top));
             }
         }
         _ => {}
@@ -174,20 +216,15 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     let mut meta = row![label(format::format_size(Some(a.size)), Scale::Caption).color(p.muted), look.icons.view(Icon::Lock, 12.0, p.muted)].spacing(6).align_y(Alignment::Center);
     let failed = matches!(a.state.as_str(), "failed" | "disk_full");
     if let Some(s) = state_text(a, unshown) {
-        meta = meta.push(label(s, Scale::Caption).color(if failed { p.danger_text } else { p.muted }).wrapping(Wrapping::None));
+        meta = meta.push(label(s, Scale::Caption).color(p.muted).wrapping(Wrapping::None));
     }
     let mut body = column![name, meta].spacing(2).width(Length::Fill);
     if let Some(d) = danger_text(a) {
         body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.danger_text), label(d, Scale::Caption).color(p.danger_text)].spacing(6));
     }
-    if failed {
-        if let Some(e) = a.error.as_ref().filter(|e| state_text(a, unshown).as_deref() != Some(e.as_str())) {
-            body = body.push(label(e.clone(), Scale::Caption).color(p.danger_text));
-        }
-    }
-    if matches!(a.state.as_str(), "downloading" | "paused") {
-        let paused = a.state == "paused";
-        body = body.push(atoms::progress_transfer(a.progress.clamp(0.0, 1.0) as f32, paused));
+    if let Some((line, bar)) = transfer_line(a, look.live(&a.id)) {
+        let value = bar.then_some(a.progress.clamp(0.0, 1.0) as f32);
+        body = body.push(container(transfer_progress(value, line.tone.into(), &line.percent, &line.detail)).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }));
     }
     if a.state == "downloading" && a.sources.len() > 1 {
         body = body.push(label(format!("From {} sources", a.sources.len()), Scale::Meta).color(p.muted));
@@ -238,28 +275,27 @@ fn single(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, br
 fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look: Look<'_>) -> Element<'static, Msg> {
     let p = look.p;
     let here = a.state == "downloaded";
-    let moving = a.state == "downloading";
-    let failed = matches!(a.state.as_str(), "failed" | "disk_full");
-    let pct = format!("{}%", (a.progress.clamp(0.0, 1.0) * 100.0).round() as u32);
-    let badge_label = |s: String| -> Element<'static, Msg> { label(s, Scale::Ui).weight(Weight::Semibold).color(ON_MEDIA).into() };
+    let live = look.live(&a.id);
+    let phase = phase_of(a, live);
+    // The badge's words sit in a box wide enough for "100%", so the badge keeps its size as the number grows.
+    let badge_label = |s: String| -> Element<'static, Msg> { container(label(s, Scale::Ui).weight(Weight::Semibold).color(ON_MEDIA).wrapping(Wrapping::None)).center_x(BADGE_MIN).into() };
     // White on a dark round badge in both looks: it sits on the picture, not on the page (`.att-tile-badge`).
-    let badge: Option<(Element<'static, Msg>, Color)> = if here {
-        None
-    } else if moving {
-        Some((badge_label(pct), OVERLAY_CAPTION))
-    } else if failed {
-        Some((badge_label("Retry".into()), p.danger))
-    } else if a.state == "too_large" {
-        Some((badge_label("Too large".into()), OVERLAY_CAPTION))
-    } else if a.state == "waiting" {
-        Some((badge_label("Waiting".into()), OVERLAY_CAPTION))
-    } else if fetchable(a) {
-        Some((look.icons.view(Icon::Download, 20.0, ON_MEDIA).into(), p.success))
-    } else {
-        None
+    let badge: Option<(Element<'static, Msg>, Color)> = match phase {
+        Some(Phase::Done) => None,
+        Some(Phase::Moving) => Some((badge_label(transfer::percent_label(a.progress)), OVERLAY_CAPTION)),
+        // The dark badge with the word in the warning colour: white on yellow would not read.
+        Some(Phase::Stalled) => Some((container(label(Phase::Stalled.badge(), Scale::Ui).weight(Weight::Semibold).color(p.warn).wrapping(Wrapping::None)).center_x(BADGE_MIN).into(), OVERLAY_CAPTION)),
+        Some(Phase::Failed | Phase::DiskFull) => Some((badge_label("Retry".into()), p.danger)),
+        Some(ph @ (Phase::Paused | Phase::Connecting | Phase::Queued | Phase::Cancelled)) => Some((badge_label(if ph == Phase::Connecting { "Waiting".into() } else { ph.badge().into() }), OVERLAY_CAPTION)),
+        None if a.state == "too_large" => Some((badge_label("Too large".into()), OVERLAY_CAPTION)),
+        None if fetchable(a) => Some((look.icons.view(Icon::Download, 20.0, ON_MEDIA).into(), p.success)),
+        None => None,
     };
+    let bar = phase.filter(|ph| ph.shows_bar()).map(|ph| ph.tone().into());
     let face: Element<'static, Msg> = match picture {
         Some(h) => image(h.clone()).content_fit(ContentFit::Cover).width(TILE).height(TILE).into(),
+        // The placeholder glyph only when no badge covers the middle, so the two never overlap.
+        None if badge.is_some() => iced::widget::Space::new().width(TILE).height(TILE).into(),
         None => container(look.icons.view(Icon::Image, 32.0, p.muted)).center(TILE).into(),
     };
     let mut layers = iced::widget::Stack::new().push(face);
@@ -268,6 +304,10 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
             container(surface(b, Surface::Block(fill, 20.0)).center_y(40).padding([0, 10]))
             .center(TILE),
         );
+    }
+    // A moving picture's bar along the tile's foot, so a box of several shows each one's progress at a glance.
+    if let Some(tone) = bar {
+        layers = layers.push(container(atoms::progress_transfer(a.progress.clamp(0.0, 1.0) as f32, tone)).align_bottom(TILE).width(TILE).padding([8, 10]));
     }
     let press = if here {
         a.local_path.clone().map(Msg::OpenFile)
@@ -348,6 +388,7 @@ pub fn chip(file: &Staged, limit: u64, index: usize, look: Look<'_>) -> Element<
 mod tests {
     use super::*;
     use crate::areas::chat::timeline::tests::attachment;
+    use dissent_ui_model::transfer::LineTone;
 
     #[test]
     fn download_all_counts_only_files_not_here_yet() {
@@ -360,6 +401,8 @@ mod tests {
         assert!(download_all(&[attachment("a", "available")]).is_none(), "one file has no Download all");
         let waiting = [attachment("a", "waiting"), attachment("b", "too_large")];
         assert!(download_all(&waiting).is_none());
+        let one_left = [attachment("a", "failed"), attachment("b", "downloaded")];
+        assert!(download_all(&one_left).is_none(), "one file left keeps only its own Retry");
     }
 
     #[test]
@@ -370,6 +413,27 @@ mod tests {
         assert_eq!(boxed(&files).len(), 4);
         assert!(picture_of(&files[0]).is_none(), "a program shows no picture, whatever it claims");
         assert!(boxed(&files[..2]).len() == 1 || boxed(&files[..2]).is_empty());
+    }
+
+    #[test]
+    fn a_moving_file_reads_its_speed_and_stall() {
+        let mut a = attachment("a", "downloading");
+        a.size = 10 * format::MB;
+        a.progress = 0.5;
+        let (line, bar) = transfer_line(&a, Live { rate_bps: Some(format::MB as f64), stalled_ms: None }).expect("a line");
+        assert!(bar);
+        assert_eq!(line.percent, "50%");
+        assert_eq!(line.detail, "5.0 MB of 10.0 MB · 1.0 MB/s · 5 s left");
+        let (stalled, _) = transfer_line(&a, Live { rate_bps: None, stalled_ms: Some(20_000) }).expect("a line");
+        assert_eq!(stalled.tone, LineTone::Warn);
+        assert!(stalled.detail.starts_with("Stalled: no data for 20 s"));
+        a.state = "failed".into();
+        a.error = Some("Could not reach a device that has this file.".into());
+        let (failed, bar) = transfer_line(&a, Live::default()).expect("a line");
+        assert!(!bar, "a failed file has no bar, only its reason and Retry");
+        assert_eq!(failed.detail, "Download failed. Could not reach a device that has this file.");
+        a.state = "downloaded".into();
+        assert!(transfer_line(&a, Live::default()).is_none());
     }
 
     #[test]
@@ -387,7 +451,10 @@ mod tests {
         let mut a = attachment("a", "available");
         assert_eq!(state_text(&a, false).as_deref(), Some("Download to view"));
         a.state = "waiting".into();
-        assert_eq!(state_text(&a, false).as_deref(), Some("Waiting for a source"));
+        assert_eq!(state_text(&a, false), None, "a file on its way says so in its progress line");
+        let (line, bar) = transfer_line(&a, Live::default()).expect("a line");
+        assert_eq!(line.detail, "Looking for a device that has it");
+        assert!(bar);
         a.state = "downloaded".into();
         assert_eq!(state_text(&a, false), None);
         assert_eq!(state_text(&a, true).as_deref(), Some("Cannot show this picture here. Open it instead."));

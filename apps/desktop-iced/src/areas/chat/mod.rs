@@ -331,6 +331,10 @@ pub struct State {
     convert_emoticons: bool,
     dropping: bool,
     slow_until: Option<u64>,
+    /// The speed and stall clock of each file moving in the open conversation, by attachment id.
+    pub(crate) meters: dissent_ui_model::transfer::Meters,
+    /// When the meters were last read: the latest progress report or tick.
+    pub(crate) meter_now: u64,
     density: Density,
 }
 
@@ -392,6 +396,8 @@ impl Default for State {
             convert_emoticons: true,
             dropping: false,
             slow_until: None,
+            meters: Default::default(),
+            meter_now: 0,
             density: Density::default(),
         }
     }
@@ -505,8 +511,13 @@ impl State {
                 here
             }
             EngineEvent::AttachmentProgress { message_id, attachment_id, progress } => {
+                let now = now_ms();
                 if let Some(tl) = self.timeline_mut() {
                     tl.progress(message_id, attachment_id, *progress);
+                    if let Some(size) = tl.attachment_size(message_id, attachment_id) {
+                        self.meters.note(attachment_id, now, (progress.clamp(0.0, 1.0) * size as f64) as u64);
+                        self.meter_now = now;
+                    }
                 }
                 false
             }
@@ -1410,6 +1421,7 @@ impl State {
                 if self.slowmode_left(now_ms()).is_none() {
                     self.slow_until = None;
                 }
+                self.tick_meters(now_ms());
                 Task::none()
             }
             Msg::Done(result) => {
@@ -1493,6 +1505,20 @@ impl State {
     }
 
     /// Timers, only while they matter: the slowmode countdown. File drops, while a conversation is open.
+    /// Once a second while files move: every moving file of the open conversation has a meter (so one that never
+    /// reports still shows as stalled), and files no longer moving lose theirs.
+    fn tick_meters(&mut self, now: u64) {
+        let moving: Vec<(String, u64)> = self
+            .timeline()
+            .map(|t| t.moving_files().map(|a| (a.id.clone(), (a.progress.clamp(0.0, 1.0) * a.size as f64) as u64)).collect())
+            .unwrap_or_default();
+        for (id, bytes) in &moving {
+            self.meters.ensure(id, now, *bytes);
+        }
+        self.meters.retain(|id| moving.iter().any(|(m, _)| m == id));
+        self.meter_now = now;
+    }
+
     pub fn subscription(&self) -> Subscription<Msg> {
         if self.open.is_none() {
             return Subscription::none();
@@ -1503,7 +1529,8 @@ impl State {
             iced::Event::Window(iced::window::Event::FilesHoveredLeft) => Some(Msg::DropHover(false)),
             _ => None,
         });
-        let tick = if self.slow_until.is_some() {
+        let moving = self.timeline().is_some_and(|t| t.shows_moving_file()) || !self.meters.is_empty();
+        let tick = if self.slow_until.is_some() || moving {
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Msg::Tick)
         } else {
             Subscription::none()

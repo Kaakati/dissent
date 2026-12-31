@@ -26,6 +26,7 @@ use dissent_app::Services;
 use dissent_core::{
     CallScope, CallView, ChannelId, CommunityId, ConvId, Engine, EngineEvent, LiveCallView, RootId, ShareSource,
 };
+use dissent_ui_model::call_end::{self, CallKind, EndFacts, EndReason, RosterSound};
 use iced::widget::image;
 use iced::{keyboard, window, Point, Size, Subscription, Task};
 
@@ -47,8 +48,11 @@ pub const STALE_AFTER: Duration = Duration::from_secs(3);
 /// Through Tor a call is slow and video cannot keep up.
 pub const TOR_NO_VIDEO: &str = "Not available while your IP is hidden through Tor";
 pub const TOR_CALL_NOTE: &str = "Calls go through Tor and may lag or drop.";
-/// Shown when the engine left a call nobody else was in (`Timings::alone_leave_after`).
-pub const LEFT_ALONE: &str = "You left the call because nobody else was in it for 3 minutes.";
+/// How long the engine lets this device be alone in a call before it leaves (`Timings::alone_leave_after`, which a
+/// core unit test pins at 3 minutes). The call's alone strip counts down to it.
+pub const ALONE_AFTER_MS: u64 = 180_000;
+/// How long the call bar keeps saying a call ended before it goes, so it does not vanish under the pointer.
+pub const ENDED_BAR_MS: u64 = 6_000;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -125,6 +129,45 @@ pub enum Board {
     Lobby,
     /// A voice channel nobody here is connected to: its Join board.
     Idle,
+    /// The call of this place just ended on this device: its summary with Rejoin or Call back.
+    Ended,
+}
+
+/// A call that ended on this device, as its summary shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub place: Place,
+    pub kind: CallKind,
+    /// The channel ("#general"), the person or the group.
+    pub name: String,
+    pub reason: EndReason,
+    pub lasted_ms: u64,
+    /// Everyone else who was in the call at some point: root id and name.
+    pub people: Vec<(String, String)>,
+    pub at_ms: u64,
+    /// Its place has been on screen since it ended, so navigating away dismisses it.
+    shown: bool,
+}
+
+/// What a call has seen so far, for its summary when it ends.
+#[derive(Clone, Debug, Default)]
+struct Seen {
+    people: Vec<(String, String)>,
+    /// Since when nobody else has been in the call.
+    alone_since: Option<u64>,
+    /// The engine said it left this call for being alone.
+    left_alone: bool,
+    /// Where the call was, kept after Leave forgets `connection`.
+    place: Option<Place>,
+    name: String,
+}
+
+pub fn kind_of(scope: CallScope) -> CallKind {
+    match scope {
+        CallScope::Dm => CallKind::Direct,
+        CallScope::Group => CallKind::Group,
+        CallScope::Channel => CallKind::Channel,
+    }
 }
 
 /// The call controls whose state shows at once and is confirmed by the engine.
@@ -165,6 +208,8 @@ pub enum Out {
     OpenStreamWindow { title: String },
     /// The call header's search: filter the conversation's messages (`chat::Msg::Filter`).
     Search(String),
+    /// Play the join or leave sound (the alerts area owns sounds and their settings).
+    Sound(RosterSound),
 }
 
 #[derive(Clone, Debug)]
@@ -205,6 +250,10 @@ pub enum Msg {
     Joined { place: Place, name: String, video: bool, result: Result<(), String> },
     Leave,
     Left(Result<(), String>),
+    /// The ended call's Rejoin or Call back.
+    Again,
+    /// Close the ended call's summary.
+    DismissEnded,
 
     // Ringing.
     Answer { video: bool },
@@ -283,6 +332,10 @@ pub struct State {
     joining: Option<(Place, String)>,
     /// Leave was pressed: the call is gone from view until the engine agrees.
     leaving: bool,
+    /// What the current call has seen, for its summary.
+    seen: Seen,
+    /// The call that just ended here, until it is dismissed, replaced or left behind.
+    ended: Option<Ended>,
     pending: HashMap<Toggle, Pending>,
     /// What this device shares, while it does.
     sharing: Option<Option<ShareSource>>,
@@ -346,6 +399,8 @@ impl Default for State {
             connection: None,
             joining: None,
             leaving: false,
+            seen: Seen::default(),
+            ended: None,
             pending: HashMap::new(),
             sharing: None,
             sharing_sound: false,
@@ -440,6 +495,26 @@ impl State {
         self.joining.as_ref().map(|(p, _)| p)
     }
 
+    /// The call that just ended here, while its summary shows.
+    pub fn ended(&self) -> Option<&Ended> {
+        self.ended.as_ref()
+    }
+
+    /// How long nobody else has been in the call, while that is so.
+    pub fn alone_ms(&self) -> Option<u64> {
+        self.seen.alone_since.map(|t| self.now_ms.saturating_sub(t))
+    }
+
+    /// Whether anyone else has been in the current call.
+    pub fn had_others(&self) -> bool {
+        !self.seen.people.is_empty()
+    }
+
+    /// The ended call while the call bar still shows it.
+    pub fn ended_recently(&self) -> Option<&Ended> {
+        self.ended.as_ref().filter(|e| self.now_ms.saturating_sub(e.at_ms) < ENDED_BAR_MS)
+    }
+
     pub fn popout(&self) -> Option<&Popout> {
         self.popout.as_ref()
     }
@@ -483,7 +558,9 @@ impl State {
         self.shown_value(Toggle::Screen)
     }
 
-    fn tor(&self) -> bool {
+    /// Whether calls and connections go through Tor with the IP hidden (every link relayed), from the app's network
+    /// settings read once per call.
+    pub(crate) fn tor(&self) -> bool {
         self.env.as_ref().is_some_and(|e| e.tor)
     }
 
@@ -502,6 +579,9 @@ impl State {
         };
         if here {
             return Some(Board::Call);
+        }
+        if call.is_none() && self.ended.as_ref().is_some_and(|e| e.place == place) {
+            return Some(Board::Ended);
         }
         match place {
             Place::Channel { .. } => voice_channel.then_some(Board::Idle),
@@ -610,8 +690,22 @@ impl State {
                     Err(_) => Msg::Done,
                 })
             }
-            // The engine left the call itself; the `CallUpdated` that came with it clears the call view.
-            EngineEvent::CallLeftAlone { .. } => toast(LEFT_ALONE),
+            // The engine left the call itself; the `CallUpdated` that came with it clears the call view. Whichever lands
+            // first, the summary says why: an end already noted as a drop is this one.
+            EngineEvent::CallLeftAlone { .. } => {
+                self.seen.left_alone = true;
+                match self.ended.as_mut().filter(|e| e.reason == EndReason::Dropped) {
+                    Some(e) => {
+                        e.reason = EndReason::Alone;
+                        let elsewhere = Place::of_route(cx.route).as_ref() != Some(&e.place);
+                        match call_end::toast_elsewhere(e.reason, e.kind, &e.name, ALONE_AFTER_MS / 1000).filter(|_| elsewhere) {
+                            Some(t) => toast(t),
+                            None => Task::none(),
+                        }
+                    }
+                    None => Task::none(),
+                }
+            }
             _ => Task::none(),
         }
     }
@@ -747,6 +841,15 @@ impl State {
         match msg {
             Msg::Navigated => {
                 self.search.clear();
+                // An ended call's summary goes once its place has been on screen and the user moves on.
+                let here = Place::of_route(cx.route);
+                if let Some(e) = &mut self.ended {
+                    if here.as_ref() == Some(&e.place) {
+                        e.shown = true;
+                    } else if e.shown {
+                        self.ended = None;
+                    }
+                }
                 let key = Place::conversation_key(cx.route);
                 if self.lobby_dismissed.is_some() && self.lobby_dismissed != key {
                     self.lobby_dismissed = None;
@@ -780,9 +883,12 @@ impl State {
                 Task::none()
             }
             Msg::Loaded(g, Ok(v)) => {
-                let had = self.snapshot.value().is_some_and(|s| s.call.is_some());
+                let before = self.snapshot.value().and_then(|s| s.call.clone());
+                let had = before.is_some();
+                let was_leaving = self.leaving;
                 if self.snapshot.finish(g, v) {
-                    self.landed(had, cx)
+                    let noted = self.note_change(before.as_ref(), was_leaving, cx);
+                    Task::batch([noted, self.landed(had, cx)])
                 } else {
                     Task::none()
                 }
@@ -921,12 +1027,12 @@ impl State {
                 }
             }
             Msg::Leave => {
-                if self.call().is_none() {
-                    return Task::none();
-                }
+                let Some(call) = self.call().cloned() else { return Task::none() };
+                // The summary shows at once, not after the engine has told every peer.
+                let summary = self.summarize(&call, true, cx);
                 self.leaving = true;
                 let e = cx.engine.clone();
-                Task::perform(async move { e.leave_call().await.map_err(|e| e.to_string()) }, Msg::Left)
+                Task::batch([summary, Task::perform(async move { e.leave_call().await.map_err(|e| e.to_string()) }, Msg::Left)])
             }
             Msg::Left(r) => match r {
                 Ok(()) => {
@@ -936,9 +1042,26 @@ impl State {
                 }
                 Err(e) => {
                     self.leaving = false;
-                    toast(format!("Could not leave the call: {e}"))
+                    self.ended = None;
+                    self.snapshot.invalidate();
+                    Task::batch([self.flush(cx), toast(format!("Could not leave the call: {e}"))])
                 }
             },
+            Msg::Again => {
+                let Some(e) = self.ended.clone() else { return Task::none() };
+                match e.place {
+                    Place::Channel { community, channel } => self.handle(Msg::JoinChannel { community, channel, name: e.name.trim_start_matches('#').to_owned() }, cx),
+                    Place::Group { .. } => {
+                        self.group_name = Some(e.name.clone());
+                        self.join(e.place, "the call".into(), false, cx)
+                    }
+                    Place::Dm { .. } => self.join(e.place, "the call".into(), false, cx),
+                }
+            }
+            Msg::DismissEnded => {
+                self.ended = None;
+                Task::none()
+            }
 
             Msg::Answer { video } => {
                 let Some(r) = self.ringing.clone().filter(|_| !self.settling) else { return Task::none() };
@@ -1397,6 +1520,69 @@ impl State {
         }
     }
 
+    /// A new call snapshot landed: note who is in the call for its summary, play the join or leave sound, and when
+    /// the call went away, write its summary (and toast it when its place is not on screen).
+    fn note_change(&mut self, before: Option<&CallView>, was_leaving: bool, cx: &Cx) -> Task<Msg> {
+        let now = now_ms();
+        self.now_ms = now;
+        let after = self.snapshot.value().and_then(|s| s.call.clone());
+        let ids = |c: &CallView| c.participants.iter().map(|p| p.root_id.clone()).collect::<Vec<String>>();
+        let (b, a) = (before.map(ids), after.as_ref().map(ids));
+        let sound = call_end::roster_sound(b.as_ref().map(|v| v.iter().map(String::as_str).collect::<Vec<_>>()).as_deref(), a.as_ref().map(|v| v.iter().map(String::as_str).collect::<Vec<_>>()).as_deref());
+        let mut tasks: Vec<Task<Msg>> = sound.map(|s| out(Out::Sound(s))).into_iter().collect();
+        match (&after, before) {
+            (Some(c), _) => {
+                if before.is_none() {
+                    // A new call: it starts with nothing seen, and replaces any summary.
+                    self.seen = Seen::default();
+                    self.ended = None;
+                }
+                for p in &c.participants {
+                    if !self.seen.people.iter().any(|(r, _)| *r == p.root_id) {
+                        self.seen.people.push((p.root_id.clone(), p.display_name.clone()));
+                    }
+                }
+                if c.participants.is_empty() {
+                    self.seen.alone_since.get_or_insert(now);
+                } else {
+                    self.seen.alone_since = None;
+                }
+                let place = self.connection.clone().or_else(|| c.peer.clone().map(|peer| Place::Dm { peer }));
+                if place.is_some() {
+                    self.seen.place = place;
+                }
+                let name = self.call_name();
+                if !name.is_empty() {
+                    self.seen.name = name;
+                }
+            }
+            // Leave wrote the summary when it was pressed.
+            (None, Some(c)) if self.joining.is_none() && !was_leaving => tasks.push(self.summarize(c, false, cx)),
+            _ => {}
+        }
+        Task::batch(tasks)
+    }
+
+    /// Writes the summary of call `c`, which just ended (or is being left, `you_left`), from what it saw, and toasts
+    /// it when its place is not on screen and the end was not the user's doing.
+    fn summarize(&mut self, c: &CallView, you_left: bool, cx: &Cx) -> Task<Msg> {
+        let now = now_ms();
+        self.now_ms = now;
+        let seen = std::mem::take(&mut self.seen);
+        let Some(place) = seen.place.clone().or_else(|| self.connection.clone()) else { return Task::none() };
+        let kind = kind_of(c.scope);
+        let facts = EndFacts { you_left, left_alone: seen.left_alone, had_others: !seen.people.is_empty(), others_at_end: c.participants.len() };
+        let reason = call_end::classify(kind, facts);
+        let name = match kind {
+            CallKind::Direct => seen.people.first().map(|(_, n)| n.clone()).or_else(|| self.live_name()).unwrap_or(seen.name),
+            _ => seen.name,
+        };
+        let on_screen = Place::of_route(cx.route).as_ref() == Some(&place);
+        let note = call_end::toast_elsewhere(reason, kind, &name, ALONE_AFTER_MS / 1000).filter(|_| !on_screen);
+        self.ended = Some(Ended { place, kind, name, reason, lasted_ms: now.saturating_sub(c.started_ms), people: seen.people, at_ms: now, shown: on_screen });
+        note.map_or_else(Task::none, toast)
+    }
+
     /// A new call snapshot landed: settle the optimistic state against it.
     fn landed(&mut self, had: bool, cx: &Cx) -> Task<Msg> {
         let call = self.snapshot.value().and_then(|s| s.call.clone());
@@ -1542,7 +1728,7 @@ impl State {
     pub fn subscription(&self, services: Option<&Arc<Services>>) -> Subscription<Msg> {
         let in_call = self.call().is_some();
         let mut subs = Vec::new();
-        if in_call || self.ringing.is_some() {
+        if in_call || self.ringing.is_some() || self.ended_recently().is_some() {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Msg::Tick));
         }
         if in_call {

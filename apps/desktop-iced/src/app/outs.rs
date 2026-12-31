@@ -259,6 +259,11 @@ impl App {
             calls::Out::Navigate(route) => self.navigate(route),
             // The call header's search filters the conversation's messages, as the chat header's does.
             calls::Out::Search(q) => self.update(Message::Chat(chat::Msg::Filter(q))),
+            // The alerts area plays it, if sounds are on.
+            calls::Out::Sound(s) => self.update(Message::Alerts(alerts::Msg::Play(match s {
+                dissent_ui_model::call_end::RosterSound::Join => alerts::Sound::VoiceJoin,
+                dissent_ui_model::call_end::RosterSound::Leave => alerts::Sound::VoiceLeave,
+            }))),
             calls::Out::OpenStreamWindow { .. } => {
                 // The title comes from `App::title`, which asks the area for the window it owns.
                 let (_, open) = window::open(calls::stream_window_settings());

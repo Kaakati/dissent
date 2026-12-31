@@ -116,7 +116,7 @@ impl App {
                     && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
                 let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update: self.update_shown(), images: Some(&self.shell.images),
                     // No call of this conversation on screen (its stage, lobby or join), so the header may start one.
-                    calls: self.calls.board(&self.store.route, false).is_none() };
+                    calls: matches!(self.calls.board(&self.store.route, false), None | Some(crate::areas::calls::Board::Ended)) };
                 // The header comes apart, so the shell spans it over the right column.
                 let header = self.chat.view_header(&self.kit, chrome).map(|h| h.map(Message::Chat));
                 let body = self.chat.view(cx, &self.kit, crate::areas::chat::Chrome { header: false, ..chrome }).map(Message::Chat);

@@ -3,21 +3,22 @@
 //! (`stream-window.tsx`), the call bar and the sidebar's voice rows.
 
 use dissent_core::{CallScope, CallView, ParticipantView, VoiceChannelView};
-use iced::widget::text::Wrapping;
+use iced::widget::text::{self, Wrapping};
 use iced::widget::{column, container, image, mouse_area, row, scrollable, sensor, stack, Space};
 use iced::{Alignment, Element, Length, Size};
 
 use super::layout::{self, Arrangement, Main, Strip};
 use super::ringing::QUICK_REPLIES;
 use super::share::{self, Tab};
-use super::{Board, Msg, Place, State, Toggle, TOR_CALL_NOTE, TOR_NO_VIDEO};
+use super::{kind_of, Board, Ended, Msg, Place, State, Toggle, ALONE_AFTER_MS, TOR_CALL_NOTE, TOR_NO_VIDEO};
+use dissent_ui_model::call_end::{self, CallKind};
 use crate::areas::Cx;
 use crate::ui::atoms::avatar::hue_of;
 use crate::ui::atoms::{
-    self, btn, button_with, checkbox, headline, label, lh, live_badge, overlay_button, rich, round_button, select, select_rail, separator, slider, span, surface, tag, tip, Badge, ButtonKind, LabelScale, Pill, Round, Scale, Surface, TagSize,
+    self, btn, btn_icon, btn_sm, button_with, checkbox, headline, label, lh, live_badge, overlay_button, rich, round_button, select, select_rail, separator, slider, span, surface, tag, tip, Badge, ButtonKind, LabelScale, Pill, Round, Scale, Surface, TagSize,
     TipPosition, Tone, Typeset, Weight,
 };
-use crate::ui::molecules::search_field;
+use crate::ui::molecules::{notice_strip, search_field, NoticeTone};
 use crate::ui::organisms::{header_bar, Layer};
 use crate::ui::templates::Pane;
 use crate::ui::palette::{self, ON_MEDIA};
@@ -69,7 +70,7 @@ fn control<'a>(kit: &'a Kit, icon: Icon, label: &'static str, pressed: bool, on:
 
 /// The call's header in the chat header's place (`CallHeader`, `.chat-header`): the speaker, the name, the count and
 /// the end-to-end pill, 56 px tall over a 1 px border.
-fn call_header<'a>(kit: &'a Kit, name: &'a str, meta: String, search: &'a str) -> Element<'a, Msg> {
+fn call_header<'a>(kit: &'a Kit, name: impl text::IntoFragment<'a>, meta: String, search: &'a str) -> Element<'a, Msg> {
     let title = row![
         kit.icons.view(Icon::Volume2, tokens::ICON_LG, kit.palette().muted),
         label(name, Scale::Body).weight(Weight::Semibold).tone(Tone::Strong).wrapping(Wrapping::None),
@@ -117,7 +118,7 @@ impl State {
         }
     }
 
-    fn live_name(&self) -> Option<String> {
+    pub(super) fn live_name(&self) -> Option<String> {
         self.live.as_ref().and_then(|(_, q)| q.value()).map(|l| l.name.clone()).filter(|n| !n.is_empty())
     }
 
@@ -172,6 +173,17 @@ impl State {
                 Pane::headed(call_header(kit, name, "No one here".into(), &self.search), idle).map(map)
             }
             Board::Lobby => self.lobby(cx, kit).map(map),
+            Board::Ended => {
+                let Some(e) = self.ended.as_ref() else { return chat };
+                if e.kind == CallKind::Channel {
+                    let name = voice_channel.map_or_else(|| e.name.clone(), |n| format!("#{n}"));
+                    let body: Element<'a, Msg> = container(ended_card(kit, e)).center(Length::Fill).padding(tokens::S6).into();
+                    return Pane::headed(call_header(kit, name.trim_start_matches('#').to_owned(), call_end::title(e.reason).into(), &self.search), body).map(map);
+                }
+                // A direct or group call: the conversation comes back, with the summary across its top.
+                let strip = Element::from(container(ended_strip(kit, e)).padding([tokens::S2, tokens::S4])).map(map);
+                Pane { header: chat.header, body: column![strip, container(chat.body).height(Length::Fill)].into() }
+            }
             Board::Call => {
                 let Some(call) = self.call() else { return chat };
                 if self.fullscreen {
@@ -254,7 +266,13 @@ impl State {
         }
         let plan = self.plan(cx.route);
         let sharing = matches!(plan.arrangement, Arrangement::Stage { main: Main::Screen(_), .. });
-        let banner: Element<'a, Msg> = if sharing && !call.cannot_decrypt { Space::new().into() } else { self.route_banner(kit, call) };
+        let banner: Element<'a, Msg> = if call.participants.is_empty() && !call.cannot_decrypt {
+            self.alone_strip(kit, call)
+        } else if sharing && !call.cannot_decrypt {
+            Space::new().into()
+        } else {
+            self.route_banner(kit, call)
+        };
         let tiles: Element<'a, Msg> = match &plan.arrangement {
             Arrangement::Hidden => Space::new().width(Length::Fill).height(Length::Fill).into(),
             Arrangement::Grid { cols, tile } => self.grid(kit, video, call, *cols, *tile),
@@ -316,6 +334,21 @@ impl State {
         }
         let leave = round_button(&kit.icons, Icon::PhoneOff, Some(Msg::Leave), Round::Danger, 72.0, CONTROL);
         r.push(tip(leave, "Leave call", TipPosition::Top)).into()
+    }
+
+    /// While nobody else is in the call: a direct call still ringing, or the strip saying who left and counting down to
+    /// the engine's automatic leave.
+    fn alone_strip<'a>(&'a self, kit: &'a Kit, call: &'a CallView) -> Element<'a, Msg> {
+        let kind = kind_of(call.scope);
+        let had_others = self.had_others();
+        let name = match kind {
+            CallKind::Direct => self.seen.people.first().map(|(_, n)| n.clone()).or_else(|| self.live_name()).unwrap_or_else(|| self.call_name()),
+            _ => self.call_name(),
+        };
+        let n = call_end::alone_notice(kind, &name, had_others, self.alone_ms().unwrap_or(0), ALONE_AFTER_MS);
+        let icon = if kind == CallKind::Direct && !had_others { Icon::Phone } else { Icon::User };
+        let strip = notice_strip(&kit.icons, icon, NoticeTone::Info, &n.title, n.detail.as_deref(), Vec::new());
+        container(strip).padding(iced::Padding { top: tokens::S3, right: tokens::S3, bottom: 0.0, left: tokens::S3 }).into()
     }
 
     fn route_banner<'a>(&'a self, kit: &'a Kit, call: &'a CallView) -> Element<'a, Msg> {
@@ -1021,7 +1054,7 @@ impl State {
         let p = kit.palette();
         let call = self.call();
         if call.is_none() && self.joining.is_none() {
-            return None;
+            return self.ended_recently().map(|e| ended_bar(kit, e));
         }
         let (status, color) = if call.is_some() { ("Voice connected", p.success_text) } else { ("Connecting", p.warn) };
         let place = match call {
@@ -1136,6 +1169,73 @@ impl State {
     pub fn stream_window_title(&self) -> String {
         self.popout.as_ref().map_or_else(|| "Stream".into(), |p| format!("{}\u{2019}s screen", p.name))
     }
+}
+
+/// The ended call's Rejoin or Call back, primary, with its glyph.
+fn again_button<'a>(kit: &'a Kit, e: &Ended) -> Element<'a, Msg> {
+    btn_icon(&kit.icons, Icon::Phone, call_end::again_label(e.kind, e.reason), Some(Msg::Again), ButtonKind::Primary).into()
+}
+
+/// "Lasted 12:04 · With Ana and Ben", whichever of the two there is.
+fn ended_meta(e: &Ended) -> String {
+    let names: Vec<&str> = e.people.iter().map(|(_, n)| n.as_str()).collect();
+    // A direct call's person is in the title and the reason already.
+    let with = if e.kind == CallKind::Direct { None } else { call_end::with_line(&names) };
+    [call_end::lasted(e.reason, e.lasted_ms), with].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+/// A voice channel's ended call (`Board::Ended`): a quiet mark, why it ended, how long and with whom, and Rejoin.
+fn ended_card<'a>(kit: &'a Kit, e: &'a Ended) -> Element<'a, Msg> {
+    let problem = call_end::is_problem(e.reason);
+    let mark_color = if problem { kit.palette().warn } else { kit.palette().muted };
+    let mark = surface(container(kit.icons.view(Icon::PhoneOff, 28.0, mark_color)).center(64), Surface::Patch(|p| p.elevated, 32.0)).width(64).height(64);
+    let mut faces = row![].spacing(2).align_y(Alignment::Center);
+    for (root, name) in e.people.iter().take(5) {
+        faces = faces.push(Avatar::new(root, name).size(AvatarSize::Sm));
+    }
+    let meta = ended_meta(e);
+    let mut col = column![
+        mark,
+        label(call_end::title(e.reason), Scale::Head).weight(Weight::Bold).tone(Tone::Strong),
+        label(call_end::reason_text(e.reason, e.kind, &e.name, ALONE_AFTER_MS / 1000), Scale::Body).tone(if problem { Tone::Warn } else { Tone::Muted }).align_x(Alignment::Center),
+    ]
+    .spacing(tokens::S2)
+    .align_x(Alignment::Center)
+    .max_width(560);
+    if !meta.is_empty() || !e.people.is_empty() {
+        col = col.push(row![faces, label(meta, Scale::Sm).tone(Tone::Muted)].spacing(tokens::S2).align_y(Alignment::Center));
+    }
+    col = col.push(
+        container(row![again_button(kit, e), btn("Dismiss", Some(Msg::DismissEnded), ButtonKind::Secondary)].spacing(tokens::S3).align_y(Alignment::Center))
+            .padding(iced::Padding { top: tokens::S3, ..Default::default() }),
+    );
+    col.into()
+}
+
+/// A direct or group call's end, as a strip over the conversation: why, how long, Call back or Rejoin, Dismiss.
+fn ended_strip<'a>(kit: &'a Kit, e: &'a Ended) -> Element<'a, Msg> {
+    let tone = if call_end::is_problem(e.reason) { NoticeTone::Warn } else { NoticeTone::Quiet };
+    let meta = ended_meta(e);
+    let reason = call_end::reason_text(e.reason, e.kind, &e.name, ALONE_AFTER_MS / 1000);
+    let detail = if meta.is_empty() { reason } else { format!("{reason} \u{b7} {meta}") };
+    let dismiss = tip(atoms::IconButton::new(&kit.icons, Icon::X, ButtonKind::Icon).size(28.0).on_press(Msg::DismissEnded), "Dismiss", TipPosition::Top);
+    notice_strip(&kit.icons, Icon::PhoneOff, tone, call_end::title(e.reason), Some(&detail), vec![btn_sm(call_end::again_label(e.kind, e.reason), Some(Msg::Again), ButtonKind::Primary).into(), dismiss])
+}
+
+/// The call bar for a few seconds after a call ends, so it does not vanish under the pointer: what ended, how long it
+/// lasted, and Rejoin.
+fn ended_bar<'a>(kit: &'a Kit, e: &'a Ended) -> Element<'a, Msg> {
+    let p = kit.palette();
+    let color = if call_end::is_problem(e.reason) { p.warn } else { p.muted };
+    let place = [Some(e.name.clone()), call_end::lasted(e.reason, e.lasted_ms)].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+    let words = column![
+        label(call_end::title(e.reason), Scale::Sm).weight(Weight::Semibold).tone(Tone::Color(color)),
+        label(place, Scale::Meta).tone(Tone::Muted).wrapping(Wrapping::None),
+    ];
+    let name = button_with(words, ButtonKind::Bare).padding(0).width(Length::Fill).on_press(Msg::Out(super::Out::Navigate(e.place.route())));
+    let again = button_with(container(kit.icons.view(Icon::Phone, tokens::ICON, p.success_text)).center(Length::Fill), ButtonKind::Icon).width(tokens::HIT).height(tokens::HIT).padding(0).on_press(Msg::Again);
+    let r = row![name, tip(again, call_end::again_label(e.kind, e.reason), TipPosition::Top)].spacing(tokens::S2).align_y(Alignment::Center);
+    container(r).padding(iced::Padding { top: 0.0, right: tokens::S2, bottom: 0.0, left: tokens::S4 }).height(60).center_y(60).width(Length::Fill).into()
 }
 
 /// The forwarder and the backup of a call: a member outside the call who forwards it (`volunteer`), or the

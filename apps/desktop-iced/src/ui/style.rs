@@ -734,11 +734,21 @@ pub mod progress {
         Style { border: border::rounded(4.0), ..style(Palette::of(theme)) }
     }
 
-    /// A file moving in a message: the strong border colour as the track, the accent fill, muted while `paused`.
-    pub fn transfer(paused: bool) -> impl Fn(&Theme) -> Style {
+    /// A moving file (a message's card, the Transfers page, a tracker file): the strong border colour as the track,
+    /// the fill in the transfer's tone: accent while it moves, muted while paused, the warning colour while stalled,
+    /// danger once failed, success once done.
+    pub fn transfer(tone: crate::ui::atoms::BarTone) -> impl Fn(&Theme) -> Style {
+        use crate::ui::atoms::BarTone;
         move |theme| {
             let p = Palette::of(theme);
-            Style { background: Background::Color(p.border_strong), bar: Background::Color(if paused { p.muted } else { p.accent }), border: border::rounded(3.0) }
+            let fill = match tone {
+                BarTone::Active => p.accent,
+                BarTone::Quiet => p.muted,
+                BarTone::Warn => p.warn,
+                BarTone::Danger => p.danger,
+                BarTone::Success => p.success,
+            };
+            Style { background: Background::Color(p.border_strong), bar: Background::Color(fill), border: border::rounded(3.0) }
         }
     }
 }

@@ -15,7 +15,23 @@ pub fn progress_lg<'a, M: 'a>(value: f32) -> Element<'a, M> {
     progress_bar(0.0..=1.0, value.clamp(0.0, 1.0)).girth(8).style(style::progress::large).into()
 }
 
-/// A file's transfer under its card: 6 px on the strong border colour, accent (muted while `paused`), 3 px corners.
-pub fn progress_transfer<'a, M: 'a>(value: f32, paused: bool) -> Element<'a, M> {
-    progress_bar(0.0..=1.0, value.clamp(0.0, 1.0)).girth(6).style(style::progress::transfer(paused)).into()
+/// The colour of a transfer's bar, by where the transfer stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarTone {
+    /// Moving: the accent.
+    #[default]
+    Active,
+    /// Paused or cancelled: muted.
+    Quiet,
+    /// Stalled: the warning colour.
+    Warn,
+    /// Failed: danger.
+    Danger,
+    /// Done: success.
+    Success,
+}
+
+/// A file's transfer: 6 px on the strong border colour, filled in `tone`, 3 px corners.
+pub fn progress_transfer<'a, M: 'a>(value: f32, tone: BarTone) -> Element<'a, M> {
+    progress_bar(0.0..=1.0, value.clamp(0.0, 1.0)).girth(6).style(style::progress::transfer(tone)).into()
 }

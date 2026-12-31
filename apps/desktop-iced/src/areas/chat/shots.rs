@@ -261,6 +261,53 @@ fn pictures() {
     shot(&s, "iced-pictures");
 }
 
+/// A file in every transfer state: moving with its speed and time left, stalled, paused, looking for a source,
+/// failed with its reason, saved; and a box of pictures with one moving and one stalled.
+#[test]
+#[ignore = "writes screenshots"]
+fn transfers() {
+    let now = 1_000_000u64;
+    let moving_file = |id: &str, name: &str, size: u64, mime: &str, state: &str, p: f64| {
+        let mut f = file(id, name, size, mime, state);
+        f.progress = p;
+        f.transfer_id = Some(id.into());
+        f
+    };
+    let mut a = msg("a", MAYA, "Maya", today(10, 1), "Walkthrough and the raw footage:");
+    a.attachments = vec![
+        moving_file("m1", "workshop-walkthrough.mp4", 86_400_000, "video/mp4", "downloading", 0.41),
+        moving_file("m2", "raw-footage.mov", 420_000_000, "video/quicktime", "downloading", 0.63),
+        moving_file("m3", "laser-rates.pdf", 2_400_000, "application/pdf", "paused", 0.3),
+        moving_file("m4", "shop-inventory.xlsx", 1_100_000, "application/vnd.ms-excel", "waiting", 0.0),
+    ];
+    let mut failed = file("m5", "notes.md", 12 * 1024, "text/markdown", "failed");
+    failed.error = Some("Could not reach a device that has this file. Try again when the sender is online.".into());
+    let mut saved = file("m6", "printer-profiles.zip", 4_000_000, "application/zip", "downloaded");
+    saved.local_path = Some("C:/Users/me/Downloads/printer-profiles.zip".into());
+    let mut b = msg("b", JONAS, "Jonas", today(10, 5), "");
+    b.attachments = vec![failed, saved];
+    let mut c = msg("c", OMAR, "Omar", today(10, 9), "Build day photos");
+    c.attachments = vec![
+        moving_file("p0", "photo-0.jpg", 2_000_000, "image/jpeg", "downloading", 0.72),
+        moving_file("p1", "photo-1.jpg", 2_000_000, "image/jpeg", "downloading", 0.18),
+        file("p2", "photo-2.jpg", 2_000_000, "image/jpeg", "available"),
+        moving_file("p3", "photo-3.jpg", 2_000_000, "image/jpeg", "paused", 0.5),
+    ];
+    c.ms = today(9, 50);
+    let mut s = state(channel(), "general", vec![c, a, b], false);
+    // m1 and p0 move at a steady pace; m2 and p1 have had no bytes for 42 seconds.
+    for (id, size, p) in [("m1", 86_400_000u64, 0.41), ("p0", 2_000_000, 0.72)] {
+        let done = (size as f64 * p) as u64;
+        s.meters.note(id, now - 4_000, done - 4 * 1_300_000.min(done / 8));
+        s.meters.note(id, now, done);
+    }
+    for (id, size, p) in [("m2", 420_000_000u64, 0.63), ("p1", 2_000_000, 0.18)] {
+        s.meters.note(id, now - 42_000, (size as f64 * p) as u64);
+    }
+    s.meter_now = now;
+    shot(&s, "iced-transfers-chat");
+}
+
 /// A `w` x `h` diagonal gradient from `rgb`, decoded into `cache` as `path` (a stand-in for a loaded picture).
 fn put_gradient(cache: &mut crate::ui::ImageCache, kind: crate::ui::ImageKind, path: &str, (w, h): (u32, u32), (r, g, b): (u8, u8, u8)) {
     use crate::ui::images::{Decoded, Loaded};

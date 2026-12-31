@@ -13,6 +13,7 @@ use iced::Task;
 
 use super::ringing::{Member, Ringing};
 use super::{LiveInfo, Msg, Place, Snapshot};
+use dissent_ui_model::call_end::EndReason;
 use crate::app::{App, Message};
 use crate::store::Route;
 use crate::testing::{app_on, assert_header_spans_right_column, engine, send, snapshot_png};
@@ -218,5 +219,55 @@ async fn every_right_column_starts_under_a_spanning_header() {
     app.calls.live = None;
     put_call(&mut app, Some(call(CallScope::Dm, Some(&peer), 5)));
     check(&app, "a direct call's split with the profile panel");
+    engine.shutdown().await.expect("shutdown");
+}
+
+/// Lands `call` through the area's own update, as an engine read would, so the end summary and the alone clock are
+/// worked out as in the app.
+fn land(app: &mut App, call: Option<CallView>) {
+    let me = app.calls.me().map(|(r, _)| r.to_owned()).unwrap_or_else(|| "sami0001".into());
+    let (_, handle) = Task::<Msg>::none().abortable();
+    let g = app.calls.snapshot.begin(handle);
+    let _ = app.update(Message::Calls(Msg::Loaded(g, Ok(Arc::new(Snapshot { call, me_root: me, me_name: "Sami".into() })))));
+    app.calls.main_visible = true;
+}
+
+/// How a call ends: alone in a voice channel (counting down), the channel's summary after the automatic leave, a
+/// direct call still ringing, the other side gone, and a dropped direct call's strip over the conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh dissent-desktop-iced lib --ignored calls::shots::"]
+async fn how_a_call_ends() {
+    let (engine, mut app, community, voice, _dir) = server_with_voice("shot-ends").await;
+    app.calls.connection = Some(Place::Channel { community: community.clone(), channel: voice.clone() });
+    land(&mut app, Some(call(CallScope::Channel, None, 3)));
+    land(&mut app, Some(call(CallScope::Channel, None, 0)));
+    // Alone for 19 seconds: the strip says 2:41 is left.
+    app.calls.seen.alone_since = Some(super::now_ms().saturating_sub(19_000));
+    app.calls.now_ms = super::now_ms();
+    shoot(&mut app, "iced-call-alone").await;
+    // The engine leaves and says why; the summary takes the Join board's place, and the call bar keeps saying so.
+    app.calls.seen.left_alone = true;
+    land(&mut app, None);
+    let e = app.calls.ended().expect("a summary");
+    assert_eq!(e.reason, EndReason::Alone);
+    assert_eq!(e.people.len(), 3, "everyone who was there, though they had gone");
+    shoot(&mut app, "iced-call-ended-channel").await;
+
+    let peer = "maya0001".to_owned();
+    send(&mut app, Message::Navigate(Route::Dm { peer: peer.clone() })).await;
+    assert!(app.calls.ended().is_none(), "moving on from the summary dismisses it");
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 0)));
+    app.calls.now_ms = super::now_ms();
+    shoot(&mut app, "iced-call-calling").await;
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 1)));
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 0)));
+    app.calls.seen.alone_since = Some(super::now_ms().saturating_sub(64_000));
+    app.calls.now_ms = super::now_ms();
+    shoot(&mut app, "iced-call-they-left").await;
+    land(&mut app, Some(call(CallScope::Dm, Some(&peer), 1)));
+    // Gone with Maya still in it and no word from the engine: the connection was lost.
+    land(&mut app, None);
+    assert_eq!(app.calls.ended().map(|e| e.reason), Some(EndReason::Dropped));
+    shoot(&mut app, "iced-call-ended-dm").await;
     engine.shutdown().await.expect("shutdown");
 }

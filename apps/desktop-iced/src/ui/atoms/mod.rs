@@ -37,7 +37,7 @@ pub use dot::dot;
 pub use input::{input, input_code, input_inline, input_lg, input_mono, input_read_only, input_settings_search, input_themed, text_area, text_area_bare};
 pub use mark::unread_mark;
 pub use pill::{badge, live_badge, pill, pill_tall, tag, Badge, Pill, TagSize};
-pub use progress::{progress, progress_lg, progress_transfer};
+pub use progress::{progress, progress_lg, progress_transfer, BarTone};
 pub use scroll::{scroll, scroll_x};
 pub use segment::segment;
 pub use select::{select, select_rail};

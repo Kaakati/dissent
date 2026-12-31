@@ -513,8 +513,9 @@ impl Gallery {
             atoms::dot(8.0, |p| p.offline),
             atoms::ServerAvatar::new("dissent-hq", "Dissent HQ"),
             container(atoms::ServerAvatar::new("dissent-hq", "Dissent HQ").size(72.0, 20.0, 24.0).ring(4.0, |p| p.panel)).style(style::container::fill_of(|p| p.chat)),
-            container(atoms::progress_transfer(0.4, false)).width(120),
-            container(atoms::progress_transfer(0.4, true)).width(120),
+            container(atoms::progress_transfer(0.4, atoms::BarTone::Active)).width(120),
+            container(atoms::progress_transfer(0.4, atoms::BarTone::Quiet)).width(120),
+            container(atoms::progress_transfer(0.4, atoms::BarTone::Warn)).width(120),
             atoms::button_with(row![text("👍").size(15), text("3").size(13).font(fonts::MEDIUM)].spacing(6), ButtonKind::Reaction { mine: true }).padding([0, 8]).height(24).on_press(Msg::Noop),
             atoms::button_with(row![text("🎉").size(15), text("1").size(13).font(fonts::MEDIUM)].spacing(6), ButtonKind::Reaction { mine: false }).padding([0, 8]).height(24).on_press(Msg::Noop),
             atoms::IconButton::new(icons, Icon::Pin, ButtonKind::IconToggle { on: true }).glyph(icons, Icon::Pin, 20.0, |p| p.text_strong).on_press(Msg::Noop),
@@ -531,6 +532,42 @@ impl Gallery {
         ]
         .spacing(tokens::S6)
         .align_y(Alignment::Center);
+
+        // A transfer in each state it can be in, and the state strips (a call alone, a call that ended).
+        let transfer = |v: Option<f32>, tone: atoms::BarTone, pct: &str, detail: &str| -> Element<'_, Msg> { container(molecules::transfer_progress(v, tone, pct, detail)).width(300).into() };
+        let transfers = row![
+            column![
+                transfer(Some(0.42), atoms::BarTone::Active, "42%", "4.1 MB of 9.8 MB · 1.2 MB/s · 5 s left"),
+                transfer(Some(1.0), atoms::BarTone::Active, "100%", "9.8 MB of 9.8 MB · 1.2 MB/s · a few seconds left"),
+                transfer(Some(0.0), atoms::BarTone::Active, "", "Looking for a device that has it"),
+            ]
+            .spacing(tokens::S3),
+            column![
+                transfer(Some(0.61), atoms::BarTone::Warn, "61%", "Stalled: no data for 42 s. Waiting for the sender to come back"),
+                transfer(Some(0.3), atoms::BarTone::Quiet, "30%", "Paused · 2.9 MB of 9.8 MB"),
+            ]
+            .spacing(tokens::S3),
+            column![
+                transfer(None, atoms::BarTone::Danger, "", "Download failed. Could not reach a device that has this file."),
+                transfer(None, atoms::BarTone::Success, "", "Done 9.8 MB"),
+            ]
+            .spacing(tokens::S3),
+        ]
+        .spacing(tokens::S6)
+        .align_y(Alignment::Start);
+        let strips = column![
+            container(molecules::notice_strip(icons, Icon::User, molecules::NoticeTone::Info, "Ana left the call", Some("The call ends in 2:41 unless they come back"), vec![])).width(520),
+            container(molecules::notice_strip(
+                icons,
+                Icon::PhoneOff,
+                molecules::NoticeTone::Warn,
+                "Call dropped",
+                Some("The connection was lost. Check your network, then try again. · Lasted 12:04"),
+                vec![atoms::btn_sm("Call back", Some(Msg::Noop), ButtonKind::Primary).into(), atoms::btn_sm("Dismiss", Some(Msg::Noop), ButtonKind::Ghost).into()],
+            ))
+            .width(520),
+        ]
+        .spacing(tokens::S3);
 
         let page = column![
             atoms::title("Dissent UI kit"),
@@ -565,6 +602,8 @@ impl Gallery {
             strip,
             row![list_rows, tabs].spacing(tokens::S6).align_y(Alignment::Start),
             chat_molecules,
+            transfers,
+            strips,
             caption("Organisms"),
             titled,
             bar,

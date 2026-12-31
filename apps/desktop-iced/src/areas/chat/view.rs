@@ -284,6 +284,8 @@ struct Dep {
     start: bool,
     revealed: Vec<u32>,
     pictures: Vec<bool>,
+    /// What each file's progress line shows of its meter (speed, stall), so the line moves while the text does not.
+    live: Vec<(u64, u64)>,
     name: String,
     mode: Mode,
 }
@@ -473,7 +475,8 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
         .map(|a| attachments::picture_of(a).is_some_and(|s| state.pictures.get(&s).is_some()))
         .chain(m.embeds.iter().map(|e| e.image.as_ref().is_some_and(|p| state.pictures.get(&super::pictures::Source::Sealed(p.into())).is_some())))
         .collect();
-    let dep = Dep { id: key_of(&m.id), version: m.version(), start, revealed, pictures, name: name.to_string(), mode: kit.mode };
+    let live: Vec<(u64, u64)> = m.attachments.iter().map(|a| state.meters.live(&a.id, state.meter_now).key()).collect();
+    let dep = Dep { id: key_of(&m.id), version: m.version(), start, revealed, pictures, live, name: name.to_string(), mode: kit.mode };
     let editing = state.editing.as_ref().filter(|(id, _)| *id == m.id);
     let hovered = state.hovered.as_deref() == Some(m.id.as_str());
     let menu_open = state.menu_for(&m.id).is_some();
@@ -484,7 +487,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
     let mut col = Column::new().width(Length::Fill);
     if editing.is_none() {
         let pics = &state.pictures;
-        let look = Look { p, icons: &kit.icons };
+        let look = Look { p, icons: &kit.icons, meters: Some((&state.meters, state.meter_now)) };
         col = col.push(lazy(dep, move |dep: &Dep| body(m, &dep.name, dep.start, &dep.revealed, pics, look)));
     } else if let Some((_, c)) = editing {
         if start {
@@ -584,7 +587,7 @@ pub fn saved_row<'a>(m: &'a Item, name: &'a str, kit: &'a Kit, images: Option<&'
     let p = kit.palette();
     let pic = images.zip(avatar).and_then(|(c, path)| c.get(ImageKind::Avatar, std::path::Path::new(path)));
     let face = Avatar::new(&m.author, name).picture(pic).decoration(images.and_then(|c| c.decoration_of(&m.author, AvatarSize::Lg))).size(AvatarSize::Lg);
-    let look = Look { p, icons: &kit.icons };
+    let look = Look { p, icons: &kit.icons, meters: None };
     let content = body(m, name, true, &[], &super::pictures::Pictures::default(), look).map(|_| ());
     let (_, pad) = row_padding(Density::Cozy, false);
     let line = IRow::new().push(container(container(face).padding(Padding { left: 16.0, ..Padding::ZERO })).width(gutter_w(Density::Cozy))).push(content);
@@ -875,7 +878,7 @@ fn typing_line<'a>(state: &'a State) -> Element<'a, Msg> {
 fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceInfo>, kit: &'a Kit) -> Element<'a, Msg> {
     let c = &state.composer;
     let p = kit.palette();
-    let look = Look { p, icons: &kit.icons };
+    let look = Look { p, icons: &kit.icons, meters: None };
     let mut stack_col = Column::new();
     let has_top = c.reply.is_some() || !c.staged.is_empty();
     let top_radius = border::Radius { top_left: 8.0, top_right: 8.0, bottom_right: 0.0, bottom_left: 0.0 };

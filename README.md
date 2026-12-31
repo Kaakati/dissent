@@ -110,7 +110,8 @@ Everything listed here is in the app today. There is no paid tier.
 - Small calls connect everyone directly. Larger calls elect a member to forward everyone's encrypted streams, with a backup if it drops, and an owner can let the server's seeder forward calls.
 - Video quality climbs back after a dip in a viewer's or sharer's connection, and after a CPU spike ends.
 - Calls heal themselves: a link that dies mid-call is dialled again, a device left without working links rejoins the room its peers are in, and a voice-channel join that went unanswered is retried.
-- A call you are alone in for 3 minutes ends by itself, and a peer whose app crashed without hanging up is dropped from the call after about 90 seconds.
+- A call you are alone in for 3 minutes ends by itself, and a peer whose app crashed without hanging up is dropped from the call after about 90 seconds. While you are alone the call says who left and counts down to that end.
+- When a call ends, a short summary says why in plain words (you hung up, they hung up, no answer, nobody else was there, or the connection was lost), how long it lasted and who was there, with **Call back** or **Rejoin**. Join and leave sounds play as people come and go.
 - Media is end-to-end encrypted with SFrame under keys from the server's MLS group. Forwarders cannot decrypt what they pass along.
 
 ### File sharing and the tracker
@@ -119,6 +120,8 @@ Everything listed here is in the app today. There is no paid tier.
 - A message with several pictures shows them in boxes of four, and any message with several files ends with **Download all**, which fetches every file not on your device yet (asking once about any over your download limit).
 - File size limits: your own upload and download limits (Settings › Downloads) and a per-server limit (Server Settings › Files), each from 1 MB to 1 TB, 10 GB by default. A file over a limit isn't sent or fetched, and the app asks before a download past your own limit. Members on versions before v0.1.37 don't receive files over 10 GB.
 - Large transfers are built to last: a download may take up to 30 days, with stall timeouts catching a dead link.
+- Transfers keep the link busy: requests are sized to each source's speed with no idle gap between them, progress updates no longer slow the download, and a seed's free upload slots go to waiting downloaders at once.
+- Every transfer reads the same in chat, on the Transfers page and in the Files area: one bar with the percentage, size done, speed and time left, and a clear word when it is paused, looking for a source, failed (with Retry) or stalled (no data for 15 seconds) instead of a frozen bar.
 - An optional "Remove details" switch strips location, time and device metadata from photos and videos before sending.
 - File data is served only to the people who can read the message it belongs to.
 - **Files area (tracker):** each server can keep a catalog of files that members list in categories, with tags, filters and search. Downloads come from every member who holds a file, members seed files back under their own limits, and a category can be linked to a folder on the lister's computer. Reputation comes from signed receipts for what members deliver. See [`docs/design/14-file-tracker.md`](docs/design/14-file-tracker.md).
@@ -133,6 +136,7 @@ Everything listed here is in the app today. There is no paid tier.
 
 - No accounts, no phone numbers, no central server.
 - Server messages, reactions and private channels sealed with MLS; control events (membership, roles, handles) sealed under the server's secret, and optionally under the MLS group with member-only mode.
+- Messages sent while you were offline open when you come back, even after many key changes: the app opens them one key change at a time, asks the author's device to resend any it can no longer open (only to someone who was a member when it was sent), and private channels hand out every key generation a reader was given.
 - Post-quantum hybrid key exchange (X25519 + ML-KEM-768) for connections and for server encryption.
 - Your identity, messages and other profile data are sealed on disk under a key held in the OS credential store.
 - Hide my IP address (Settings › Network), in two strengths:

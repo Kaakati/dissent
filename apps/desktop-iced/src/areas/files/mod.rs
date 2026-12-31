@@ -135,6 +135,12 @@ pub struct State {
     ask: Option<Confirm<Ask>>,
     /// Progress of running transfers since the last read, from `AttachmentProgress`. Cleared by every read.
     progress: std::collections::HashMap<String, f64>,
+    /// The speed and stall clock of each running transfer, by id. Kept across reads, unlike `progress`.
+    meters: dissent_ui_model::transfer::Meters,
+    /// When the meters were last read.
+    meter_now: u64,
+    /// The IP is hidden through Tor, so every link is relayed and the route hint says so.
+    relayed: bool,
     /// Bookmarks removed here whose removal is still being written. Cleared by every read.
     unsaved: std::collections::HashSet<String>,
     error: Option<String>,
@@ -170,6 +176,10 @@ where
     task
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 fn parse<T: std::str::FromStr>(s: &str) -> Result<T, String> {
     s.parse().map_err(|_| format!("bad id {s}"))
 }
@@ -188,6 +198,9 @@ impl State {
             filters: tracker::Filters::default(),
             ask: None,
             progress: std::collections::HashMap::new(),
+            meters: Default::default(),
+            meter_now: 0,
+            relayed: false,
             unsaved: std::collections::HashSet::new(),
             error: None,
             dir_error: None,
@@ -210,6 +223,37 @@ impl State {
     /// A transfer's progress, 0 to 1: the latest progress event, else the last read.
     pub fn progress_of(&self, t: &TransferView) -> f64 {
         self.progress.get(&t.id).copied().unwrap_or(t.progress)
+    }
+
+    /// Sets whether every link goes through a relay (hide-IP through Tor), as the app's network settings say.
+    pub fn set_relayed(&mut self, relayed: bool) {
+        self.relayed = relayed;
+    }
+
+    /// The route a transfer's hint names: relayed with the IP hidden, else unknown (the engine does not say).
+    pub fn route(&self) -> dissent_ui_model::transfer::Route {
+        if self.relayed {
+            dissent_ui_model::transfer::Route::Relayed
+        } else {
+            dissent_ui_model::transfer::Route::Unknown
+        }
+    }
+
+    /// The speed and stall of a transfer, as of the last report or read.
+    pub fn live_of(&self, t: &TransferView) -> dissent_ui_model::transfer::Live {
+        self.meters.live(&t.id, self.meter_now)
+    }
+
+    /// After a read: every running transfer has a meter (so one that never reports still shows as stalled), and
+    /// transfers no longer running lose theirs.
+    fn tick_meters(&mut self, now: u64) {
+        let running: Vec<(String, u64)> =
+            self.transfers().iter().filter(|t| t.state == "active").map(|t| (t.id.clone(), (self.progress_of(t).clamp(0.0, 1.0) * t.size as f64) as u64)).collect();
+        for (id, bytes) in &running {
+            self.meters.ensure(id, now, *bytes);
+        }
+        self.meters.retain(|id| running.iter().any(|(r, _)| r == id));
+        self.meter_now = now;
     }
 
     /// Whether a bookmark shows: not removed here while its removal is written.
@@ -290,8 +334,11 @@ impl State {
             }
             EngineEvent::AttachmentProgress { attachment_id, progress, .. } => {
                 // The bar moves without a read; the next change of state reads the list again.
-                if self.transfers().iter().any(|t| &t.id == attachment_id && t.state == "active") {
+                if let Some(size) = self.transfers().iter().find(|t| &t.id == attachment_id && t.state == "active").map(|t| t.size) {
                     self.progress.insert(attachment_id.clone(), *progress);
+                    let now = now_ms();
+                    self.meters.note(attachment_id, now, (progress.clamp(0.0, 1.0) * size as f64) as u64);
+                    self.meter_now = now;
                 }
                 false
             }
@@ -410,7 +457,9 @@ impl State {
         let failed = match loaded {
             Loaded::Transfers(g, r) => {
                 self.progress.clear();
-                put(&mut self.transfers, g, r)
+                let failed = put(&mut self.transfers, g, r);
+                self.tick_meters(now_ms());
+                failed
             }
             Loaded::Settings(g, r) => put(&mut self.settings, g, r),
             Loaded::Stats(g, r) => put(&mut self.stats, g, r),

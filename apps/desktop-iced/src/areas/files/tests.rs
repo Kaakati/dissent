@@ -229,11 +229,29 @@ fn transfers_split_into_tabs_with_the_actions_of_their_state() {
     assert_eq!(transfers::actions(&all[1]), [Action::Resume, Action::Cancel]);
     assert_eq!(transfers::actions(&all[3]), [Action::Reveal, Action::Remove]);
     assert_eq!(transfers::actions(&all[4]), [Action::Retry, Action::Remove]);
-    assert_eq!(transfers::status_text(&all[4]), "No source answered");
+    let none = dissent_ui_model::transfer::Live::default();
+    assert_eq!(transfers::line_of(&all[4], 0.5, none).0.detail, "No source answered");
+    assert!(!transfers::line_of(&all[4], 0.5, none).1, "a failed transfer has no bar");
     let fast = TransferView { rate_bps: 3 * 1024 * 1024, ..transfer("x", "active") };
-    assert_eq!(transfers::status_text(&fast), "50% · 3.0 MB/s");
+    let (line, bar) = transfers::line_of(&fast, 0.5, none);
+    assert!(bar);
+    assert_eq!(line.percent, "50%");
+    assert!(line.detail.contains("3.0 MB/s"), "{}", line.detail);
+    let stalled = dissent_ui_model::transfer::Live { rate_bps: None, stalled_ms: Some(30_000) };
+    let (line, _) = transfers::line_of(&fast, 0.5, stalled);
+    assert!(line.detail.starts_with("Stalled: no data for 30 s"), "{}", line.detail);
+    assert!(!line.detail.contains("MB/s"), "a stalled transfer shows no stale speed");
+    assert_eq!(transfers::line_of(&all[3], 1.0, none).0.tone, dissent_ui_model::transfer::LineTone::Success);
     assert_eq!(transfers::ext_label("archive.tar.gz"), "GZ");
     assert_eq!(transfers::ext_label("README"), "FILE");
+}
+
+#[test]
+fn the_route_hint_says_relay_only_when_the_ip_is_hidden() {
+    let mut s = State::with_os(fake::opener(), fake::cancel);
+    assert_eq!(s.route().hint(), "Peer to peer, end-to-end encrypted");
+    s.set_relayed(true);
+    assert_eq!(s.route().hint(), "Through a relay, still end-to-end encrypted");
 }
 
 fn ui_with(page: Page) -> State {

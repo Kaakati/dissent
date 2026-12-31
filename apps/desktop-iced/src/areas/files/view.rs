@@ -3,6 +3,7 @@
 use dissent_core::tracker::catalog::{FilesView, ListingView};
 use dissent_core::TransferView;
 use dissent_ui_model::format::{format_bytes, limit_label, DEFAULT_LIMIT, OLDER_VERSIONS_NOTE, RELEASED_LIMIT};
+use dissent_ui_model::transfer::Route;
 use iced::widget::text::{IntoFragment, Wrapping};
 use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Color, Element, Length};
@@ -14,7 +15,7 @@ use crate::ui::atoms::{
     btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, input_lg, label, lh, muted_compact, overline_compact, progress_transfer,
     radio as kit_radio, route_tag, surface, tip, ButtonKind, IconButton, LabelScale, Round, Scale, Surface, TileSize, TipPosition, Tone, Typeset, Weight,
 };
-use crate::ui::molecules::{banner, count_tab, BannerKind};
+use crate::ui::molecules::{banner, count_tab, transfer_progress, BannerKind};
 use crate::ui::organisms::header_bar;
 use crate::ui::palette::STORE_SEGMENTS;
 use crate::ui::{self, organisms, templates, tokens, Palette};
@@ -69,8 +70,8 @@ fn header_tab<'a>(label: &'a str, count: usize, on: bool, msg: Msg) -> Element<'
 /// The transfers table's columns, after `2.2fr 110px 1.5fr 1.6fr 96px` (file, direction, route, progress, actions).
 /// The web UI's "Shared in" column read fields the engine never sent, so it is left out.
 const T_FILE: u16 = 22;
-const T_ROUTE: u16 = 15;
-const T_PROGRESS: u16 = 16;
+const T_ROUTE: u16 = 12;
+const T_PROGRESS: u16 = 21;
 
 fn transfer_cells<'a>(file: impl Into<Element<'a, Msg>>, dir: impl Into<Element<'a, Msg>>, route: impl Into<Element<'a, Msg>>, progress: impl Into<Element<'a, Msg>>, actions: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     row![
@@ -103,15 +104,17 @@ fn transfers_page(state: &State) -> Element<'_, Msg> {
 }
 
 /// The route tag, its note and its colour, from what the engine reports: how many sources a download has, or that it
-/// waits.
-fn route_of(t: &TransferView) -> (String, Option<&'static str>, fn(&Palette) -> Color) {
+/// waits. The engine does not say whether a link is direct or relayed, so the note claims only what holds either way,
+/// unless the IP is hidden through Tor, when every link is relayed.
+fn route_of(t: &TransferView, route: Route) -> (String, Option<&'static str>, fn(&Palette) -> Color) {
     let n = t.sources.len().max(t.peers);
+    let hint = Some(route.hint());
     match (t.direction.as_str(), t.state.as_str()) {
         (_, "failed") => ("Failed".into(), None, |p| p.danger_text),
         (_, "waiting") => ("Waiting".into(), Some("No one who has it is online"), |p| p.muted),
-        ("upload", _) => ("Direct".into(), Some("Peer to peer, no server"), |p| p.success_text),
-        _ if n > 1 => (format!("{n} sources"), None, |p| p.success_text),
-        _ if n == 1 => ("Direct".into(), Some("Peer to peer, no server"), |p| p.success_text),
+        ("upload", _) => ("Peer to peer".into(), hint, |p| p.success_text),
+        _ if n > 1 => (format!("{n} sources"), hint, |p| p.success_text),
+        _ if n == 1 => ("Peer to peer".into(), hint, |p| p.success_text),
         _ => (String::new(), None, |p| p.muted),
     }
 }
@@ -127,7 +130,7 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
     ]
     .spacing(tokens::S2)
     .align_y(Alignment::Center);
-    let (tag, note, color) = route_of(t);
+    let (tag, note, color) = route_of(t, state.route());
     let mut route = column![].spacing(4);
     if !tag.is_empty() {
         route = route.push(route_tag(tag, color));
@@ -136,12 +139,8 @@ fn transfer_row<'a>(state: &'a State, t: &'a TransferView) -> Element<'a, Msg> {
         route = route.push(label(n, Scale::Meta).tone(Tone::Muted));
     }
     let p = state.progress_of(t);
-    let mut progress = column![].spacing(4);
-    if matches!(t.state.as_str(), "active" | "paused") {
-        progress = progress.push(crate::ui::atoms::progress(p as f32));
-    }
-    let shown = TransferView { progress: p, ..t.clone() };
-    progress = progress.push(label(transfers::status_text(&shown), Scale::Caption));
+    let (line, bar) = transfers::line_of(t, p, state.live_of(t));
+    let progress = transfer_progress(bar.then_some(p as f32), line.tone.into(), &line.percent, &line.detail);
     let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
     let cells = transfer_cells(file, label(transfers::direction(t), Scale::Sm), route, progress, actions);
     // `min-h-18 px-s-3 py-2.5` with a line along its top.
@@ -468,7 +467,7 @@ fn standing(view: &FilesView) -> Element<'_, Msg> {
         col = col.push(column![
             row![muted_compact(format!("To Level {} · {}", next.level, next.name)), Space::new().width(Length::Fill), muted_compact(format!("{pct}%"))],
             // On the chat colour the rail track would vanish: the strong border colour, as the theme's default bar had.
-            progress_transfer(next.progress as f32, false),
+            progress_transfer(next.progress as f32, ui::atoms::BarTone::Active),
             muted_compact(format!("{need}{members}")),
         ]
         .spacing(tokens::S1));
@@ -506,9 +505,20 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
             label(status, Scale::Sm).weight(Weight::Semibold).tone(Tone::Success).into()
         }
         "downloading" => {
-            let p = own.map_or(l.progress, |t| state.progress_of(t));
-            let rate = own.filter(|t| t.rate_bps > 0).map(|t| format!(" · {}/s", format_bytes(t.rate_bps as f64))).unwrap_or_default();
-            label(format!("Downloading · {}%{rate}", (p * 100.0).round()), Scale::Sm).weight(Weight::Semibold).into()
+            // The same bar and line as the Transfers page, with that page's actions beside it.
+            let body: Element<'a, Msg> = match own {
+                Some(t) => {
+                    let p = state.progress_of(t);
+                    let (line, bar) = transfers::line_of(t, p, state.live_of(t));
+                    let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
+                    row![container(transfer_progress(bar.then_some(p as f32), line.tone.into(), &line.percent, &line.detail)).width(Length::Fill), actions]
+                        .spacing(tokens::S3)
+                        .align_y(Alignment::Center)
+                        .into()
+                }
+                None => transfer_progress(Some(l.progress as f32), ui::atoms::BarTone::Active, &dissent_ui_model::transfer::percent_label(l.progress), "Downloading"),
+            };
+            container(body).width(320).into()
         }
         _ => primary(
             format!("Download · {}", format_bytes(l.size as f64)),

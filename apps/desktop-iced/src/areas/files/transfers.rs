@@ -2,7 +2,8 @@
 //! actions, and the storage panel (store meter, largest file accepted, auto-accept, download folder).
 
 use dissent_core::{StoreStats, TransferView};
-use dissent_ui_model::format::{format_bytes, format_rate, MB};
+use dissent_ui_model::format::{format_bytes, MB};
+use dissent_ui_model::transfer::{self, Line, Live, Phase, Reading};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -80,18 +81,21 @@ pub fn actions(t: &TransferView) -> Vec<Action> {
     }
 }
 
-/// The status line under the bar: "42% · 1.2 MB/s" while running, the error when failed.
-pub fn status_text(t: &TransferView) -> String {
-    let pct = ((t.progress.clamp(0.0, 1.0)) * 100.0).round();
-    match t.state.as_str() {
-        "active" if t.rate_bps > 0 => format!("{pct}% · {}", format_rate(t.rate_bps as f64)),
-        "active" => format!("{pct}%"),
-        "paused" => format!("Paused · {pct}%"),
-        "waiting" => "Waiting for a source".into(),
-        "failed" => t.error.clone().unwrap_or_else(|| "Failed".into()),
-        "done" => "Done".into(),
-        other => other.into(),
-    }
+/// The progress line under a transfer and whether it has a bar: the same words a message's card uses for the same
+/// state, with the speed from the engine (a tracker download) or this page's meter, the time left, and a stall once no
+/// bytes came for a while. `progress` is the latest report.
+pub fn line_of(t: &TransferView, progress: f64, live: Live) -> (Line, bool) {
+    let phase = Phase::of_transfer(&t.state).with_stall(live.stalled_ms.is_some());
+    let engine_rate = (t.rate_bps > 0 && live.stalled_ms.is_none()).then_some(t.rate_bps as f64);
+    let reading = Reading {
+        progress,
+        size: t.size,
+        rate_bps: engine_rate.or(live.rate_bps),
+        stalled_ms: live.stalled_ms,
+        upload: t.direction == "upload",
+        error: t.error.as_deref(),
+    };
+    (transfer::line(phase, &reading), phase.shows_bar())
 }
 
 /// The type tile: the extension in capitals, or FILE.
