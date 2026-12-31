@@ -140,6 +140,16 @@ pub struct CommunityState {
     /// Key generation of each channel that has been private. It starts at 0 and moves on each accepted
     /// change that removes a reader from a private channel.
     pub key_generation: BTreeMap<ChannelId, u64>,
+    /// Who was given each key generation of each private channel: the access the generation started with, widened
+    /// by every later change that started no new generation. Read it through
+    /// [`CommunityState::was_given_generation`].
+    #[serde(default)]
+    pub generation_access: BTreeMap<(ChannelId, u64), (Hlc, ChannelAccessSpec)>,
+    /// When each member's current, unbroken membership began: its first Join, or the Join that followed its last
+    /// Leave or Ban. A member that left or is banned, or was unbanned and has not joined again, has none. Read it
+    /// through [`CommunityState::present_since`].
+    #[serde(default)]
+    pub present: BTreeMap<RootId, Hlc>,
     /// Custom roles, their assignments and bots. See `crate::roles`.
     #[serde(default)]
     pub custom: crate::roles::RoleBook,
@@ -509,6 +519,8 @@ impl CommunityState {
             last_post: BTreeMap::new(),
             channel_access: BTreeMap::new(),
             key_generation: BTreeMap::new(),
+            generation_access: BTreeMap::new(),
+            present: BTreeMap::new(),
             custom: Default::default(),
             files: Default::default(),
         }
@@ -654,6 +666,41 @@ impl CommunityState {
             || (spec.members.contains(&user)
                 && !self.banned.contains(&user)
                 && self.members.get(&user).is_some_and(|m| !m.left))
+    }
+
+    /// Whether `user` was given the key of `chan`'s `generation`: a reader of the access that generation started
+    /// with, or of a change within it that started no new one. An owner or admin manages access and may read every
+    /// generation. Under `SinceJoin` a reader gets the generations from the one it was added in, so one that was
+    /// offline across several changes still gets every generation it was a reader in. Whether it may read the
+    /// channel now is a separate check ([`CommunityState::can_read`]).
+    pub fn was_given_generation(&self, chan: ChannelId, generation: u64, user: RootId) -> bool {
+        let Some((started, spec)) = self.generation_access.get(&(chan, generation)) else {
+            return false;
+        };
+        // A generation that started before the member's current membership was not given to it, even if the access
+        // listed it: it may have been out of the community then. A member that is not present now gets nothing.
+        if self.present_since(&user).is_none_or(|since| *started < since) {
+            return false;
+        }
+        self.rank(&user) >= Rank::Admin
+            || spec.members.contains(&user)
+            || self
+                .roles
+                .get(&user)
+                .is_some_and(|held| spec.roles.iter().any(|role| held.contains(role)))
+    }
+
+    /// When `user`'s current, unbroken membership began. `None` while it is out of the community: it left, it is
+    /// banned, or it was unbanned and has not joined again. A rejoin starts a new membership, so anything sent while
+    /// it was out falls before this.
+    pub fn present_since(&self, user: &RootId) -> Option<Hlc> {
+        let user = self.canonical(user);
+        match self.present.get(&user) {
+            Some(since) => Some(*since),
+            // The owner is a member from the genesis on, before any Join of its own.
+            None if user == self.owner && !self.members.contains_key(&user) => Some(Hlc { wall_ms: 0, counter: 0 }),
+            None => None,
+        }
     }
 
     /// Whether a rotation of the community secret may cover `r`: a banned member, or a person who left. A storage
@@ -1216,6 +1263,7 @@ impl CommunityState {
                     roles: roles.iter().copied().collect(),
                     members: members.iter().copied().collect(),
                 };
+                self.generation_access.insert((id, 0), (ev.body.hlc, spec.clone()));
                 self.channel_access.insert(id, (ev.body.hlc, spec));
             }
             Payload::ChannelCreate { name } | Payload::VoiceChannelCreate { name } => {
@@ -1245,13 +1293,28 @@ impl CommunityState {
                 if newer {
                     // Removing a reader from a private channel starts a new key generation.
                     // Adding a reader under `SinceJoin` does the same, so the newcomer gets only the new generation.
+                    let mut started = false;
                     if let Some((_, prev)) = self.channel_access.get(channel) {
                         if prev.private && spec.private {
                             let removed = !prev.roles.is_subset(&spec.roles) || !prev.members.is_subset(&spec.members);
                             let added = !spec.roles.is_subset(&prev.roles) || !spec.members.is_subset(&prev.members);
                             if removed || (added && self.history == HistorySetting::SinceJoin) {
                                 *self.key_generation.entry(*channel).or_default() += 1;
+                                started = true;
                             }
+                        }
+                    }
+                    if spec.private {
+                        let generation = self.key_generation.get(channel).copied().unwrap_or(0);
+                        let (_, given) = self
+                            .generation_access
+                            .entry((*channel, generation))
+                            .or_insert_with(|| (ev.body.hlc, spec.clone()));
+                        if started {
+                            self.generation_access.insert((*channel, generation), (ev.body.hlc, spec.clone()));
+                        } else {
+                            given.roles.extend(spec.roles.iter().copied());
+                            given.members.extend(spec.members.iter().copied());
                         }
                     }
                     self.channel_access.insert(*channel, (ev.body.hlc, spec));
@@ -1351,6 +1414,8 @@ impl CommunityState {
                 });
                 m.display_name = display_name.clone();
                 m.left = false;
+                // A Join while present (a name change) keeps the membership's start; one after a Leave or Ban starts it.
+                self.present.entry(actor).or_insert(ev.body.hlc);
                 // A rejoined member gets the current secret, so a later departure needs a rotation of its own.
                 self.secret_covered.remove(&actor);
                 if let Payload::JoinVia { invite_id, .. } = &ev.body.payload {
@@ -1426,12 +1491,14 @@ impl CommunityState {
                     m.display_name = display_name.clone();
                 }
                 m.left = false;
+                self.present.entry(actor).or_insert(ev.body.hlc);
                 self.secret_covered.remove(&actor);
             }
             Payload::Leave => {
                 if let Some(m) = self.members.get_mut(&actor) {
                     m.left = true;
                 }
+                self.present.remove(&actor);
             }
             Payload::SecretRotation {
                 generation,
@@ -1478,6 +1545,8 @@ impl CommunityState {
             Payload::Ban { user } => {
                 let user = self.canonical(user);
                 self.banned.insert(user);
+                // An unban does not restore it: the member is present again only from its next Join.
+                self.present.remove(&user);
             }
             Payload::Unban { user } => {
                 let user = self.canonical(user);

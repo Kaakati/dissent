@@ -213,6 +213,14 @@ pub(crate) enum Request {
     /// device. A device from before decorations cannot decode it and answers with an error. Appended, see
     /// `decorations`.
     AvatarDecoration(Option<Box<crate::decorations::SignedDecoration>>),
+    /// The text of messages the responder's device sealed, for a member that holds them but cannot open them, such
+    /// as one that was offline past the group's window of past epochs. Answered with `Response::ResealText`, only to
+    /// an active person who was in the group when each message was sent. A device from before this answers with an
+    /// error. Appended, see `late_text`.
+    ResealText {
+        community: CommunityId,
+        events: Vec<EventId>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -307,6 +315,8 @@ pub(crate) enum Response {
     ProfileTheme(Box<crate::profile_themes::SignedTheme>),
     /// The answer to `Request::AvatarDecoration`: the responder's own, if it has ever set one. Appended.
     AvatarDecoration(Option<Box<crate::decorations::SignedDecoration>>),
+    /// The answer to `Request::ResealText`: `(event, text)` for each requested event the responder may give. Appended.
+    ResealText(Vec<(EventId, String)>),
 }
 
 impl Request {
@@ -337,7 +347,8 @@ impl Request {
             | Request::PushFilesKeys { community, .. }
             | Request::Holdings { community, .. }
             | Request::CategoryKeys { community, .. }
-            | Request::PushCategoryKeys { community, .. } => Some(*community),
+            | Request::PushCategoryKeys { community, .. }
+            | Request::ResealText { community, .. } => Some(*community),
             _ => None,
         }
     }
@@ -472,10 +483,10 @@ mod wire_order_tests {
 
     /// The Request variants appended after v0.1.11, in tag order. Pinned too, so a later variant goes after them.
     const APPENDED_REQUEST: &[&str] =
-        &["InvitePreviewMore", "RelayCheck", "RotationSupport", "StorageGrantAsk", "GuardianOf", "RecoveryAnswer", "InboxProbe", "Features", "FilesKeys", "PushFilesKeys", "Holdings", "CategoryKeys", "PushCategoryKeys", "ProfileTheme", "AvatarDecoration"];
+        &["InvitePreviewMore", "RelayCheck", "RotationSupport", "StorageGrantAsk", "GuardianOf", "RecoveryAnswer", "InboxProbe", "Features", "FilesKeys", "PushFilesKeys", "Holdings", "CategoryKeys", "PushCategoryKeys", "ProfileTheme", "AvatarDecoration", "ResealText"];
 
     /// The Response variants appended after v0.1.11, in tag order. Pinned too, so a later variant goes after them.
-    const APPENDED_RESPONSE: &[&str] = &["InvitePreviewMore", "RelayCheck", "RotationSupport", "InboxProbe", "Features", "FilesKeys", "Holdings", "CategoryKeys", "ProfileTheme", "AvatarDecoration"];
+    const APPENDED_RESPONSE: &[&str] = &["InvitePreviewMore", "RelayCheck", "RotationSupport", "InboxProbe", "Features", "FilesKeys", "Holdings", "CategoryKeys", "ProfileTheme", "AvatarDecoration", "ResealText"];
 
     /// The CallMsg variants as of v0.1.11, in tag order.
     const V0111_CALLMSG: &[&str] = &[

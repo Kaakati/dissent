@@ -287,6 +287,11 @@ impl Community {
         out
     }
 
+    /// The stored event `id`, if this device holds it.
+    pub(crate) fn stored(&self, id: &EventId) -> Option<&SignedEvent> {
+        self.signed.get(id)
+    }
+
     /// Stored sealed events, in causal order.
     pub fn sealed_in_order(&self) -> Vec<SignedEvent> {
         let mut out: Vec<SignedEvent> = self

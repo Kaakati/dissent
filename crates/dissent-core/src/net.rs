@@ -414,6 +414,7 @@ impl Engine {
             }
             Request::Fetch { community, ids } => Response::Events(self.events_for(community, &ids)),
             Request::ChannelKeys { community, channel } => self.serve_channel_keys(conn_from, community, channel),
+            Request::ResealText { community, events } => self.serve_late_text(conn_from, community, &events),
             Request::RelayCheck { community, url } => self.answer_relay_check(conn_from, community, url).await,
             Request::FetchRaw { community, ids } => Response::EventsRaw(
                 self.events_for(community, &ids).iter().map(|se| se.encode()).collect(),

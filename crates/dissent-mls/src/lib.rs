@@ -80,8 +80,12 @@ struct SendsCount {
     next: u32,
 }
 
-/// Past epochs kept, so messages sent just before a commit still decrypt after it.
-const PAST_EPOCHS: usize = 8;
+/// Past epochs kept, so a message sealed at an older epoch still decrypts after later commits. Each one costs about
+/// 12 KB of state for a two-member group, more with more members, and the state is rewritten after ratchet steps,
+/// so the window stays small. A member that was away opens what it holds after each commit it catches up on, and a
+/// message whose epoch has left the window is asked of its author (see `dissent-core`'s `late_text`). The history
+/// form of a message has no such bound.
+pub const PAST_EPOCHS: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MlsError {
@@ -422,6 +426,17 @@ impl MlsClient {
             .map_err(om)?;
         mls_group.merge_pending_commit(&self.provider).map_err(om)?;
         commit.to_bytes().map_err(om)
+    }
+
+    /// Commits a fresh leaf key for this device and returns the serialised commit. The epoch advances at once.
+    /// Other members apply it like any other commit; it adds and removes no one.
+    pub fn self_update(&mut self, group: &[u8; 32]) -> Result<Vec<u8>> {
+        let mls_group = self.groups.get_mut(group).ok_or(MlsError::UnknownGroup)?;
+        let bundle = mls_group
+            .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
+            .map_err(om)?;
+        mls_group.merge_pending_commit(&self.provider).map_err(om)?;
+        bundle.commit().to_bytes().map_err(om)
     }
 
     /// Joins the group named by a welcome, accepting any group membership.

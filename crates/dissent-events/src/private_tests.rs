@@ -269,6 +269,67 @@ fn adding_a_reader_under_since_join_starts_a_new_generation() {
 }
 
 #[test]
+fn each_generation_remembers_who_was_given_it() {
+    let mut f = Fixture::new();
+    let (bob, mod_) = (f.bob.id(), f.mod_.id());
+    f.push(W::Owner, Payload::HistoryVisibility { setting: crate::HistorySetting::SinceJoin });
+    f.access(W::Owner, true, vec![], vec![bob, mod_]);
+    // Removing the moderator starts generation 1; adding them back under `SinceJoin` starts generation 2.
+    f.access(W::Owner, true, vec![], vec![bob]);
+    f.access(W::Owner, true, vec![], vec![bob, mod_]);
+    assert_eq!(f.state().key_generation.get(&f.channel), Some(&2));
+    let given = |g: u64, who| f.state().was_given_generation(f.channel, g, who);
+    assert!(given(0, bob) && given(1, bob) && given(2, bob), "bob stayed a reader throughout");
+    assert!(given(0, mod_) && !given(1, mod_) && given(2, mod_), "the moderator was not given the generation it was out of");
+    assert!(!given(3, bob), "a generation that never started was given to no one");
+}
+
+#[test]
+fn a_rejoin_starts_a_new_membership_and_a_ban_ends_it_until_the_next_join() {
+    let mut f = Fixture::new();
+    let bob = f.bob.id();
+    let first = f.state().present_since(&bob).expect("bob is present");
+    f.push(W::Bob, Payload::Join { display_name: "renamed".into() });
+    assert_eq!(f.state().present_since(&bob), Some(first), "a Join while present keeps the start");
+    f.push(W::Bob, Payload::Leave);
+    assert_eq!(f.state().present_since(&bob), None, "out after leaving");
+    f.push(W::Bob, Payload::Join { display_name: "back".into() });
+    let again = f.state().present_since(&bob).expect("present after rejoining");
+    assert!(again > first, "the rejoin starts a new membership");
+    f.push(W::Owner, Payload::Ban { user: bob });
+    assert_eq!(f.state().present_since(&bob), None, "out while banned");
+    f.push(W::Owner, Payload::Unban { user: bob });
+    assert_eq!(f.state().present_since(&bob), None, "an unban alone does not bring it back");
+    assert_eq!(f.state().present_since(&f.owner.id()), Some(at(0)), "the owner is present from the genesis");
+}
+
+#[test]
+fn a_generation_that_started_while_a_reader_was_out_is_not_given_to_it() {
+    let mut f = Fixture::new();
+    let (bob, mod_) = (f.bob.id(), f.mod_.id());
+    f.push(W::Owner, Payload::HistoryVisibility { setting: crate::HistorySetting::SinceJoin });
+    f.access(W::Owner, true, vec![], vec![bob, mod_]);
+    f.push(W::Bob, Payload::Leave);
+    // While bob is out, removing the moderator starts generation 1, and the access still lists bob.
+    f.access(W::Owner, true, vec![], vec![bob]);
+    f.push(W::Bob, Payload::Join { display_name: "back".into() });
+    f.access(W::Owner, true, vec![], vec![bob, mod_]);
+    let given = |g: u64| f.state().was_given_generation(f.channel, g, bob);
+    assert!(!given(0), "generation 0 is from before the rejoin");
+    assert!(!given(1), "generation 1 started while bob was out");
+    assert!(given(2), "generation 2 started after the rejoin");
+}
+
+#[test]
+fn a_reader_added_without_a_new_generation_is_given_the_current_one() {
+    let mut f = Fixture::new();
+    let (bob, mod_) = (f.bob.id(), f.mod_.id());
+    f.access(W::Owner, true, vec![], vec![bob]);
+    f.access(W::Owner, true, vec![], vec![bob, mod_]);
+    assert!(f.state().was_given_generation(f.channel, 0, mod_));
+}
+
+#[test]
 fn the_latest_access_change_wins() {
     let mut f = Fixture::new();
     f.access(W::Owner, true, vec![], vec![]);

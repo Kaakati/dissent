@@ -35,6 +35,7 @@ mod leave;
 mod link_privacy;
 mod mentions;
 mod member_sealed;
+mod offline_unlock;
 mod private_channels;
 mod mirror_hints;
 mod legacy_state;

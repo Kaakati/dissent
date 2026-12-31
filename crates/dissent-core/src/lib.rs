@@ -52,6 +52,7 @@ mod membership;
 mod peer_exchange;
 mod paging;
 mod peer_lookup;
+mod late_text;
 mod reseal;
 mod sealed;
 mod directory;

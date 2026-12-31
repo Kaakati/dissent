@@ -745,3 +745,51 @@ pub async fn dial_and_watch(
 pub async fn node_addr(engine: &crate::Engine) -> dissent_net::PeerAddr {
     engine.node().addr().await
 }
+
+/// Makes `engine` commit a fresh leaf key in `community`'s group and announce it, so the epoch moves on with no
+/// change of members. False when it has no group there.
+pub async fn mls_self_update(engine: &crate::Engine, community: dissent_identity::CommunityId) -> bool {
+    match engine.with_mls(|mls| mls.self_update(&community.0)) {
+        Ok(commit) => {
+            engine.note_epoch(community, &[]);
+            engine.publish_commit(community, commit).await;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// How many messages in `channel` `engine` still shows as locked.
+pub fn locked_count(engine: &crate::Engine, community: dissent_identity::CommunityId, channel: dissent_events::ChannelId) -> usize {
+    engine.channel_messages(community, channel, 100_000).iter().filter(|m| m.locked).count()
+}
+
+/// Drops `engine`'s readiness answer for history messages in `community`, so the next send starts a fresh check.
+pub fn forget_history_ready(engine: &crate::Engine, community: dissent_identity::CommunityId) {
+    engine.inner.history_ready.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&community);
+}
+
+/// While `on`, `engine` opens no stored sealed event, as when the events arrive only after the commits that came
+/// later. Off, it runs an unseal pass at once.
+#[cfg(feature = "test-hooks")]
+pub fn hold_unseal(engine: &crate::Engine, community: dissent_identity::CommunityId, on: bool) {
+    engine.inner.hold_unseal.store(on, std::sync::atomic::Ordering::Relaxed);
+    if !on {
+        engine.unseal_pending(community);
+    }
+}
+
+/// Asks `author` from `engine` for the text of `events` in `community`, as a locked reader does, and returns what it
+/// gave as `(event id, text)`. `None` when it did not answer with text.
+pub async fn ask_late_text(
+    engine: &crate::Engine,
+    community: dissent_identity::CommunityId,
+    author: dissent_identity::DeviceId,
+    events: &[&str],
+) -> Option<Vec<(String, String)>> {
+    let events = events.iter().filter_map(|id| id.parse().ok()).collect();
+    match engine.call(author, &crate::rpc::Request::ResealText { community, events }).await {
+        Ok(crate::rpc::Response::ResealText(pairs)) => Some(pairs.into_iter().map(|(id, text)| (id.to_string(), text)).collect()),
+        _ => None,
+    }
+}

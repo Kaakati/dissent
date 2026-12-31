@@ -226,8 +226,10 @@ impl Engine {
     /// Decrypts every sealed event this device can read and does not yet hold text for.
     ///
     /// A message from a later epoch than ours means we missed a commit. Then we ask its author for
-    /// the commits, and retry once, in the background. Older epochs are not retried: the keys for
-    /// them are gone by design.
+    /// the commits, and retry once, in the background. A message in the MLS form that the group can no longer open
+    /// (its epoch is past the window of past epochs, or its sender generation is past the out-of-order tolerance) is
+    /// asked of its author instead (`late_text`). A message in the history form whose epoch key this device lacks
+    /// asks members for the history keys.
     pub(crate) fn unseal_pending(&self, community: CommunityId) {
         if self.secret_behind(community) {
             self.spawn_secret_refresh(community);
@@ -236,14 +238,19 @@ impl Engine {
     }
 
     pub(crate) fn unseal_pass(&self, community: CommunityId, may_catch_up: bool) {
+        #[cfg(feature = "test-hooks")]
+        if self.inner.hold_unseal.load(Ordering::Relaxed) {
+            return;
+        }
         let own_device = self.inner.identity.device_id();
         let our_epoch = self.mls_epoch(community);
-        let candidates: Vec<SignedEvent> = {
+        let (candidates, present): (Vec<SignedEvent>, Option<Hlc>) = {
             let w = self.read();
             let Some(c) = w.communities.get(&community) else {
                 return;
             };
-            c.sealed_in_order()
+            let candidates = c
+                .sealed_in_order()
                 .into_iter()
                 .filter(|se| {
                     let Some((key, hlc)) = content_key(se) else {
@@ -252,8 +259,12 @@ impl Engine {
                     se.event.body.device != own_device
                         && c.content.get(&key).is_none_or(|(have, _)| *have < hlc)
                 })
-                .collect()
+                .collect();
+            // Messages from before this device's current membership are not asked for: the author refuses them.
+            (candidates, c.state().present_since(&self.inner.me))
         };
+        let mut late = Vec::new();
+        let mut keys_missing = false;
         for se in candidates {
             if let Payload::PrivateSealed {
                 generation,
@@ -272,6 +283,7 @@ impl Engine {
             else {
                 continue;
             };
+            let epoch = *epoch;
             let (manifest, mls_ciphertext) = crate::attachments::split_manifest(ciphertext);
             if !manifest.is_empty() {
                 for entry in &manifest {
@@ -279,23 +291,30 @@ impl Engine {
                 }
                 self.mirror_manifest(se.event.body.device, &manifest);
             }
+            let ahead = our_epoch.is_some_and(|ours| epoch > ours);
+            let after_join = present.is_some_and(|at| se.event.body.hlc >= at);
             let history = matches!(kind, SealedKind::HistoryMessage);
-            let outcome = if history {
-                self.open_history_text(community, *epoch, mls_ciphertext)
-                    .map(|bytes| (bytes, se.event.body.device))
-                    .ok_or(())
-            } else {
-                self.with_mls_ratchet(|mls| mls.decrypt_application(&community.0, mls_ciphertext))
-                    .map_err(|_| ())
+            let outcome = match Window::of(our_epoch, epoch) {
+                // Commits are missing. Opening now cannot work, so only the catch-up below runs.
+                Window::Ahead => None,
+                _ if history => self
+                    .open_history_text(community, epoch, mls_ciphertext)
+                    .map(|bytes| (bytes, se.event.body.device)),
+                // The group dropped this epoch's keys, or never had them: no try can open it.
+                Window::Gone | Window::NoGroup => None,
+                Window::Held => self
+                    .with_mls_ratchet(|mls| mls.decrypt_application(&community.0, mls_ciphertext))
+                    .ok(),
             };
-            let (bytes, device) = match outcome {
-                Ok((bytes, device)) => (bytes, device),
-                _ => {
-                    if may_catch_up && !history && our_epoch.is_some_and(|ours| *epoch > ours) {
-                        self.catch_up_in_background(community, se.event.body.device);
-                    }
-                    continue;
+            let Some((bytes, device)) = outcome else {
+                if may_catch_up && ahead {
+                    self.catch_up_in_background(community, se.event.body.device);
+                } else if history && !ahead && after_join {
+                    keys_missing = true;
+                } else if !history && !ahead && after_join && our_epoch.is_some() {
+                    late.push((se.event.id, se.event.body.device));
                 }
+                continue;
             };
             if device != se.event.body.device {
                 continue;
@@ -303,23 +322,40 @@ impl Engine {
             let Ok(text) = postcard::from_bytes::<String>(&bytes) else {
                 continue;
             };
-            // The cleartext manifest must describe exactly the files in the sealed text. Otherwise
-            // the sender advertised a different blob, and the message is refused.
-            let (_, files) = crate::attachments::unpack(&text);
-            if !crate::attachments::manifest_matches(&manifest, &files) {
-                tracing::warn!(community = %community, "refused a message whose manifest does not match");
-                continue;
-            }
-            if let Some((key, hlc)) = content_key(&se) {
-                let for_hook = text.clone();
-            self.store_content(community, key, hlc, text);
-            self.auto_download(Some(community), key.to_string(), &for_hook);
-            }
+            self.accept_opened_text(community, &se, text);
+        }
+        if keys_missing {
+            self.fetch_history_keys_soon(community);
+        }
+        if !late.is_empty() {
+            self.ask_late_text(community, late);
         }
     }
 
-    /// Fetches missed commits from `device` and retries decryption once. Only one request per
-    /// device and community is in flight at a time.
+    /// Keeps the text of a sealed event this device opened or was sent by its author. The cleartext manifest must
+    /// describe exactly the files in the text; otherwise the sender advertised a different blob, and the text is
+    /// refused. Returns whether it was kept.
+    pub(crate) fn accept_opened_text(&self, community: CommunityId, se: &SignedEvent, text: String) -> bool {
+        let Payload::Sealed { ciphertext, .. } = &se.event.body.payload else {
+            return false;
+        };
+        let (manifest, _) = crate::attachments::split_manifest(ciphertext);
+        let (_, files) = crate::attachments::unpack(&text);
+        if !crate::attachments::manifest_matches(&manifest, &files) {
+            tracing::warn!(community = %community, "refused a message whose manifest does not match");
+            return false;
+        }
+        let Some((key, hlc)) = content_key(se) else {
+            return false;
+        };
+        let for_hook = text.clone();
+        self.store_content(community, key, hlc, text);
+        self.auto_download(Some(community), key.to_string(), &for_hook);
+        true
+    }
+
+    /// Fetches missed commits from `device`, or else from a gossip neighbour, and retries decryption once. Only one
+    /// request per device and community is in flight at a time.
     fn catch_up_in_background(&self, community: CommunityId, device: DeviceId) {
         let fresh = self
             .inner
@@ -332,7 +368,23 @@ impl Engine {
         }
         let engine = self.clone();
         self.spawn_task(async move {
-            engine.mls_catch_up_commits(community, device).await;
+            // The author may be gone by now, as when the message came from a seeder or a third member. Any neighbour
+            // on the topic holds the commits too.
+            if !engine.mls_catch_up_commits(community, device).await {
+                let neighbours: Vec<DeviceId> = engine
+                    .inner
+                    .neighbours
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&community)
+                    .map(|set| set.iter().copied().filter(|d| *d != device).collect())
+                    .unwrap_or_default();
+                for peer in neighbours {
+                    if engine.mls_catch_up_commits(community, peer).await {
+                        break;
+                    }
+                }
+            }
             engine.unseal_pass(community, false);
             engine
                 .inner
@@ -341,6 +393,30 @@ impl Engine {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&(community, device));
         });
+    }
+}
+
+/// Where a message's epoch stands against the group's current one, for the MLS form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Window {
+    /// This device has no group, as for a storage member or a joiner not yet added.
+    NoGroup,
+    /// Later than ours: commits are missing.
+    Ahead,
+    /// Ours or a past epoch the group still keeps keys for.
+    Held,
+    /// Older than the past epochs the group keeps.
+    Gone,
+}
+
+impl Window {
+    fn of(ours: Option<u64>, epoch: u64) -> Self {
+        match ours {
+            None => Window::NoGroup,
+            Some(ours) if epoch > ours => Window::Ahead,
+            Some(ours) if ours - epoch > dissent_mls::PAST_EPOCHS as u64 => Window::Gone,
+            Some(_) => Window::Held,
+        }
     }
 }
 

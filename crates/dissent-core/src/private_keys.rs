@@ -345,24 +345,28 @@ impl Engine {
     }
 
     /// Answers `ChannelKeys`. Only a reader in this device's DAG gets keys, and a reader gets the keys its
-    /// history setting allows: every generation under `All`, the current one only under `SinceJoin`.
+    /// history setting allows: every generation under `All`; under `SinceJoin` the current one and the older ones it
+    /// was a reader in (`CommunityState::was_given_generation`).
     pub(crate) fn serve_channel_keys(&self, from: DeviceId, community: CommunityId, channel: ChannelId) -> Response {
         let w = self.read();
         let Some(c) = w.communities.get(&community) else {
             return Response::Error("unknown community".into());
         };
-        let reader = w.directory.root_of(&from).is_some_and(|root| {
-            CommitRules::of(c).is_person(&root) && c.state().can_read(channel, root)
-        });
-        if !reader {
+        let Some(root) = w.directory.root_of(&from) else {
+            return Response::Error("not a reader of this channel".into());
+        };
+        if !(CommitRules::of(c).is_person(&root) && c.state().can_read(channel, root)) {
             return Response::Error("not a reader of this channel".into());
         }
         let current = c.state().key_generation.get(&channel).copied().unwrap_or(0);
         let all = matches!(c.state().history, dissent_events::HistorySetting::All);
+        // Under `SinceJoin`, the current generation and every older one the reader was given: a reader that was
+        // offline across several changes of access missed the generations in between, and stays a reader of them.
+        let given = |generation: u64| all || generation == current || c.state().was_given_generation(channel, generation, root);
         let keys = c
             .private_keys
             .iter()
-            .filter(|((ch, generation), _)| *ch == channel && (all || *generation == current))
+            .filter(|((ch, generation), _)| *ch == channel && given(*generation))
             .map(|((_, generation), key)| (*generation, *key))
             .collect();
         Response::ChannelKeys(keys)

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use dissent_identity::{CommunityKey, DeviceCert, DeviceId, DeviceKey, RootId, RootKey, Vault};
-use dissent_mls::{Commit, CommitInfo, MlsClient, MlsError, Processed, WelcomeInfo, CIPHERSUITE};
+use dissent_mls::{Commit, CommitInfo, MlsClient, MlsError, Processed, WelcomeInfo, CIPHERSUITE, PAST_EPOCHS};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls::schedule::{ExternalPsk, PreSharedKeyId, Psk};
@@ -705,6 +705,59 @@ fn sealed_snapshot_round_trips_and_restored_client_still_decrypts() {
         restored.decrypt_application(&group, &wire).unwrap(),
         (b"after restart".to_vec(), alice_device.id())
     );
+}
+
+/// A member that was away applies every commit it missed before it opens the messages it missed. A message from
+/// `PAST_EPOCHS` epochs back still opens, across a restart too; one from further back does not.
+#[test]
+fn a_message_opens_after_the_window_of_past_epochs_of_commits_and_a_restart() {
+    let group = community();
+    let root = RootKey::generate();
+    let alice_device = DeviceKey::generate();
+    let alice_cert = root.certify(alice_device.id(), 1);
+    let bob_device = DeviceKey::generate();
+    let bob_cert = root.certify(bob_device.id(), 1);
+    let mut alice = MlsClient::new(&alice_device, &alice_cert).unwrap();
+    let mut bob = MlsClient::new(&bob_device, &bob_cert).unwrap();
+    alice.create_group(group).unwrap();
+    let first = alice.add_members(&group, &[bob.key_package().unwrap()]).unwrap();
+    bob.join_from_welcome_with_policy(&first.welcome, allow_welcome).unwrap();
+
+    let too_old = alice.encrypt_reserving(&group, b"too old", &mut |_| Ok(())).unwrap();
+    let commit = alice.self_update(&group).unwrap();
+    bob.process_commit_with_policy(&group, &commit, allow_commit).unwrap();
+    let kept = alice.encrypt_reserving(&group, b"kept", &mut |_| Ok(())).unwrap();
+    for _ in 0..PAST_EPOCHS {
+        let commit = alice.self_update(&group).unwrap();
+        assert_eq!(bob.process_commit_with_policy(&group, &commit, allow_commit).unwrap(), Processed::Commit);
+    }
+    assert_eq!(bob.epoch(&group).unwrap(), alice.epoch(&group).unwrap());
+
+    let vault = Vault::ephemeral_for_tests();
+    let sealed = bob.snapshot_sealed(&vault).unwrap();
+    let mut restored = MlsClient::restore_sealed(&bob_device, &bob_cert, &vault, &sealed, &[group]).unwrap();
+    assert_eq!(restored.decrypt_application(&group, &kept).unwrap(), (b"kept".to_vec(), alice_device.id()));
+    assert!(restored.decrypt_application(&group, &too_old).is_err(), "past the window, the keys are gone");
+}
+
+#[test]
+fn a_self_update_moves_the_epoch_and_adds_no_one() {
+    let group = community();
+    let (mut alice, mut bob, mut carol) = three_member_group(&group);
+    let before = alice.client.epoch(&group).unwrap();
+    let commit = alice.client.self_update(&group).unwrap();
+    let mut seen = None;
+    bob.client
+        .process_commit_with_policy(&group, &commit, |info| {
+            seen = Some((info.adds.len(), info.removes.len(), info.committer.device));
+            true
+        })
+        .unwrap();
+    carol.client.process_commit_with_policy(&group, &commit, allow_commit).unwrap();
+    assert_eq!(seen, Some((0, 0, alice.id)));
+    assert_eq!(alice.client.epoch(&group).unwrap(), before + 1);
+    let wire = alice.client.encrypt_reserving(&group, b"next", &mut |_| Ok(())).unwrap();
+    assert_eq!(carol.client.decrypt_application(&group, &wire).unwrap().0, b"next".to_vec());
 }
 
 #[test]

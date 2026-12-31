@@ -272,7 +272,11 @@ impl Engine {
             let mut still = Vec::new();
             for bytes in pending {
                 match self.apply_commit(community, &bytes) {
-                    Ok(true) => applied = true,
+                    Ok(true) => {
+                        applied = true;
+                        // Open what this epoch sealed before a later commit moves the group on.
+                        self.unseal_pass(community, false);
+                    }
                     Err(MlsError::Rejected(_)) => still.push(bytes),
                     Ok(false) | Err(_) => {}
                 }
@@ -489,6 +493,9 @@ impl Engine {
                 break;
             }
             applied = true;
+            // A device that was away applies many commits here. Each epoch's messages it already holds open now,
+            // before the next commit moves the group on and its window of past epochs drops their keys.
+            self.unseal_pass(community, false);
         }
         applied
     }

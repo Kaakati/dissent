@@ -275,6 +275,7 @@ new kinds must use it.
 ## Limits
 
 - Commits can only be applied in epoch order. A device that misses a commit fetches the missing ones through `MlsCommits` on its next sync.
+- A device catching up on commits opens the messages it holds after each commit, since the group keeps only 8 past epochs (`PAST_EPOCHS`). A message in the MLS form that is still locked once its epoch has left that window, or its sender generation the out-of-order tolerance, is asked of its author (`ResealText`). A locked message in the history form asks members for the history keys. See `18-reseal-on-request.md`.
 - A moderator cannot commit. If no owner or admin is online, joins and removals wait.
 - Unban does not re-add the device. The member must request `MlsJoin` again.
 - A new device of an existing member must also send `MlsJoin`.

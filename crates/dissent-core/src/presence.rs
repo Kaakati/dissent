@@ -482,6 +482,7 @@ impl Engine {
             (before, w.presence_of(&root, now))
         };
         self.history_member_seen(root);
+        self.late_text_member_seen(root);
         if community.is_some() {
             self.inner.member_seen.notify_waiters();
         } else {

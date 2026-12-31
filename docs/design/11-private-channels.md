@@ -48,7 +48,7 @@ Residual: a revoked member still holds the old key, and can read messages made b
 A newcomer added to a private channel gets keys by the community's history setting (doc 05):
 
 - `All`: every generation the requester is allowed to read.
-- `SinceJoin`: only the current generation, and nothing older. Messages from older generations stay locked to them. Adding a reader under `SinceJoin` starts a new generation, so the newcomer gets only that one. Messages from before the join stay in the old generation.
+- `SinceJoin`: the current generation, and each older generation the requester was a reader in, nothing else. Adding a reader under `SinceJoin` starts a new generation, so the newcomer gets that one and the ones after, and messages from before the join stay locked in the old generation. Replay records who each generation was given to (`CommunityState::generation_access`: the access it started with, widened by any change within it that started no new one; read through `was_given_generation`). An older generation counts only if it started within the reader's current membership (`CommunityState::present_since`), so a reader that left or was banned and joined again gets nothing from before its return, even where the access still listed it. A reader that was offline across several changes of access still gets the generations in between. Before this, only the current generation was served, and the messages of a generation that started and ended while a reader was away stayed locked for it for good (`tests/it/offline_unlock.rs`, `a_private_reader_away_across_two_key_generations_reads_both`).
 
 Joining the community does not give any private channel's keys. A member gets a channel's keys only after a `ChannelAccess` or `ChannelCreatePrivate` lists them.
 

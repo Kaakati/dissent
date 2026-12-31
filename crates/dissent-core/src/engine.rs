@@ -67,6 +67,9 @@ pub(crate) struct Inner {
     pub dirty_logs: crate::store::DirtyLogs,
     /// Commit catch-ups in flight, so one missing epoch triggers one request per device.
     pub mls_catching_up: Mutex<std::collections::BTreeSet<(CommunityId, DeviceId)>>,
+    /// Locked messages this device asked their authors to resend, and the limits on asking and answering. See
+    /// `late_text`.
+    pub late_text: Mutex<crate::late_text::LateTextBook>,
     /// Private-channel key requests in flight, one per channel and generation.
     pub private_fetching: Mutex<std::collections::BTreeSet<(CommunityId, dissent_events::ChannelId, u64)>>,
     /// MLS commits that were refused for now, most often because the ban behind them has not
@@ -83,6 +86,9 @@ pub(crate) struct Inner {
     /// Set only in tests: commits are not applied, as when they have not arrived yet.
     #[cfg(feature = "test-hooks")]
     pub(crate) hold_commits: AtomicBool,
+    /// Set only in tests: stored sealed events are not opened, as when they arrive after the commits that follow them.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) hold_unseal: AtomicBool,
     /// Epoch checks heard and any fork noticed, per community. See `forks`.
     pub forks: Mutex<BTreeMap<CommunityId, crate::forks::ForkWatch>>,
     /// When each community was last warmed, to rate-limit `Engine::warm`.
@@ -304,6 +310,7 @@ impl Engine {
             mls_flushed_at: Mutex::new(std::time::Instant::now()),
             dirty_logs: Default::default(),
             mls_catching_up: Mutex::new(std::collections::BTreeSet::new()),
+            late_text: Mutex::new(Default::default()),
             private_fetching: Mutex::new(std::collections::BTreeSet::new()),
             deferred_commits: Mutex::new(BTreeMap::new()),
             banned_adds: Mutex::new(BTreeMap::new()),
@@ -311,6 +318,8 @@ impl Engine {
             mls_devices: Mutex::new(BTreeMap::new()),
             #[cfg(feature = "test-hooks")]
             hold_commits: AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            hold_unseal: AtomicBool::new(false),
             forks: Mutex::new(BTreeMap::new()),
             warmed: Mutex::new(BTreeMap::new()),
             records_current: AtomicBool::new(false),
