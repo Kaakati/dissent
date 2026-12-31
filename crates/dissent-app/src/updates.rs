@@ -147,11 +147,36 @@ pub async fn route(services: &Services) -> Result<UpdateRoute> {
         .ok_or_else(|| AppError::from("Tor isn't connected, so updates aren't checked"))
 }
 
+/// Tauri's name for this build's OS and CPU, the plain platform key of `latest.json`: `windows-x86_64`,
+/// `darwin-aarch64`, `linux-x86_64`, ...
+pub fn this_target() -> Option<String> {
+    let os = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        "x86" => "i686",
+        "arm" => "armv7",
+        _ => return None,
+    };
+    Some(format!("{os}-{arch}"))
+}
+
 /// The release `feed` (a `latest.json`) offers, when it is newer than `current`. `portable` marks a portable build.
-pub fn parse_feed(feed: &str, current: &str, portable: bool) -> Result<Option<UpdateInfo>> {
+/// With a `target` (see [`this_target`]), a release whose platforms have no entry for it is not offered yet: the macOS
+/// builds are added to a release after it is published (`.github/workflows/release-macos.yml`).
+pub fn parse_feed(feed: &str, current: &str, portable: bool, target: Option<&str>) -> Result<Option<UpdateInfo>> {
     let v: serde_json::Value = serde_json::from_str(feed).map_err(|e| AppError::from(format!("The release feed is not readable: {e}")))?;
     let version = v.get("version").and_then(|x| x.as_str()).ok_or_else(|| AppError::from("The release feed names no version"))?;
     if !is_newer(current, version) {
+        return Ok(None);
+    }
+    let built_here = |t: &str| v.get("platforms").and_then(|p| p.as_object()).is_none_or(|p| p.contains_key(t));
+    if target.is_some_and(|t| !built_here(t)) {
         return Ok(None);
     }
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned).filter(|s| !s.is_empty());
@@ -179,7 +204,7 @@ pub async fn check(services: &Services) -> Result<Option<UpdateInfo>> {
     .await
     .map_err(|e| AppError::from(format!("Could not reach the release feed: {e}")))?;
     note_check(services.data_dir());
-    parse_feed(&fetched, current_version(), crate::profile::is_portable_exe())
+    parse_feed(&fetched, current_version(), crate::profile::is_portable_exe(), this_target().as_deref())
 }
 
 /// Before an update installs: refused for a portable build; otherwise stops the built-in Tor (the installer replaces
@@ -226,11 +251,19 @@ mod tests {
     #[test]
     fn the_feed_offers_only_a_newer_release() {
         let feed = r#"{"version":"v0.3.0","notes":"Faster","pub_date":"2026-12-01T10:00:00Z","platforms":{}}"#;
-        let found = parse_feed(feed, "0.2.9", false).unwrap().expect("newer");
+        let found = parse_feed(feed, "0.2.9", false, None).unwrap().expect("newer");
         assert_eq!((found.version.as_str(), found.date.as_deref(), found.notes.as_deref()), ("0.3.0", Some("2026-12-01"), Some("Faster")));
-        assert_eq!(parse_feed(feed, "0.3.0", false).unwrap(), None, "same version");
-        assert!(parse_feed("{}", "0.1.0", false).is_err(), "no version");
-        assert!(parse_feed("not json", "0.1.0", false).is_err());
+        assert_eq!(parse_feed(feed, "0.3.0", false, None).unwrap(), None, "same version");
+        assert!(parse_feed("{}", "0.1.0", false, None).is_err(), "no version");
+        assert!(parse_feed("not json", "0.1.0", false, None).is_err());
+    }
+
+    #[test]
+    fn a_release_without_a_build_for_this_system_is_not_offered_yet() {
+        let feed = r#"{"version":"0.3.0","platforms":{"windows-x86_64":{"url":"https://x/a.msi","signature":"s"}}}"#;
+        assert!(parse_feed(feed, "0.2.0", false, Some("windows-x86_64")).unwrap().is_some());
+        assert_eq!(parse_feed(feed, "0.2.0", false, Some("darwin-aarch64")).unwrap(), None, "macOS builds not added yet");
+        assert!(parse_feed(r#"{"version":"0.3.0"}"#, "0.2.0", false, Some("darwin-aarch64")).unwrap().is_some(), "no platform list");
     }
 
     #[test]

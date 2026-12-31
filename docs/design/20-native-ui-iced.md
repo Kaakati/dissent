@@ -137,7 +137,7 @@ installer itself, so a native installer with the same names is accepted.
 `CHANGELOG.md` and the three tool archives. `latest.json` has the same 11 platform keys as v0.1.41
 (`windows-x86_64` = MSI, `-msi`, `-nsis`; `darwin-{aarch64,x86_64}` and `-app`; `linux-x86_64` = AppImage,
 `-appimage`, `-deb`, `-rpm`); its URLs name the release's tag rather than `latest`, so a file always matches the
-signature beside it.
+signature beside it. The macOS files and the four darwin keys are added after publishing by `.github/workflows/release-macos.yml`, so a release has 7 keys until that run finishes (or none for macOS if it is cancelled); `dissent_app::updates::parse_feed` offers a release only to a system that has an entry in it.
 
 - **Windows.** `packaging/windows/installer.nsi` is Tauri's NSIS template (bundler 2.10.4) rendered for Dissent, with
   the WebView2 section removed and arti and a `bundle-kind` marker added; `utils.nsh`, `English.nsh` and the

@@ -21,23 +21,7 @@ pub struct Entry {
     pub signature: String,
 }
 
-/// Tauri's name for this build's OS and CPU: `windows-x86_64`, `darwin-aarch64`, `linux-x86_64`, ...
-pub fn this_target() -> Option<String> {
-    let os = match std::env::consts::OS {
-        "windows" => "windows",
-        "macos" => "darwin",
-        "linux" => "linux",
-        _ => return None,
-    };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        "x86" => "i686",
-        "arm" => "armv7",
-        _ => return None,
-    };
-    Some(format!("{os}-{arch}"))
-}
+pub use dissent_app::updates::this_target;
 
 /// The key of a platform entry.
 pub fn key(target: &str, kind: Kind) -> String {

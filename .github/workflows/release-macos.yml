@@ -1,0 +1,245 @@
+# Adds the macOS builds to a release that release.yml already published.
+#
+# macOS runners are often scarce, and a cancelled macOS job used to hold the whole release back. So release.yml
+# publishes Windows, Linux and the tools first, then starts this workflow for the same tag. It builds the macOS app
+# (Apple Silicon and Intel) and the macOS tools, uploads them to the release and adds the four darwin entries to its
+# latest.json. Until it finishes, macOS installs see no update (the app only offers a release that has an entry for
+# its own system), and if it is cancelled it is left alone: the next release carries macOS again.
+#
+# Run it by hand for a tag with: gh workflow run release-macos.yml -f tag=vX.Y.Z
+name: Release (macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to add the macOS builds to, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+# One at a time; a newer one waits behind a running one.
+concurrency:
+  group: release-macos
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag }}
+
+jobs:
+  version:
+    name: Find the release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: v
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not vMAJOR.MINOR.PATCH"; exit 1
+          fi
+          draft=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)
+          [ "$draft" = "false" ] || { echo "::error::$TAG is not a published release"; exit 1; }
+          sha=$(gh api "repos/${{ github.repository }}/commits/$TAG" --jq .sha)
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Adding macOS to $TAG ($sha)" >> "$GITHUB_STEP_SUMMARY"
+
+  # The svt-av1 video crate's own clippy and tests on macOS (release.yml's codecs job, for this platform).
+  codecs:
+    name: Video codecs (macOS Apple Silicon)
+    needs: version
+    runs-on: macos-latest
+    env:
+      OPENH264_NO_ASM: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          submodules: true
+      - name: Install NASM
+        run: brew install nasm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: codecs-macOS Apple Silicon
+      - name: Clippy (video crate)
+        run: cargo clippy -p dissent-video --features svt-av1 --all-targets -- -D warnings
+      - name: Tests (video crate)
+        run: cargo test -p dissent-video --features svt-av1
+
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    needs: [version, codecs]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            target: aarch64-apple-darwin
+            part: macos-arm64
+          - name: macOS Intel
+            target: x86_64-apple-darwin
+            part: macos-x64
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          submodules: true
+      - name: Install NASM
+        run: brew install nasm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.name }}
+      - name: Set version
+        run: perl -0pi -e "s/^version = \"[^\"]*\"/version = \"$VERSION\"/m" Cargo.toml
+      - name: Build the built-in Tor
+        run: bash scripts/build-arti.sh ${{ matrix.target }}
+      - name: Build the app
+        run: cargo build --release -p dissent-desktop-iced --features svt-av1 --target ${{ matrix.target }}
+      # Signed and notarized when the Apple secrets are set (see the script); ad hoc otherwise.
+      - name: Package
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            # The Developer ID certificate (base64 .p12) into a keychain of this run's own.
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            security create-keychain -p "" "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p "" "$keychain"
+            echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm "$RUNNER_TEMP/cert.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          else
+            unset APPLE_SIGNING_IDENTITY
+          fi
+          bash scripts/package-macos.sh "$VERSION" ${{ matrix.target }} target/${{ matrix.target }}/release/dissent-iced \
+            target/arti/arti-${{ matrix.target }} target/dist
+      # The app bundle the updaters install, signed with the updater key; its entries go into this job's part of
+      # latest.json, which the merge job adds to the release's manifest.
+      - name: Sign the update
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building without in-app update artifacts"
+            exit 0
+          fi
+          cargo build --release -p dissent-update-signer
+          signer=target/release/dissent-update-signer
+          arch=$([ "${{ matrix.target }}" = aarch64-apple-darwin ] && echo aarch64 || echo x64)
+          key=$([ "$arch" = aarch64 ] && echo darwin-aarch64 || echo darwin-x86_64)
+          file="Dissent_${arch}.app.tar.gz"
+          "$signer" sign "target/dist/$file" "$VERSION"
+          app=$(jq -n --arg url "https://github.com/${{ github.repository }}/releases/download/$TAG/$file" \
+            --rawfile sig "target/dist/$file.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}')
+          jq -n --argjson app "$app" --arg k "$key" '{($k): $app, ($k + "-app"): $app}' > "latest-${{ matrix.part }}.json"
+          cat "latest-${{ matrix.part }}.json"
+      - name: Keep this platform's part of latest.json
+        if: env.HAS_KEY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: latest-${{ matrix.part }}
+          path: latest-${{ matrix.part }}.json
+          if-no-files-found: error
+      - name: Upload installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(target/dist/*.dmg target/dist/*.app.tar.gz target/dist/*.sig)
+          ls -la "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  tools:
+    name: Tools (macos-arm64)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tools-macos-arm64
+      - name: Set version
+        run: |
+          v='${{ needs.version.outputs.version }}'
+          perl -0pi -e "s/^version = \"[^\"]*\"/version = \"$v\"/m" Cargo.toml
+      - name: Build seeder, relay, probe and push relay
+        run: cargo build --release -p dissent-seeder -p dissent-relay -p dissent-probe -p dissent-push-relay
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="dissent-tools-$TAG-macos-arm64"
+          mkdir "$dir"
+          for bin in dissent-seeder dissent-relay dissent-probe dissent-push-relay; do
+            cp "target/release/$bin" "$dir/"
+          done
+          cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+          cp apps/seeder/README.md "$dir/SEEDER.md"
+          cp apps/relay/README.md "$dir/RELAY.md"
+          cp apps/probe/README.md "$dir/PROBE.md"
+          cp apps/probe/REAL_NETWORKS.md "$dir/PROBE-REAL-NETWORKS.md"
+          cp apps/push-relay/README.md "$dir/PUSH-RELAY.md"
+          cp -r packaging "$dir/"
+          tar czf "$dir.tar.gz" "$dir"
+          gh release upload "$TAG" "$dir.tar.gz" --clobber
+
+  # Adds the darwin entries to the release's latest.json, only once both Mac builds are uploaded, so a Mac never
+  # sees an update whose file is missing.
+  manifest:
+    name: Add macOS to latest.json
+    needs: [version, desktop]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: latest-macos-*
+          merge-multiple: true
+      - name: Merge and upload
+        run: |
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern latest.json --dir current
+          jq -e --arg v "$VERSION" '.version == $v' current/latest.json >/dev/null \
+            || { echo "::error::$TAG's latest.json is not for $VERSION"; exit 1; }
+          jq -s add latest-macos-*.json > mac.json
+          for want in darwin-aarch64 darwin-aarch64-app darwin-x86_64 darwin-x86_64-app; do
+            jq -e --arg k "$want" '.[$k].url and .[$k].signature' mac.json >/dev/null \
+              || { echo "::error::no $want entry"; exit 1; }
+          done
+          names=$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
+          for want in "Dissent_${VERSION}_aarch64.dmg" "Dissent_${VERSION}_x64.dmg" Dissent_aarch64.app.tar.gz \
+            Dissent_x64.app.tar.gz Dissent_aarch64.app.tar.gz.sig Dissent_x64.app.tar.gz.sig; do
+            echo "$names" | grep -qxF -- "$want" || { echo "::error::$TAG has no asset $want"; exit 1; }
+          done
+          jq --slurpfile mac mac.json '.platforms += $mac[0]' current/latest.json > latest.json
+          jq '.platforms | keys' latest.json
+          gh release upload "$TAG" --repo "${{ github.repository }}" latest.json --clobber

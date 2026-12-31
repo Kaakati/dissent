@@ -198,9 +198,9 @@ async fn fetch(services: &Arc<Services>, install: Install, progress: impl FnMut(
         .await
         .map_err(|e| format!("Could not reach the release feed: {e}"))?;
     let current = dissent_app::updates::current_version();
-    let info = dissent_app::updates::parse_feed(&feed, current, false).map_err(|e| e.to_string())?;
-    let info = info.ok_or_else(|| format!("Dissent {current} is the newest version."))?;
     let target = feed::this_target().ok_or("Updates aren't built for this system.")?;
+    let info = dissent_app::updates::parse_feed(&feed, current, false, Some(&target)).map_err(|e| e.to_string())?;
+    let info = info.ok_or_else(|| format!("Dissent {current} is the newest version for this system."))?;
     let entry = feed::entry(&feed, &feed::key(&target, install.kind))?;
 
     let client = dissent_core::update_client(proxy.as_ref(), DOWNLOAD_TIMEOUT).ok_or("Could not set up the download")?;

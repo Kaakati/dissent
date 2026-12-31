@@ -1,5 +1,7 @@
-# Builds Dissent for Windows, macOS and Linux and publishes a GitHub release
-# with notes generated from the commits since the previous release.
+# Builds Dissent for Windows and Linux and publishes a GitHub release with notes
+# generated from the commits since the previous release, then starts
+# release-macos.yml, which adds the macOS builds to the published release on
+# their own (macOS runners are scarce and must not hold the release back).
 #
 # Releases are automatic: every push to main that passes clippy and the test
 # suite becomes the next patch version (v0.1.0, v0.1.1, ...). Docs-only pushes
@@ -145,7 +147,7 @@ jobs:
   # plain `cargo test --workspace` need no NASM or libclang. This job enables the feature: the
   # the svt-av1-sys crate builds SVT-AV1 from the pinned `third_party/SVT-AV1` submodule (CMake
   # downloaded and SHA-256 checked), which needs git, a C compiler, NASM (x86 assembly) and
-  # libclang (bindgen). macOS Intel is not built here: no Intel runner is pinned.
+  # libclang (bindgen). macOS is checked in release-macos.yml.
   codecs:
     name: Video codecs (${{ matrix.name }})
     needs: version
@@ -158,8 +160,6 @@ jobs:
         include:
           - name: Windows x64
             os: windows-latest
-          - name: macOS Apple Silicon
-            os: macos-latest
           - name: Linux x64
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
@@ -172,13 +172,10 @@ jobs:
       - name: Enable long paths (Windows)
         if: runner.os == 'Windows'
         run: git config --system core.longpaths true
-      # bindgen (inside the SVT-AV1 build script) needs libclang. macOS has it from the Xcode tools.
+      # bindgen (inside the SVT-AV1 build script) needs libclang.
       - name: Install NASM and libclang (Windows)
         if: runner.os == 'Windows'
         run: choco install nasm llvm --yes --no-progress
-      - name: Install NASM (macOS)
-        if: runner.os == 'macOS'
-        run: brew install nasm
       - name: Install NASM and libclang (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -265,14 +262,6 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             part: windows-x64
-          - name: macOS Apple Silicon
-            os: macos-latest
-            target: aarch64-apple-darwin
-            part: macos-arm64
-          - name: macOS Intel
-            os: macos-latest
-            target: x86_64-apple-darwin
-            part: macos-x64
           - name: Linux x64
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
@@ -294,9 +283,6 @@ jobs:
       - name: Install NASM and libclang (Windows)
         if: runner.os == 'Windows'
         run: choco install nasm llvm --yes --no-progress
-      - name: Install NASM (macOS)
-        if: runner.os == 'macOS'
-        run: brew install nasm
       - name: Linux dependencies
         if: runner.os == 'Linux'
         # A stuck mirror once hung this step for half an hour. Each request now gives up after 30 s and is retried, the
@@ -342,36 +328,6 @@ jobs:
           bash scripts/package-windows.sh "$VERSION" target/${{ matrix.target }}/release/dissent-iced.exe \
             target/arti/arti-${{ matrix.target }}.exe target/dist
           echo "UPDATES=Dissent_${VERSION}_x64-setup.exe Dissent_${VERSION}_x64_en-US.msi" >> "$GITHUB_ENV"
-      # Signed and notarized when the Apple secrets are set (see the script); ad hoc otherwise, as before.
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
-            # The Developer ID certificate (base64 .p12) into a keychain of this run's own.
-            keychain="$RUNNER_TEMP/signing.keychain-db"
-            security create-keychain -p "" "$keychain"
-            security set-keychain-settings -lut 3600 "$keychain"
-            security unlock-keychain -p "" "$keychain"
-            echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-            rm "$RUNNER_TEMP/cert.p12"
-            security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
-            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          else
-            unset APPLE_SIGNING_IDENTITY
-          fi
-          bash scripts/package-macos.sh "$VERSION" ${{ matrix.target }} target/${{ matrix.target }}/release/dissent-iced \
-            target/arti/arti-${{ matrix.target }} target/dist
-          arch=$([ "${{ matrix.target }}" = aarch64-apple-darwin ] && echo aarch64 || echo x64)
-          echo "UPDATES=Dissent_${arch}.app.tar.gz" >> "$GITHUB_ENV"
       - name: Package (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -404,12 +360,6 @@ jobs:
               nsis=$(entry "Dissent_${VERSION}_x64-setup.exe"); msi=$(entry "Dissent_${VERSION}_x64_en-US.msi")
               jq -n --argjson nsis "$nsis" --argjson msi "$msi" \
                 '{"windows-x86_64": $msi, "windows-x86_64-msi": $msi, "windows-x86_64-nsis": $nsis}' ;;
-            macos-arm64)
-              app=$(entry Dissent_aarch64.app.tar.gz)
-              jq -n --argjson app "$app" '{"darwin-aarch64": $app, "darwin-aarch64-app": $app}' ;;
-            macos-x64)
-              app=$(entry Dissent_x64.app.tar.gz)
-              jq -n --argjson app "$app" '{"darwin-x86_64": $app, "darwin-x86_64-app": $app}' ;;
             linux-x64)
               image=$(entry "Dissent_${VERSION}_amd64.AppImage"); deb=$(entry "Dissent_${VERSION}_amd64.deb")
               rpm=$(entry "Dissent-${VERSION}-1.x86_64.rpm")
@@ -477,9 +427,6 @@ jobs:
           - name: windows-x64
             os: windows-latest
             ext: ".exe"
-          - name: macos-arm64
-            os: macos-latest
-            ext: ""
           - name: linux-x64
             os: ubuntu-24.04
             ext: ""
@@ -548,6 +495,9 @@ jobs:
     name: Publish release
     needs: [version, desktop, tools]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
@@ -566,8 +516,9 @@ jobs:
           ls -la latest-*.json
           gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body > notes.md
           jq -s add latest-*.json > platforms.json
-          for want in windows-x86_64 windows-x86_64-msi windows-x86_64-nsis darwin-aarch64 darwin-aarch64-app \
-            darwin-x86_64 darwin-x86_64-app linux-x86_64 linux-x86_64-appimage linux-x86_64-deb linux-x86_64-rpm; do
+          # The darwin entries are added by release-macos.yml once its builds are uploaded.
+          for want in windows-x86_64 windows-x86_64-msi windows-x86_64-nsis \
+            linux-x86_64 linux-x86_64-appimage linux-x86_64-deb linux-x86_64-rpm; do
             jq -e --arg k "$want" '.[$k].url and .[$k].signature' platforms.json >/dev/null \
               || { echo "::error::latest.json would have no $want entry"; exit 1; }
           done
@@ -581,7 +532,6 @@ jobs:
           names=$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
           echo "$names"
           for want in latest.json "Dissent_${VERSION}_x64-setup.exe" "Dissent_${VERSION}_x64_en-US.msi" \
-            "Dissent_${VERSION}_aarch64.dmg" "Dissent_${VERSION}_x64.dmg" Dissent_aarch64.app.tar.gz Dissent_x64.app.tar.gz \
             "Dissent_${VERSION}_amd64.AppImage" "Dissent_${VERSION}_amd64.deb" "Dissent-${VERSION}-1.x86_64.rpm" \
             "Dissent_${VERSION}_x64_portable.zip"; do
             echo "$names" | grep -qxF -- "$want" || { echo "::error::$TAG has no asset $want"; exit 1; }
@@ -592,3 +542,6 @@ jobs:
           done
       - name: Undraft
         run: gh release edit "$TAG" --repo "${{ github.repository }}" --draft=false --latest
+      # The macOS builds run on their own afterwards. A cancelled macOS run is left alone; the next release has macOS.
+      - name: Start the macOS builds
+        run: gh workflow run release-macos.yml --repo "${{ github.repository }}" --ref main -f tag="$TAG"
