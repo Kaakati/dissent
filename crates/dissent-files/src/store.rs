@@ -274,7 +274,14 @@ impl Files {
     ///
     /// Needs the ciphertext size plus [`DISK_MARGIN`] free on the blobs volume.
     pub async fn add(&self, input: Input) -> Result<FileRef> {
-        self.add_keyed(input, None).await
+        self.add_keyed(input, None, None).await
+    }
+
+    /// Like [`Files::add`], telling `progress` how far the encryption is as `(ciphertext bytes written, ciphertext
+    /// bytes total)`. Called from the encrypting thread after each sealed chunk, so it must be cheap: a caller that
+    /// shows it paces it itself.
+    pub async fn add_with_progress(&self, input: Input, progress: impl FnMut(u64, u64) + Send + 'static) -> Result<FileRef> {
+        self.add_keyed(input, None, Some(Box::new(progress))).await
     }
 
     /// Like [`Files::add`], under `key` instead of a fresh one. The tracker derives `key` from the server's files key
@@ -283,10 +290,10 @@ impl Files {
     /// changed since it was fingerprinted, nothing is stored and this fails with [`FilesError::Changed`]: ciphertext of
     /// other bytes under that key would reuse its nonces.
     pub async fn add_with_key(&self, input: Input, key: FileKey, fingerprint: [u8; 32]) -> Result<FileRef> {
-        self.add_keyed(input, Some((key, fingerprint))).await
+        self.add_keyed(input, Some((key, fingerprint)), None).await
     }
 
-    async fn add_keyed(&self, input: Input, key: Option<(FileKey, [u8; 32])>) -> Result<FileRef> {
+    async fn add_keyed(&self, input: Input, key: Option<(FileKey, [u8; 32])>, progress: Option<Progress>) -> Result<FileRef> {
         let limit = self.size_limit;
         let (name, mime, source, plain_len) = match input {
             Input::Path { path, mime } => {
@@ -317,7 +324,8 @@ impl Files {
 
         self.check_space(cipher_len(plain_len) + DISK_MARGIN)
             .await?;
-        let (tag, sealed) = self.store_encrypted(source, limit, key).await?;
+        let written = Written { done: 0, total: cipher_len(plain_len), progress };
+        let (tag, sealed) = self.store_encrypted(source, limit, key, written).await?;
         let hash = tag.hash();
         self.pin_hash(hash).await?;
         drop(tag);
@@ -612,13 +620,14 @@ impl Files {
         source: Source,
         limit: u64,
         key: Option<(FileKey, [u8; 32])>,
+        written: Written,
     ) -> Result<(TempTag, Sealed)> {
         let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(STREAM_DEPTH);
         let (key, expect) = match key {
             Some((key, fingerprint)) => (key, Some(fingerprint)),
             None => (FileKey::generate(), None),
         };
-        let encryptor = tokio::task::spawn_blocking(move || encrypt_into(source, limit, key, expect, tx));
+        let encryptor = tokio::task::spawn_blocking(move || encrypt_into(source, limit, key, expect, tx, written));
         let chunks = futures_lite::stream::unfold(rx, |mut rx| async move {
             rx.recv().await.map(|item| (item, rx))
         });
@@ -875,8 +884,9 @@ fn encrypt_into(
     key: FileKey,
     expect: Option<[u8; 32]>,
     tx: mpsc::Sender<io::Result<Bytes>>,
+    written: Written,
 ) -> Result<Sealed> {
-    let mut out = ChannelWriter(tx.clone());
+    let mut out = ChannelWriter(tx.clone(), written);
     let result = match source {
         Source::Path(path) => File::open(&path)
             .map_err(FilesError::from)
@@ -900,14 +910,29 @@ fn encrypt_into(
     result
 }
 
+/// Where an encryption's progress goes: `(ciphertext bytes written, ciphertext bytes total)`.
+type Progress = Box<dyn FnMut(u64, u64) + Send>;
+
+/// The ciphertext bytes handed to the import so far, and who hears of them.
+struct Written {
+    done: u64,
+    total: u64,
+    progress: Option<Progress>,
+}
+
 /// Sends written bytes to the blob import. Each write becomes one chunk.
-struct ChannelWriter(mpsc::Sender<io::Result<Bytes>>);
+struct ChannelWriter(mpsc::Sender<io::Result<Bytes>>, Written);
 
 impl Write for ChannelWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0
             .blocking_send(Ok(Bytes::copy_from_slice(buf)))
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "blob import stopped"))?;
+        let w = &mut self.1;
+        w.done = w.done.saturating_add(buf.len() as u64);
+        if let Some(progress) = w.progress.as_mut() {
+            progress(w.done.min(w.total), w.total);
+        }
         Ok(buf.len())
     }
 

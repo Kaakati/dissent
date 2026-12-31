@@ -211,6 +211,9 @@ pub(crate) struct Inner {
     pub mirror_hints: crate::mirror_hint::HintLimits,
     /// When the blob gate last asked each refused device for its certificate. See `blob_gate`.
     pub introductions: crate::blob_gate::Introductions,
+    /// How the files this device sent are moving, fed by the blob gate. The same book as `World::attach.uploads`. See
+    /// `uploads`.
+    pub(crate) uploads: crate::uploads::UploadBook,
 }
 
 /// Handle to the engine. Cheap to clone. All clones share one state.
@@ -271,6 +274,7 @@ impl Engine {
         let mls = open_mls(&identity, &world, &vault)?;
         let mls_path = world.paths.mls_state();
         let store_paths = world.paths.clone();
+        let uploads = world.attach.uploads.clone();
         // A relay-only node ("Hide my IP address") stays off the Mainline DHT too: a DHT client talks to
         // strangers from its own UDP socket, which would show them this device's IP beside the keys it
         // looks up and publishes.
@@ -371,6 +375,7 @@ impl Engine {
             dm_sync_seen: Default::default(),
             mirror_hints: Default::default(),
             introductions: Default::default(),
+            uploads,
             conn_gate: Default::default(),
         });
         let media = net.media.clone().unwrap_or_else(|| crate::calls::media_sink(&inner));

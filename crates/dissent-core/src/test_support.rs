@@ -190,6 +190,11 @@ pub async fn pinned_blobs(engine: &crate::Engine) -> Vec<[u8; 32]> {
     engine.inner.files.pinned_hashes().await.unwrap_or_default()
 }
 
+/// Whether `engine` still follows the upload of attachment `id`: a file it sent, not yet forgotten. See `uploads`.
+pub fn follows_upload(engine: &crate::Engine, id: &str) -> bool {
+    engine.inner.uploads.view(id, crate::engine::now_ms()).is_some()
+}
+
 /// Makes `engine`'s blob server treat `device` as a device it holds no certificate for, until the server asks the
 /// device for its record. Stands in for a member who joined while `engine` was away.
 pub fn gate_forget_device(engine: &crate::Engine, device: dissent_identity::DeviceId) {

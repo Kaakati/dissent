@@ -758,3 +758,89 @@ async fn a_photo_goes_out_without_its_location_unless_the_sender_keeps_it() {
 
     finish(vec![alice, bob]).await;
 }
+
+// The sender's card shows its upload: the encryption before the message goes out, by the picked path, then the bytes
+// this device serves to the device that fetches it, which counts as delivered once it has the whole file. Deleting the
+// message forgets it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sender_sees_its_upload_prepare_send_and_deliver() {
+    use dissent_core::EngineEvent;
+    let alice = peer("alice").await;
+    let bob = peer("bob").await;
+    rustaceans(&alice, &bob).await;
+    let alice_root = alice.identity.root_id();
+    let bob_root = bob.identity.root_id();
+
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>> = Default::default();
+    let mut rx = alice.engine.subscribe();
+    let into = seen.clone();
+    let listen = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(e @ (EngineEvent::UploadPreparing { .. } | EngineEvent::UploadProgress { .. })) => into.lock().unwrap().push(e),
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+    });
+
+    let dir = scratch("upload-progress");
+    let path = dir.join("tape.bin");
+    let body: Vec<u8> = (0..3 * 1024 * 1024 + 7).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &body).expect("write source file");
+    let sent = alice.engine.send_dm_files(bob_root, vec![path.clone()], String::new()).await.expect("alice sends the file");
+    let shown = path.to_string_lossy().into_owned();
+    let preparing: Vec<f64> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::UploadPreparing { path, progress } if *path == shown => Some(*progress),
+            _ => None,
+        })
+        .collect();
+    assert!(!preparing.is_empty(), "the encryption is reported by the picked path");
+    assert!(preparing.windows(2).all(|w| w[0] <= w[1]), "it only moves forward: {preparing:?}");
+    assert_eq!(preparing.last().copied(), Some(1.0), "and ends complete");
+    let mine = &sent.attachments[0];
+    let upload = mine.upload.clone().expect("the sender follows its own file");
+    assert_eq!((upload.sending_to, upload.delivered), (0, 0), "nobody fetched it yet");
+
+    eventually("bob sees the file", || {
+        bob.engine.dm_messages(alice_root, 10).iter().any(|m| m.id == sent.id && m.attachments.len() == 1).then_some(())
+    })
+    .await;
+    bob.engine.download_attachment(None, sent.id.clone(), mine.id.clone()).await.expect("bob starts the download");
+    let local = eventually("bob has the file", || own_view(&bob, alice_root, &sent.id).local_path).await;
+    assert_eq!(std::fs::read(&local).expect("read download"), body);
+    assert!(own_view(&bob, alice_root, &sent.id).upload.is_none(), "the receiver has no upload of someone else's file");
+
+    let delivered = eventually("alice counts bob's copy as delivered", || {
+        own_view(&alice, bob_root, &sent.id).upload.filter(|u| u.delivered == 1 && u.sending_to == 0)
+    })
+    .await;
+    assert_eq!(delivered.rate_bps, 0, "nothing goes out once it is delivered");
+    let progress: Vec<dissent_core::UploadView> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::UploadProgress { attachment_id, upload } if *attachment_id == mine.id => Some(upload.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(progress.iter().any(|u| u.sending_to == 1), "the send was told while it ran: {progress:?}");
+    assert!(progress.last().is_some_and(|u| u.delivered == 1), "the delivery was told: {progress:?}");
+    assert!(
+        alice.engine.transfers().iter().any(|t| t.id == mine.id && t.direction == "upload" && t.state == "done"),
+        "the Transfers page lists it as sent once nothing goes out"
+    );
+
+    alice.engine.dm_delete(bob_root, &sent.id).await.expect("alice deletes it");
+    eventually("the deleted message's upload is forgotten", || {
+        (!dissent_core::test_support::follows_upload(&alice.engine, &mine.id)).then_some(())
+    })
+    .await;
+    listen.abort();
+    finish(vec![alice, bob]).await;
+}

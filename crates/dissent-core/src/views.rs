@@ -490,6 +490,14 @@ pub enum EngineEvent {
         attachment_id: String,
         progress: f64,
     },
+    /// A file this device is sending was encrypted this far, `0..1`, before its message goes out. `path` is the file as
+    /// it was picked; the attachment has no id yet. See `uploads`.
+    UploadPreparing { path: String, progress: f64 },
+    /// A file this device sent moved to the devices fetching it from this one. See `uploads`.
+    UploadProgress {
+        attachment_id: String,
+        upload: crate::uploads::UploadView,
+    },
     /// Someone asked to become a contact. Answer with `accept_request` or `decline_request`.
     ContactRequest { user: String },
     /// Contacts or contact requests changed.
@@ -513,6 +521,9 @@ pub enum EngineEvent {
     CallAnsweredElsewhere { call_id: String },
     /// This device left its call because nobody else was in it for `Timings::alone_leave_after`.
     CallLeftAlone { call_id: String },
+    /// The person this device called directly declined before the call rang out. Comes just before the
+    /// `CallUpdated` that ends the call. A call that rings out, or that the callee's call setting refuses, sends none.
+    CallDeclined { call_id: String },
     /// Our status changed, by a set, an expiry, or auto-idle. `until_ms` is the end of a timed status.
     StatusChanged {
         status: crate::presence::Status,

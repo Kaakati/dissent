@@ -315,6 +315,16 @@ impl State {
     }
 
     /// Marks what an engine event makes stale. Returns true when the area wants a flush.
+    /// A running transfer's bar moves without a read; the next change of state reads the list again.
+    fn note_progress(&mut self, id: &str, progress: f64) {
+        if let Some(size) = self.transfers().iter().find(|t| t.id == id && t.state == "active").map(|t| t.size) {
+            self.progress.insert(id.to_owned(), progress);
+            let now = now_ms();
+            self.meters.note(id, now, (progress.clamp(0.0, 1.0) * size as f64) as u64);
+            self.meter_now = now;
+        }
+    }
+
     pub fn on_event(&mut self, event: &EngineEvent) -> bool {
         match event {
             EngineEvent::TransfersChanged => {
@@ -333,13 +343,12 @@ impl State {
                 true
             }
             EngineEvent::AttachmentProgress { attachment_id, progress, .. } => {
-                // The bar moves without a read; the next change of state reads the list again.
-                if let Some(size) = self.transfers().iter().find(|t| &t.id == attachment_id && t.state == "active").map(|t| t.size) {
-                    self.progress.insert(attachment_id.clone(), *progress);
-                    let now = now_ms();
-                    self.meters.note(attachment_id, now, (progress.clamp(0.0, 1.0) * size as f64) as u64);
-                    self.meter_now = now;
-                }
+                self.note_progress(attachment_id, *progress);
+                false
+            }
+            // A file this device is sending to others moves the same way as a download.
+            EngineEvent::UploadProgress { attachment_id, upload } => {
+                self.note_progress(attachment_id, upload.progress);
                 false
             }
             EngineEvent::ReminderDue { .. } => {

@@ -188,6 +188,7 @@ impl Item {
             (&a.id, &a.state, (a.progress * 1000.0) as u32, &a.local_path, &a.error, &a.over_limit, &a.transfer_id).hash(&mut h);
             a.thumb.as_ref().map(|t| (&t.state, &t.path)).hash(&mut h);
             a.danger.map(|d| format!("{d:?}")).hash(&mut h);
+            a.upload.as_ref().map(|u| (u.sending_to, (u.progress * 1000.0) as u32, u.rate_bps / 1024, u.delivered)).hash(&mut h);
         }
         for e in &self.embeds {
             (&e.url, &e.title, &e.image).hash(&mut h);

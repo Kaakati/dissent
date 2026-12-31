@@ -221,6 +221,7 @@ impl Engine {
             let mut seen = HashSet::new();
             candidates.into_iter().filter(|h| !live.contains(h) && seen.insert(*h)).collect()
         };
+        self.inner.uploads.forget(&release);
         let mut unpinned = 0;
         for hash in &release {
             match self.inner.files.unpin(*hash).await {

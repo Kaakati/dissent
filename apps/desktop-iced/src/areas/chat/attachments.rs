@@ -6,7 +6,7 @@
 
 use dissent_core::AttachmentView;
 use dissent_ui_model::format::{self, FileDanger, FileIcon};
-use dissent_ui_model::transfer::{self, Live, Meters, Phase, Reading};
+use dissent_ui_model::transfer::{self, Live, Meters, Outgoing, Phase, Reading};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, image, row, Column, Row};
 use iced::{Alignment, Color, ContentFit, Element, Length};
@@ -118,6 +118,19 @@ pub fn transfer_line(a: &AttachmentView, live: Live) -> Option<(transfer::Line, 
     Some((line, phase.shows_bar()))
 }
 
+/// The line of a file this device sent, while the engine follows it, with the bar's value when it has one.
+pub fn upload_line_of(a: &AttachmentView) -> Option<(transfer::Line, Option<f32>)> {
+    let u = a.upload.as_ref()?;
+    let o = Outgoing { sending_to: u.sending_to, progress: u.progress, rate_bps: u.rate_bps, delivered: u.delivered, size: a.size };
+    let (line, bar) = transfer::upload_line(&o);
+    Some((line, bar.then_some(u.progress.clamp(0.0, 1.0) as f32)))
+}
+
+/// The bar under a moving file and its line: a file this device sent shows how it goes out, any other how it comes in.
+fn progress_of(a: &AttachmentView, live: Live) -> Option<(transfer::Line, Option<f32>)> {
+    upload_line_of(a).or_else(|| transfer_line(a, live).map(|(line, bar)| (line, bar.then_some(a.progress.clamp(0.0, 1.0) as f32))))
+}
+
 fn danger_text(a: &AttachmentView) -> Option<String> {
     use dissent_core::Danger;
     let kind = match a.danger? {
@@ -222,8 +235,7 @@ pub fn card(a: &AttachmentView, message: &str, unshown: bool, look: Look<'_>) ->
     if let Some(d) = danger_text(a) {
         body = body.push(row![look.icons.view(Icon::TriangleAlert, 14.0, p.danger_text), label(d, Scale::Caption).color(p.danger_text)].spacing(6));
     }
-    if let Some((line, bar)) = transfer_line(a, look.live(&a.id)) {
-        let value = bar.then_some(a.progress.clamp(0.0, 1.0) as f32);
+    if let Some((line, value)) = progress_of(a, look.live(&a.id)) {
         body = body.push(container(transfer_progress(value, line.tone.into(), &line.percent, &line.detail)).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }));
     }
     if a.state == "downloading" && a.sources.len() > 1 {
@@ -282,7 +294,7 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
     // White on a dark round badge in both looks: it sits on the picture, not on the page (`.att-tile-badge`).
     let badge: Option<(Element<'static, Msg>, Color)> = match phase {
         Some(Phase::Done) => None,
-        Some(Phase::Moving) => Some((badge_label(transfer::percent_label(a.progress)), OVERLAY_CAPTION)),
+        Some(Phase::Moving | Phase::Preparing) => Some((badge_label(transfer::percent_label(a.progress)), OVERLAY_CAPTION)),
         // The dark badge with the word in the warning colour: white on yellow would not read.
         Some(Phase::Stalled) => Some((container(label(Phase::Stalled.badge(), Scale::Ui).weight(Weight::Semibold).color(p.warn).wrapping(Wrapping::None)).center_x(BADGE_MIN).into(), OVERLAY_CAPTION)),
         Some(Phase::Failed | Phase::DiskFull) => Some((badge_label("Retry".into()), p.danger)),
@@ -291,7 +303,11 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
         None if fetchable(a) => Some((look.icons.view(Icon::Download, 20.0, ON_MEDIA).into(), p.success)),
         None => None,
     };
-    let bar = phase.filter(|ph| ph.shows_bar()).map(|ph| ph.tone().into());
+    // A picture this device is sending shows its upload's bar; any other its download's.
+    let bar: Option<(f64, atoms::BarTone)> = match a.upload.as_ref().filter(|u| u.sending_to > 0) {
+        Some(u) => Some((u.progress, transfer::LineTone::Active.into())),
+        None => phase.filter(|ph| ph.shows_bar()).map(|ph| (a.progress, ph.tone().into())),
+    };
     let face: Element<'static, Msg> = match picture {
         Some(h) => image(h.clone()).content_fit(ContentFit::Cover).width(TILE).height(TILE).into(),
         // The placeholder glyph only when no badge covers the middle, so the two never overlap.
@@ -306,8 +322,8 @@ fn tile(a: &AttachmentView, message: &str, picture: Option<&image::Handle>, look
         );
     }
     // A moving picture's bar along the tile's foot, so a box of several shows each one's progress at a glance.
-    if let Some(tone) = bar {
-        layers = layers.push(container(atoms::progress_transfer(a.progress.clamp(0.0, 1.0) as f32, tone)).align_bottom(TILE).width(TILE).padding([8, 10]));
+    if let Some((value, tone)) = bar {
+        layers = layers.push(container(atoms::progress_transfer(value.clamp(0.0, 1.0) as f32, tone)).align_bottom(TILE).width(TILE).padding([8, 10]));
     }
     let press = if here {
         a.local_path.clone().map(Msg::OpenFile)
@@ -369,6 +385,30 @@ pub fn list<'p>(
         );
     }
     col.into()
+}
+
+/// A file of a send on its way, as its card shows it while the engine encrypts it: `preparing`, with the path it was
+/// picked from, which the engine's `UploadPreparing` reports name.
+pub fn preparing(file: &Staged, id: String) -> AttachmentView {
+    AttachmentView {
+        id,
+        name: file.name.clone(),
+        size: file.size.unwrap_or(0),
+        mime: file.mime.clone(),
+        state: "preparing".into(),
+        progress: 0.0,
+        local_path: Some(file.path.to_string_lossy().into_owned()),
+        error: None,
+        needed: false,
+        seed: false,
+        danger: None,
+        over_limit: None,
+        thumb: None,
+        transfer_id: None,
+        sources: Vec::new(),
+        pieces: None,
+        upload: None,
+    }
 }
 
 /// A staged file above the composer: icon, name, size, and Remove. Over the upload limit it turns red, and the send

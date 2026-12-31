@@ -66,6 +66,7 @@ pub(super) fn file(id: &str, name: &str, size: u64, mime: &str, state: &str) -> 
         transfer_id: None,
         sources: Vec::new(),
         pieces: None,
+        upload: None,
     }
 }
 
@@ -306,6 +307,42 @@ fn transfers() {
     }
     s.meter_now = now;
     shot(&s, "iced-transfers-chat");
+}
+
+/// The sender's side: a file it is sending to two devices, one delivered, one nobody fetched yet, a picture going out,
+/// and a send on its way whose files are being prepared (encrypted before the message goes out).
+#[test]
+#[ignore = "writes screenshots"]
+fn uploads() {
+    use dissent_core::UploadView;
+    let own = |id: &str, name: &str, size: u64, mime: &str, upload: UploadView| {
+        let mut f = file(id, name, size, mime, "downloaded");
+        f.local_path = Some(format!("C:/Users/me/Videos/{name}"));
+        f.needed = false;
+        f.upload = Some(upload);
+        f
+    };
+    let mut a = msg("a", ME, "Sami", today(10, 1), "Walkthrough and the raw footage:");
+    a.attachments = vec![
+        own("u1", "workshop-walkthrough.mp4", 86_400_000, "video/mp4", UploadView { sending_to: 2, progress: 0.45, rate_bps: 2_200_000, delivered: 0 }),
+        own("u2", "laser-rates.pdf", 2_400_000, "application/pdf", UploadView { sending_to: 0, progress: 0.0, rate_bps: 0, delivered: 2 }),
+        own("u3", "shop-inventory.xlsx", 1_100_000, "application/vnd.ms-excel", UploadView { sending_to: 0, progress: 0.0, rate_bps: 0, delivered: 0 }),
+    ];
+    let mut b = msg("b", ME, "Sami", today(10, 4), "Build day photos");
+    b.attachments = vec![
+        own("p0", "photo-0.jpg", 2_000_000, "image/jpeg", UploadView { sending_to: 1, progress: 0.6, rate_bps: 900_000, delivered: 0 }),
+        own("p1", "photo-1.jpg", 2_000_000, "image/jpeg", UploadView { sending_to: 0, progress: 0.0, rate_bps: 0, delivered: 1 }),
+    ];
+    let mut s = state(channel(), "general", vec![a, b], false);
+    let staged = [
+        super::target::Staged { path: "C:/Users/me/Videos/raw-footage.mov".into(), name: "raw-footage.mov".into(), size: Some(420_000_000), mime: "video/quicktime".into() },
+        super::target::Staged { path: "C:/Users/me/notes.md".into(), name: "notes.md".into(), size: Some(12 * 1024), mime: "text/markdown".into() },
+    ];
+    let tl = s.timeline_mut().expect("open");
+    tl.push_sending(7, ME, super::item::files_label(staged.len()), today(10, 6), None);
+    tl.stage_sending_files(7, staged.iter().enumerate().map(|(i, f)| super::attachments::preparing(f, format!("local-7-{i}"))).collect());
+    tl.preparing("C:/Users/me/Videos/raw-footage.mov", 0.37);
+    shot(&s, "iced-uploads-chat");
 }
 
 /// A `w` x `h` diagonal gradient from `rgb`, decoded into `cache` as `path` (a stand-in for a loaded picture).

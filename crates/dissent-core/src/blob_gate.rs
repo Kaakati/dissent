@@ -417,6 +417,7 @@ impl Engine {
     pub(crate) fn on_served(&self, device: DeviceId, hash: [u8; 32], bytes: u64) {
         self.tracker_served(hash, bytes);
         self.meter_sent(device, hash, bytes);
+        self.upload_served(device, hash, bytes);
     }
 
     /// How long to wait before sending `bytes` more of `hash` to `device`. The tracker's upload caps answer it;
@@ -517,8 +518,11 @@ async fn count_served(
         match update {
             RequestUpdate::Started(started) => {
                 let hash = *started.hash.as_bytes();
-                current = Some((hash, None));
+                if let Some((before, _)) = current.replace((hash, None)) {
+                    engine.upload_ended(device, before);
+                }
                 sending.lock().unwrap_or_else(PoisonError::into_inner).insert(key, (device, hash));
+                engine.upload_started(device, hash);
             }
             RequestUpdate::Progress(progress) => {
                 if let Some((hash, last)) = current.as_mut() {
@@ -536,6 +540,9 @@ async fn count_served(
         }
     }
     sending.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+    if let Some((hash, _)) = current {
+        engine.upload_ended(device, hash);
+    }
     if slot {
         engine.release_slot(key);
     }

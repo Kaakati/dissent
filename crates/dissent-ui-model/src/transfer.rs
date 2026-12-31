@@ -21,6 +21,8 @@ const ETA_MAX_SECS: u64 = 99 * 3600;
 pub enum Phase {
     /// Asked for, not started yet: the engine has it queued.
     Queued,
+    /// A file being sent is encrypted into this device's store, before its message goes out.
+    Preparing,
     /// Looking for a device that has the file, or connecting to one.
     Connecting,
     /// Bytes are arriving or leaving.
@@ -41,6 +43,7 @@ impl Phase {
     pub fn of_attachment(state: &str) -> Option<Phase> {
         Some(match state {
             "downloading" => Phase::Moving,
+            "preparing" => Phase::Preparing,
             "waiting" => Phase::Connecting,
             "paused" => Phase::Paused,
             "downloaded" => Phase::Done,
@@ -76,13 +79,13 @@ impl Phase {
 
     /// Whether the bar shows: the transfer has started and is not over.
     pub fn shows_bar(self) -> bool {
-        matches!(self, Phase::Moving | Phase::Stalled | Phase::Paused | Phase::Connecting)
+        matches!(self, Phase::Preparing | Phase::Moving | Phase::Stalled | Phase::Paused | Phase::Connecting)
     }
 
     /// The colour role of the bar and the line.
     pub fn tone(self) -> LineTone {
         match self {
-            Phase::Moving | Phase::Queued | Phase::Connecting => LineTone::Active,
+            Phase::Preparing | Phase::Moving | Phase::Queued | Phase::Connecting => LineTone::Active,
             Phase::Stalled => LineTone::Warn,
             Phase::Paused | Phase::Cancelled => LineTone::Quiet,
             Phase::Done => LineTone::Success,
@@ -94,6 +97,7 @@ impl Phase {
     pub fn badge(self) -> &'static str {
         match self {
             Phase::Queued => "Queued",
+            Phase::Preparing => "Preparing",
             Phase::Connecting => "Connecting",
             Phase::Moving => "",
             Phase::Stalled => "Stalled",
@@ -187,6 +191,7 @@ pub fn line(phase: Phase, r: &Reading<'_>) -> Line {
     let pct = percent_label(r.progress);
     let (percent, detail) = match phase {
         Phase::Queued => (String::new(), "Queued".to_string()),
+        Phase::Preparing => (pct, join(vec!["Preparing".into(), of])),
         Phase::Connecting => (String::new(), if r.upload { "Waiting for the other side to connect".into() } else { "Looking for a device that has it".into() }),
         Phase::Moving => {
             let mut parts = vec![of];
@@ -215,6 +220,36 @@ pub fn line(phase: Phase, r: &Reading<'_>) -> Line {
         Phase::Cancelled => (String::new(), "Cancelled".into()),
     };
     Line { percent, detail, tone: phase.tone() }
+}
+
+/// Where a file this device sent stands, as the engine follows it (`dissent_core::UploadView`), with the file's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Outgoing {
+    /// Devices it is being sent to now.
+    pub sending_to: u32,
+    /// How far the furthest of them is, 0 to 1.
+    pub progress: f64,
+    pub rate_bps: u64,
+    /// Devices that had a whole copy from this device.
+    pub delivered: u32,
+    pub size: u64,
+}
+
+/// The line of a file this device sent, and whether it has a bar: "Uploading · 1.2 MB of 3.0 MB · 2.1 MB/s" while it
+/// goes to someone, then "Delivered to 2 devices" once whole copies went out, and "Sent. No one has downloaded it yet"
+/// before anyone fetched it. Only bytes this device served count: a copy fetched from someone else is not seen here.
+pub fn upload_line(o: &Outgoing) -> (Line, bool) {
+    if o.sending_to > 0 {
+        let reading = Reading { progress: o.progress, size: o.size, rate_bps: (o.rate_bps > 0).then_some(o.rate_bps as f64), upload: true, ..Default::default() };
+        let moving = line(Phase::Moving, &reading);
+        let to = if o.sending_to > 1 { format!("Uploading to {} devices", o.sending_to) } else { "Uploading".into() };
+        return (Line { detail: join(vec![to, moving.detail]), ..moving }, true);
+    }
+    let line = match o.delivered {
+        0 => Line { percent: String::new(), detail: "Sent. No one has downloaded it yet".into(), tone: LineTone::Quiet },
+        n => Line { percent: String::new(), detail: format!("Delivered to {n} {}", if n == 1 { "device" } else { "devices" }), tone: LineTone::Success },
+    };
+    (line, false)
 }
 
 fn join(parts: Vec<String>) -> String {
@@ -408,6 +443,29 @@ mod tests {
         assert!(line(Phase::Done, &r).percent.is_empty(), "a finished transfer has no percentage");
         assert_eq!(line(Phase::DiskFull, &r).tone, LineTone::Danger);
         assert_eq!(line(Phase::Cancelled, &r).tone, LineTone::Quiet);
+    }
+
+    #[test]
+    fn a_file_being_sent_reads_preparing_then_uploading_then_delivered() {
+        let prep = line(Phase::of_attachment("preparing").expect("a phase"), &Reading { progress: 0.45, size: 4 * MB, ..Default::default() });
+        assert_eq!(prep.percent, "45%");
+        assert_eq!(prep.detail, "Preparing · 1.8 MB of 4.0 MB");
+        assert!(Phase::Preparing.shows_bar());
+        let mut o = Outgoing { sending_to: 1, progress: 0.5, rate_bps: 2 * MB, delivered: 0, size: 4 * MB };
+        let (up, bar) = upload_line(&o);
+        assert!(bar);
+        assert_eq!((up.percent.as_str(), up.detail.as_str()), ("50%", "Uploading · 2.0 MB of 4.0 MB · 2.0 MB/s · a few seconds left"));
+        o.sending_to = 3;
+        assert!(upload_line(&o).0.detail.starts_with("Uploading to 3 devices · "));
+        o.sending_to = 0;
+        let (waiting, bar) = upload_line(&o);
+        assert!(!bar);
+        assert_eq!((waiting.detail.as_str(), waiting.tone), ("Sent. No one has downloaded it yet", LineTone::Quiet));
+        o.delivered = 1;
+        assert_eq!(upload_line(&o).0.detail, "Delivered to 1 device");
+        o.delivered = 2;
+        let (done, _) = upload_line(&o);
+        assert_eq!((done.detail.as_str(), done.tone), ("Delivered to 2 devices", LineTone::Success));
     }
 
     #[test]

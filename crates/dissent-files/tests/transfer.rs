@@ -169,6 +169,27 @@ async fn five_mib_file_moves_between_peers() {
 }
 
 #[tokio::test]
+async fn adding_a_file_reports_its_encryption_up_to_the_whole_ciphertext() {
+    let dir = TestDir::new();
+    let files = Files::open(dir.path()).await.unwrap();
+    let source = dir.path().join("big.bin");
+    fs::write(&source, vec![7u8; 3 * MIB + 5]).unwrap();
+    let seen: Arc<std::sync::Mutex<Vec<(u64, u64)>>> = Arc::default();
+    let into = seen.clone();
+    let fref = files
+        .add_with_progress(Input::Path { path: source, mime: "application/octet-stream".into() }, move |done, total| {
+            into.lock().unwrap().push((done, total));
+        })
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() > 1, "more than one report for a file of several chunks");
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "reports only move forward");
+    assert!(seen.iter().all(|(done, total)| *total == fref.cipher_size && done <= total));
+    assert_eq!(seen.last().map(|(done, _)| *done), Some(fref.cipher_size), "the last report is the whole ciphertext");
+}
+
+#[tokio::test]
 async fn empty_and_small_files_roundtrip() {
     let alice = Peer::new().await;
     let bob = Peer::new().await;

@@ -358,6 +358,9 @@ pub struct AttachmentView {
     pub sources: Vec<FileSourceView>,
     /// Verified pieces of the download, while it has any.
     pub pieces: Option<PieceCounts>,
+    /// How a file this device sent is moving to the devices fetching it, for a while after it was sent. `None` for
+    /// someone else's file, and once this device stops following it (see `uploads`).
+    pub upload: Option<crate::uploads::UploadView>,
 }
 
 /// Where one attachment stands on this device, before it becomes an [`AttachmentView`].
@@ -521,6 +524,9 @@ pub(crate) struct AttachBook {
     /// (`set_keep_photo_metadata`), so it is not stored here.
     #[serde(skip)]
     pub keep_photo_metadata: bool,
+    /// How the files this device sent are moving. In memory only. See `uploads`.
+    #[serde(skip)]
+    pub uploads: crate::uploads::UploadBook,
 }
 
 /// A file to send, and whether its identifying details are removed. `scrub: None` follows the default for its kind
@@ -748,6 +754,7 @@ impl World {
                 let name = own_name.unwrap_or_else(|| a.file.safe_name());
                 let danger = dissent_files::danger_of_name(&name, &a.file.mime)
                     .or_else(|| local_path.as_deref().and_then(|path| self.content_danger(&id, path)));
+                let upload = self.attach.uploads.view(&id, now_ms());
                 AttachmentView {
                     over_limit: crate::limits::over_limit_note(&self.size_limits, server, a.file.size),
                     id: id.clone(),
@@ -765,6 +772,7 @@ impl World {
                     transfer_id: transfer.filter(|t| t.direction == "download").map(|_| id),
                     sources,
                     pieces: live.map(piece_counts),
+                    upload,
                 }
             })
             .collect()
@@ -897,15 +905,17 @@ impl Engine {
             } else {
                 None
             };
-            let file = self
-                .inner
-                .files
-                .add(Input::Path {
-                    path: staged.as_ref().map_or_else(|| path.clone(), |s| s.path.clone()),
-                    mime,
-                })
-                .await
-                .map_err(files_err)?;
+            // The card of the send on its way shows the encryption, by the path the file was picked from.
+            let (engine, shown) = (self.clone(), path.to_string_lossy().into_owned());
+            let mut pace = crate::uploads::PreparePace::default();
+            let progress = move |done: u64, total: u64| {
+                if pace.due(done, total) {
+                    let progress = if total == 0 { 1.0 } else { done as f64 / total as f64 };
+                    engine.emit(EngineEvent::UploadPreparing { path: shown.clone(), progress });
+                }
+            };
+            let input = Input::Path { path: staged.as_ref().map_or_else(|| path.clone(), |s| s.path.clone()), mime };
+            let file = self.inner.files.add_with_progress(input, progress).await.map_err(files_err)?;
             drop(staged);
             // The sender's own message shows the original, which the staged copy was made from.
             self.record_upload(&file, path);
@@ -969,6 +979,7 @@ impl Engine {
     fn record_upload(&self, file: &FileRef, source: &Path) {
         let mut guard = self.write();
         let id = attachment_id(file);
+        guard.attach.uploads.track(file.hash, id.clone(), file.cipher_size, now_ms());
         guard.attach.transfers.insert(
             id.clone(),
             Transfer {
@@ -1711,8 +1722,14 @@ fn view_of(t: &Transfer, w: &World) -> TransferView {
             })
             .collect(),
     };
+    // A file this device sent is running while it is being sent to someone: how far the furthest is, at what rate.
+    let sending = (t.direction == "upload").then(|| w.attach.uploads.view(&t.id, now_ms())).flatten().filter(|u| u.sending_to > 0);
+    let (state, progress, rate_bps, peers) = match &sending {
+        Some(u) => ("active".to_string(), u.progress, u.rate_bps, u.sending_to as usize),
+        None => (t.state.clone(), t.progress, 0, t.providers.len()),
+    };
     TransferView {
-        rate_bps: 0,
+        rate_bps,
         pieces: live.map(piece_counts),
         sources,
         id: t.id.clone(),
@@ -1720,9 +1737,9 @@ fn view_of(t: &Transfer, w: &World) -> TransferView {
         direction: t.direction.clone(),
         name: t.file.safe_name(),
         size: t.file.size,
-        state: t.state.clone(),
-        progress: t.progress,
-        peers: t.providers.len(),
+        state,
+        progress,
+        peers,
         started_ms: t.started_ms,
         local_path: t.local_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         error: t.error.clone(),

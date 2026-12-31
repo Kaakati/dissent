@@ -521,6 +521,18 @@ impl State {
                 }
                 false
             }
+            EngineEvent::UploadPreparing { path, progress } => {
+                if let Some(tl) = self.timeline_mut() {
+                    tl.preparing(path, *progress);
+                }
+                false
+            }
+            EngineEvent::UploadProgress { attachment_id, upload } => {
+                if let Some(tl) = self.timeline_mut() {
+                    tl.upload(attachment_id, upload);
+                }
+                false
+            }
             EngineEvent::AttachmentChanged { .. } => match self.timeline_mut() {
                 Some(tl) => {
                     tl.newest.invalidate();
@@ -803,8 +815,10 @@ impl State {
             locked: false,
         });
         let shown = if files.is_empty() { text.clone() } else if text.is_empty() { item::files_label(files.len()) } else { text.clone() };
+        let preparing = files.iter().enumerate().map(|(i, f)| attachments::preparing(f, format!("local-{local}-{i}"))).collect();
         if let Some(tl) = self.timeline_mut() {
             tl.push_sending(local, &me, shown, now, preview);
+            tl.stage_sending_files(local, preparing);
         }
         self.composer.clear();
         self.error = None;

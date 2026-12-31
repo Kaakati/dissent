@@ -318,6 +318,19 @@ fn progress_events_move_the_bar_until_the_next_read() {
     assert!(s.progress.is_empty(), "a read clears the local progress");
 }
 
+#[test]
+fn a_file_being_sent_moves_its_bar_and_offers_no_pause() {
+    let mut s = ui_with(Page::Transfers);
+    let sending = TransferView { direction: "upload".into(), ..transfer("u", "active") };
+    land_query(&mut s.transfers, Arc::new(vec![sending.clone()]));
+    let upload = dissent_core::UploadView { sending_to: 1, progress: 0.7, rate_bps: 0, delivered: 0 };
+    assert!(!s.on_event(&EngineEvent::UploadProgress { attachment_id: "u".into(), upload }));
+    assert_eq!(s.progress_of(&s.transfers()[0]), 0.7);
+    assert!(transfers::actions(&sending).is_empty(), "others' downloads are not this device's to pause");
+    let sent = TransferView { direction: "upload".into(), ..transfer("u", "done") };
+    assert_eq!(transfers::actions(&sent), [Action::Reveal, Action::Remove]);
+}
+
 // ---- Engine-backed ----
 
 const ROUTE: Route = Route::Home;

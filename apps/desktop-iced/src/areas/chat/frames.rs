@@ -39,6 +39,7 @@ fn attachment(id: &str, name: &str, mime: &str) -> AttachmentView {
         transfer_id: None,
         sources: Vec::new(),
         pieces: None,
+        upload: None,
     }
 }
 

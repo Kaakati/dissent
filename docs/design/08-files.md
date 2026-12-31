@@ -234,6 +234,39 @@ Tests: `two_providers_each_deliver_part_of_the_file` in `crates/dissent-files/te
 (networked, both providers deliver and the sum covers the file), unit tests of the view mapping in
 `crates/dissent-core/src/attachments.rs`, and the driver's download checks in `apps/desktop/ui-next`.
 
+## Upload progress
+
+The sender's card shows its file going out, in two steps, each only as far as the sending device can see it
+(`crates/dissent-core/src/uploads.rs`):
+
+1. **Preparing.** Before the message goes out, each file is encrypted into the local blob store.
+   `Files::add_with_progress` reports the ciphertext written. The engine passes it on as
+   `EngineEvent::UploadPreparing { path, progress }`, keyed by the path the file was picked from, since the message and
+   the attachment id do not exist yet. The send on its way shows a card per staged file reading "Preparing · 148 MB of
+   400 MB" with a bar.
+2. **Sending.** Once the message is out, other devices fetch the ciphertext from this device or from any other device
+   that holds it. The blob gate counts every chunk this device serves (`blob_gate::count_served`) and feeds an
+   in-memory book per file: the devices with a request open (or one that ended under 2 s ago, so a download in
+   slices does not blink between slices), the bytes each received, and how many got a whole copy from this device.
+   `AttachmentView.upload` (`UploadView { sending_to, progress, rate_bps, delivered }`) carries it to the card, and
+   `EngineEvent::UploadProgress` moves it in place. `progress` is the furthest of the devices being sent to. The card
+   reads "Uploading to 2 devices · 37 MB of 82 MB · 2.1 MB/s", then "Delivered to N devices". Before anyone fetched it,
+   it reads "Sent. No one has downloaded it yet".
+
+"Delivered" counts only whole copies this device served. A device that fetched the file from a seeder, or part from
+here and part from another member, is not counted, because the sender never sees those bytes. While a file is being
+sent its row on the Transfers page is active (the upload's progress and rate, with no Pause or Cancel, since the
+downloads are the other devices'), and it goes back to Completed when nothing goes out.
+
+Events are paced like a download's, at most one per 100 ms per file, except a change between sending and not sending,
+and a new delivery, which go at once. The book is in memory only and bounded: at most 128 files and 256 devices per
+file. A file is forgotten 30 minutes after it last moved, and at once when its blob is released (its message deleted).
+After a restart the card shows the file as before, with no upload line.
+
+Tests: the `uploads` unit tests, `adding_a_file_reports_its_encryption_up_to_the_whole_ciphertext` in
+`crates/dissent-files/tests/transfer.rs`, `the_sender_sees_its_upload_prepare_send_and_deliver` in
+`crates/dissent-core/tests/it/attachments.rs`, `upload_line` in `dissent-ui-model`, and the `iced-uploads-chat` shot.
+
 ## What a seeder serves (v0.1.8)
 
 A seeder is a storage member. It holds ciphertext and no read keys, and it serves what it can hold without one.

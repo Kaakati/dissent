@@ -171,6 +171,35 @@ impl Timeline {
         true
     }
 
+    /// The files of the send `local` on its way, shown preparing until the engine lists its message.
+    pub fn stage_sending_files(&mut self, local: u64, files: Vec<dissent_core::AttachmentView>) {
+        if let Some(m) = self.sending.iter_mut().find(|m| m.local == Some(Local::Sending { local })) {
+            m.attachments = files;
+        }
+    }
+
+    /// How far the engine encrypted a file of a send on its way, by the path it was picked from. Returns whether a
+    /// shown file moved.
+    pub fn preparing(&mut self, path: &str, progress: f64) -> bool {
+        let mut moved = false;
+        let files = self.sending.iter_mut().flat_map(|m| m.attachments.iter_mut());
+        for a in files.filter(|a| a.state == "preparing" && a.local_path.as_deref() == Some(path)) {
+            a.progress = progress.clamp(0.0, 1.0).max(a.progress);
+            moved = true;
+        }
+        moved
+    }
+
+    /// How a file this device sent is moving, by attachment id, wherever it shows. Returns whether a shown file changed.
+    pub fn upload(&mut self, attachment: &str, upload: &dissent_core::UploadView) -> bool {
+        let mut changed = false;
+        for a in self.items.iter_mut().flat_map(|m| m.attachments.iter_mut()).filter(|a| a.id == attachment) {
+            a.upload = Some(upload.clone());
+            changed = true;
+        }
+        changed
+    }
+
     /// A file's size, by message and attachment id.
     pub fn attachment_size(&self, message: &str, attachment: &str) -> Option<u64> {
         self.items.iter().find(|m| m.id == message)?.attachments.iter().find(|a| a.id == attachment).map(|a| a.size)
@@ -405,6 +434,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_send_on_its_way_shows_its_files_preparing_and_a_sent_file_its_upload() {
+        let mut t = Timeline::new(None);
+        t.push_sending(1, "me", "Sending 1 files…".into(), 9_000, None);
+        let mut file = attachment("local-1-0", "preparing");
+        file.local_path = Some("C:/pics/a.png".into());
+        t.stage_sending_files(1, vec![file]);
+        assert!(t.preparing("C:/pics/a.png", 0.4));
+        assert!(!t.preparing("C:/pics/other.png", 0.9), "another file's report moves nothing");
+        assert!(t.preparing("C:/pics/a.png", 0.2), "a late report never moves it back");
+        assert_eq!(t.sending[0].attachments[0].progress, 0.4);
+        let mut m = item("m", 0);
+        m.attachments.push(attachment("a", "downloaded"));
+        land(&mut t, vec![m]);
+        let up = dissent_core::UploadView { sending_to: 1, progress: 0.5, rate_bps: 1000, delivered: 0 };
+        assert!(t.upload("a", &up));
+        assert_eq!(t.items[0].attachments[0].upload.as_ref(), Some(&up));
+        assert!(!t.upload("nope", &up));
+    }
+
+    #[test]
     fn progress_moves_in_place_but_never_undoes_a_finished_file() {
         let mut t = Timeline::new(None);
         let mut m = item("m", 0);
@@ -436,6 +485,7 @@ pub(crate) mod tests {
             transfer_id: None,
             sources: Vec::new(),
             pieces: None,
+            upload: None,
         }
     }
 }

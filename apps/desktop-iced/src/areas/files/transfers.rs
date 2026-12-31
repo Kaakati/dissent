@@ -46,7 +46,8 @@ pub fn of_tab(all: &[TransferView], tab: Tab) -> Vec<&TransferView> {
     all.iter().filter(|t| tab.holds(t)).collect()
 }
 
-/// A row's action buttons, by state: running pauses, paused resumes, failed retries, done shows its folder.
+/// A row's action buttons, by state: running pauses, paused resumes, failed retries, done shows its folder. A file this
+/// device is sending runs while others fetch it; nothing here pauses or cancels their downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Pause,
@@ -71,6 +72,9 @@ impl Action {
 }
 
 pub fn actions(t: &TransferView) -> Vec<Action> {
+    if t.direction == "upload" && t.state == "active" {
+        return Vec::new();
+    }
     match t.state.as_str() {
         "active" => vec![Action::Pause, Action::Cancel],
         "paused" => vec![Action::Resume, Action::Cancel],
