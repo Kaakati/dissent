@@ -228,6 +228,13 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.route(message);
+        // The ringtone follows the ringing dialog, whichever message opened or closed it.
+        let ring = self.alerts.set_ringing(self.calls.ringing().is_some()).map(Message::Alerts);
+        Task::batch([task, ring])
+    }
+
+    fn route(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Booted(Ok(booted)) => self.booted(booted),
             Message::Booted(Err(e)) => {

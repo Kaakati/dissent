@@ -69,10 +69,13 @@ The shell sends `Mute { key, until_ms }`, `Unmute(key)`, `SetCollapsed { .. }` a
 leaving a server) as `shell::Out::Alerts(msg)`; forward them to `Message::Alerts`. The calls area may send
 `Play(Sound::VoiceJoin)` / `Play(Sound::VoiceLeave)`.
 
+Ringtone: after every message the app calls `alerts.set_ringing(calls.ringing().is_some())`. The alerts area starts
+`sound::ring` when a call starts ringing this device (sounds and the Ringtone setting on) and drops its `Ring` when the
+ringing dialog closes (answered, declined, cancelled or rang out), which stops the loop.
+
 ## Gaps
 
-- **Ringtone**: the incoming-call ring loops until answered, so it belongs to the calls area; the clip is the web
-  UI's `public/sounds/ringtone.mp3` (convert as below).
+- **Outgoing ring**: the web UI also played the ringtone while a direct call we placed was unanswered; not ported.
 - **Sounds**: `sounds/*.pcm` are the web UI's mp3s as 48 kHz mono s16le
   (`ffmpeg -i in.mp3 -ac 1 -ar 48000 -f s16le out.pcm`), played through `dissent-audio`'s `PlayoutStream` on the
   default output device.

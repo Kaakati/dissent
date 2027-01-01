@@ -74,7 +74,8 @@ screen, and the lobby's mic meter. The hub's own `app.video.subscription()` stay
 
 - Per-person voice volume and local mute: the engine has only `set_screen_volume` (stream sound, wired here).
 - Camera device choice: the engine always opens camera 0. Microphone and speaker choice are in the lobby.
-- A ringtone: the alerts area owns sounds. Join and leave sounds are wired: the area sends `Out::Sound` when someone
-  arrives or goes (and when this device joins or the call ends), and the app plays it through `alerts::Msg::Play`.
+- Sounds belong to the alerts area. Join and leave: the area sends `Out::Sound` when someone arrives or goes (and when
+  this device joins or the call ends), and the app plays it through `alerts::Msg::Play`. The ringtone follows
+  `ringing()`: the app passes it to `alerts.set_ringing` after every message.
 - Share settings, stream volumes and the split position last for the session only: there is no sealed UI-prefs store
   for them yet.

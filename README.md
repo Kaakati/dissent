@@ -106,6 +106,7 @@ Everything listed here is in the app today. There is no paid tier.
 
 - Voice calls one to one, in groups and in voice channels: noise suppression, echo cancellation, automatic gain, push-to-talk and a mic test.
 - Who can call you: everyone, friends only or no one (Settings › Contacts & privacy). A refused call doesn't ring; the conversation shows a quiet missed call.
+- An incoming call plays the ringtone until you answer or decline it, or it rings out (Settings › Notifications & sounds › Ringtone turns it off).
 - Mute, deafen, camera, screen share and leave respond on the first click, without waiting for every peer to hear of the change.
 - Camera video and screen sharing, including the shared screen's audio. Video uses AV1 when every participant can decode it and H.264 otherwise.
 - Small calls connect everyone directly. Larger calls elect a member to forward everyone's encrypted streams, with a backup if it drops, and an owner can let the server's seeder forward calls.

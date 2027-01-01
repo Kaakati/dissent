@@ -109,6 +109,8 @@ pub struct State {
     checks: Query<Arc<Batch>>,
     ignored: Query<Arc<Vec<String>>>,
     badge: Option<Option<i64>>,
+    /// The ringtone while a call rings this device; dropping it stops the sound.
+    ring: Option<sound::Ring>,
 }
 
 impl Default for State {
@@ -129,6 +131,7 @@ impl Default for State {
             checks: Query::default(),
             ignored: Query::default(),
             badge: None,
+            ring: None,
         }
     }
 }
@@ -307,6 +310,9 @@ impl State {
             }
             Msg::SetSounds(s) => {
                 self.sounds = s;
+                if !s.enabled || !s.ringtone {
+                    self.ring = None;
+                }
                 Task::none()
             }
             Msg::Mute { key, until_ms } => {
@@ -394,6 +400,26 @@ impl State {
         sources.extend(communities.iter().filter(|c| c.mentions > 0).map(|c| BadgeSource { key: format!("server:{}", c.id), unread: 0, mentions: c.mentions, muted: false }));
         let viewing = route_key(route).filter(|_| self.focused);
         badge_count(&sources, viewing.as_deref())
+    }
+
+    /// Starts the ringtone when a call starts ringing this device (if sounds and the ringtone are on) and stops it when
+    /// the ringing ends. The app calls it after every message, so it must stay cheap when nothing changes.
+    pub fn set_ringing(&mut self, ringing: bool) -> Task<Msg> {
+        if !ringing {
+            self.ring = None;
+            return Task::none();
+        }
+        if self.ring.is_some() || !self.play_sounds || !self.sounds.enabled || !self.sounds.ringtone {
+            return Task::none();
+        }
+        let (task, ring) = sound::ring(self.sounds.volume);
+        self.ring = Some(ring);
+        task.map(|_| Msg::Played)
+    }
+
+    /// Whether the ringtone is playing.
+    pub fn ringing(&self) -> bool {
+        self.ring.is_some()
     }
 
     fn play(&self, sound: Sound) -> Task<Msg> {
