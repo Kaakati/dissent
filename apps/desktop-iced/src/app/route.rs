@@ -100,6 +100,11 @@ impl App {
         let server = |m: server::Msg| Message::Server(m);
         let msg = match ask {
             Ask::AddServer => server(server::Msg::CreateServer),
+            // The tile shows only while a found update is held, so this installs that one.
+            Ask::ViewUpdate => match self.settings.updates.found.clone() {
+                Some(info) => Message::Updates(crate::areas::updates::Msg::OpenDialog(info)),
+                None => return Task::none(),
+            },
             Ask::JoinServer => server(server::Msg::JoinServer(None)),
             Ask::ServerSettings { community, page } => match page.and_then(section_of) {
                 Some(section) => server(server::Msg::OpenSettingsAt(community, section)),

@@ -62,7 +62,7 @@ Measurements are at 100 % font scale, Cozy density, 1600 px wide unless noted. "
 | H2 | Title 16 px/22 weight 700. Reference is 16/20 weight 600. | 700 / 22 | 600 / 20 |
 | H3 | Member and panel toggles are 24×24 with 16 px icons. | 24 px | 32 px, 24 px icon |
 | H4 | Search box 200×24 with a 12 px icon and 13 px text, `--rail` background. The header gap is 12 px. | 12 px icon, 13 px text | 16 px icon, 14 px text, 24 px tall, 144 px wide growing to 240 on focus is not needed; keep 200 |
-| H5 | The update button is `position: fixed; top: 10px; right: 14px`. With no right column (Home before a DM is opened) it sits on top of the search box (x 1554–1586 vs search right edge 1584). With the member list open it floats over the member column. | overlaps | lives in the header tools, left of the search box |
+| H5 | The update button is `position: fixed; top: 10px; right: 14px`. With no right column (Home before a DM is opened) it sits on top of the search box (x 1554–1586 vs search right edge 1584). With the member list open it floats over the member column. | overlaps | the last tile on the server rail, below Add a Server |
 
 ### Messages
 
@@ -257,7 +257,7 @@ Measured again after the redesign with the same driver. Every value below is at 
 | Unread marker | 6 px dot outside the row | 4×8 pill at x 72, the same shape as the rail pill |
 | User panel | avatar at x 80, gear 24 px, 16.8/14.4 text | avatar at x 88 (same column as the rows), gear 32 px at x 272–304, 14/18 + 12/16 centred in 52 px |
 | Chat header | 16 px hash, 700 weight title, 24 px tool buttons, 12 px search glyph | 24 px hash at y 12, 16/20 weight 600 title, 32 px tools with 24 px icons at y 8, 16 px search glyph, 14 px search text |
-| Update button | fixed at top-right; covered the search box with no right column | in the header tools between the toggle and the search box, 32 px round, 20 px icon |
+| Update button | fixed at top-right; covered the search box with no right column | the last tile on the server rail, below Add a Server: 48 px round, success tint, 24 px download icon |
 | Messages | 16 px group gap, 26.5 px continuation rows, avatar at row + 4, 16 px right padding under the toolbar, 28 px toolbar buttons, 12 px centred gutter time 4 px low | 17 px gap, 26 px rows, avatar at row + 2 (same top as the name line), 48 px right padding, 32 px toolbar buttons with 20 px icons and a 1 px border, 11 px gutter time right-aligned to x 368 on the body line; hover darkens |
 | Name and time | 8 px gap, 16.5 px time box | 6 px gap, 12/16 tabular time on the same baseline |
 | Dividers | date 16 px above, 8 below; "New messages" at 3.39:1 | 24 above, 8 below, 12/16; "New messages" in `--accent-text` |

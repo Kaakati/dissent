@@ -204,8 +204,6 @@ pub enum Out {
     Toast(String),
     /// The header's member-list button: show or hide the member list beside the channel or group.
     ToggleMembers,
-    /// The header's update button: install the update the last check found.
-    ViewUpdate,
     /// The header's Phone (or, in a direct conversation, Video) button: call the open conversation.
     StartCall { video: bool },
     /// The header's "Add friends to group" in a direct conversation: a new group with this person (root id, name).

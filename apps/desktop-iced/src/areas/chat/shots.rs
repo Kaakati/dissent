@@ -124,14 +124,13 @@ fn channel() -> Target {
 }
 
 fn shot(s: &State, name: &str) {
-    shot_with(s, name, false)
+    shot_with(s, name)
 }
 
-/// The header as the app draws it: the member toggle (open) beside a channel or group, and the update button when
-/// `update` says one is ready.
-fn shot_with(s: &State, name: &str, update: bool) {
+/// The header as the app draws it: the member toggle (open) beside a channel or group.
+fn shot_with(s: &State, name: &str) {
     let members = s.open().is_some_and(|t| !matches!(t, Target::Dm { .. })).then_some(true);
-    let chrome = super::Chrome { members_open: members, update: update.then_some("0.1.50"), calls: true, ..Default::default() };
+    let chrome = super::Chrome { members_open: members, calls: true, ..Default::default() };
     shot_in(s, name, chrome, &avatar_cache());
 }
 
@@ -191,7 +190,7 @@ fn busy() {
     h.deleted = true;
     let mut s = state(channel(), "general", vec![a, b, c, d, e, f, g, h], false);
     s.timeline_mut().unwrap().new_from = Some("d".into());
-    shot_with(&s, "iced-busy", true);
+    shot_with(&s, "iced-busy");
     s.hovered = Some("f".into());
     shot(&s, "iced-busy-hover");
 }
@@ -397,21 +396,6 @@ fn invites() {
     let mut early = state(channel(), "general", s.timeline().map(|t| t.items[..3].to_vec()).unwrap_or_default(), false);
     early.invites = std::mem::take(&mut s.invites);
     shot_in(&early, "iced-invites", chrome(), &images);
-}
-
-/// The header's update button shows the found version and asks the app to open the update dialog.
-#[test]
-fn the_header_update_button_asks_for_the_update_dialog() {
-    let s = state(channel(), "general", vec![msg("a", MAYA, "Maya", today(9, 27), "hello")], true);
-    let kit = Kit::default();
-    let chrome = super::Chrome { update: Some("0.1.50"), ..Default::default() };
-    let mut ui = iced_test::simulator(super::view::pane(&s, &kit, chrome));
-    ui.click(super::view::update_button_id()).expect("the update button shows");
-    let msgs: Vec<super::Msg> = ui.into_messages().collect();
-    assert!(msgs.iter().any(|m| matches!(m, super::Msg::Out(super::Out::ViewUpdate))), "{msgs:?}");
-    let s2 = state(channel(), "general", Vec::new(), true);
-    let mut ui = iced_test::simulator(super::view::pane(&s2, &kit, super::Chrome::default()));
-    assert!(ui.find(super::view::update_button_id()).is_err(), "no update, no button");
 }
 
 /// The read-only row the Saved Messages page draws: the head and the text, nothing to click into.

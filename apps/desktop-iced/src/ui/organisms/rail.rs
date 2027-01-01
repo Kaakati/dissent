@@ -1,6 +1,6 @@
 //! Organism: the server rail (`.rail` in `shell.css`): a 72 px column of 48 px tiles, each in a slot with the white
 //! pill on its left edge (the open place, or unread) and a count badge at its bottom-right corner. The shell fills it
-//! with Home, unread conversations, the servers and Add a Server.
+//! with Home, unread conversations, the servers, Add a Server and, while one is ready, the update.
 
 use iced::widget::{button, container, image, Column, Space, Stack};
 use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Theme};
@@ -95,6 +95,21 @@ pub fn add<'a, M: Clone + 'a>(icons: &Icons, on: M) -> Element<'a, M> {
             let p = Palette::of(t);
             let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
             button::Style { background: Some(Background::Color(if hovered { p.accent } else { p.chat })), border: border::rounded(TILE_R), ..button::Style::default() }
+        })
+        .on_press(on)
+        .into()
+}
+
+/// Update available: the download glyph in the success colour on its tint, round so it reads as an action rather
+/// than a server, the success fill while hovered.
+pub fn update<'a, M: Clone + 'a>(icons: &Icons, on: M) -> Element<'a, M> {
+    button(container(icons.themed(Icon::Download, ICON_LG, |p| p.success)).center(RAIL_ITEM))
+        .padding(0)
+        .style(|t, s| {
+            let p = Palette::of(t);
+            let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            let fill = if hovered { p.success } else { p.success.scale_alpha(0.18) };
+            button::Style { background: Some(Background::Color(fill)), border: border::rounded(RAIL_ITEM / 2.0), ..button::Style::default() }
         })
         .on_press(on)
         .into()

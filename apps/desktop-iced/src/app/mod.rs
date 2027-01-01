@@ -130,6 +130,8 @@ impl App {
         let (main_window, open) = window::open(window::Settings {
             size: iced::Size::new(1280.0, 800.0),
             min_size: Some(iced::Size::new(940.0, 500.0)),
+            // Opens in the middle of the screen, never where the OS happens to place a new window.
+            position: window::Position::Centered,
             // Closing goes through `close_requests`, so the window can hide to the tray.
             exit_on_close_request: false,
             // A sign-in launch starts in the tray; `Booted` decides whether to show it.
@@ -253,7 +255,7 @@ impl App {
             Message::Navigate(route) => self.navigate(route),
             Message::Shell(shell::Msg::Out(out)) => self.shell_out(out),
             Message::Shell(msg) => with_cx!(self, cx => {
-                let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count() };
+                let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count(), update: None };
                 self.shell.update(msg, &cx, around).map(Message::Shell)
             }),
             Message::Chat(chat::Msg::Out(out)) => self.chat_out(out),

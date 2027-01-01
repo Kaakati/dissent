@@ -72,7 +72,17 @@ pub fn rail<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit) -> Element<'
     }
     let add = kit_rail::add(&kit.icons, Msg::Act(Act::Ask(Ask::AddServer)));
     items.push(kit_rail::item(tip(add, "Add a Server", TipPosition::Right), false, false, None));
+    if let Some(version) = around.update {
+        let get = kit_rail::update(&kit.icons, Msg::Act(Act::Ask(Ask::ViewUpdate)));
+        let get = container(get).id(update_tile_id());
+        items.push(kit_rail::item(tip(get, format!("Update available: v{}", version.trim_start_matches('v')), TipPosition::Right), false, false, None));
+    }
     kit_rail::rail(items)
+}
+
+/// The rail's update tile, for finding it in tests.
+pub fn update_tile_id() -> iced::widget::Id {
+    iced::widget::Id::new("rail-update")
 }
 
 /// How many unread conversations the rail shows before "+N".

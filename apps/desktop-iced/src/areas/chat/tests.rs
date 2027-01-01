@@ -343,24 +343,26 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     a.shutdown().await.expect("shutdown");
 }
 
-/// The header's update button (its `Out::ViewUpdate`) opens the update dialog over the app, and Later puts the button
+/// The rail's update tile (its `Ask::ViewUpdate`) opens the update dialog over the app, and Later puts the button
 /// away for that release.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh"]
-async fn the_header_update_button_opens_the_update_dialog() {
+async fn the_rail_update_tile_opens_the_update_dialog() {
     use crate::app::Message;
     let (engine, _rx, dir) = crate::testing::engine("chat-update").await;
     engine.complete_first_run().expect("first run done");
     let mut app = crate::testing::app_on(&engine).await;
     let info = dissent_app::updates::UpdateInfo { version: "0.1.50".into(), current_version: "0.1.49".into(), date: None, notes: None, portable: false };
     app.settings.updates.found = Some(info);
-    let task = app.update(Message::Chat(Msg::Out(super::Out::ViewUpdate)));
+    assert!(crate::testing::screen(&app).find(crate::views::parts::update_tile_id()).is_ok(), "the rail offers the update");
+    let task = app.update(Message::Shell(crate::views::shell::Msg::Act(crate::views::shell::Act::Ask(crate::views::shell::Ask::ViewUpdate))));
     crate::testing::settle(&mut app, task).await;
     assert_eq!(app.updates.dialog.as_ref().map(|i| i.version.as_str()), Some("0.1.50"), "the dialog opens on the found update");
     assert!(crate::testing::screen(&app).find("Update available").is_ok(), "the dialog shows over the app");
     let task = app.update(Message::Updates(crate::areas::updates::Msg::Later));
     crate::testing::settle(&mut app, task).await;
     assert!(app.updates.dialog.is_none() && !app.updates.button_shown("0.1.50"), "Later closes it and hides the button for that release");
+    assert!(crate::testing::screen(&app).find(crate::views::parts::update_tile_id()).is_err(), "the tile is gone after Later");
     let _ = engine.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }

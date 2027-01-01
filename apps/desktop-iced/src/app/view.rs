@@ -84,7 +84,7 @@ impl App {
             if self.calls.covers_window() {
                 main.into_element()
             } else {
-                let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count() };
+                let around = shell::Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: self.files.active_count(), update: self.update_shown() };
                 let bar = self.calls.mini_bar(&self.kit).map(|e| e.map(Message::Calls));
                 self.shell.view_with_bar(around, &self.kit, main, self.right_panel(look), bar, Message::Shell)
             }
@@ -114,7 +114,7 @@ impl App {
                 // In a DM or group call the stage has its own header, so the chat below it draws none (dm-call-split.tsx).
                 let in_call = matches!(self.store.route, Route::Dm { .. } | Route::Group { .. })
                     && self.calls.board(&self.store.route, false) == Some(crate::areas::calls::Board::Call);
-                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, update: self.update_shown(), images: Some(&self.shell.images),
+                let chrome = crate::areas::chat::Chrome { header: !in_call, members_open: members, images: Some(&self.shell.images),
                     // No call of this conversation on screen (its stage, lobby or join), so the header may start one.
                     calls: matches!(self.calls.board(&self.store.route, false), None | Some(crate::areas::calls::Board::Ended)) };
                 // The header comes apart, so the shell spans it over the right column.
@@ -125,7 +125,7 @@ impl App {
         }
     }
 
-    /// The version the chat header's update button offers: a found update not put off with Later.
+    /// The version the rail's update tile offers: a found update not put off with Later.
     pub(super) fn update_shown(&self) -> Option<&str> {
         self.settings.updates.found.as_ref().filter(|i| self.updates.button_shown(&i.version)).map(|i| i.version.as_str())
     }

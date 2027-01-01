@@ -68,7 +68,7 @@ impl Parts {
     }
 
     fn around(&self) -> Around<'_> {
-        Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: 0 }
+        Around { store: &self.store, alerts: &self.alerts, people: &self.people, transfers: 0, update: None }
     }
 }
 
@@ -119,6 +119,21 @@ fn the_transfers_row_counts_the_active_ones_and_invite_links_asks_for_the_contac
     ui.click("Invite links").expect("Invite links row");
     let msgs: Vec<Msg> = ui.into_messages().collect();
     assert!(msgs.iter().any(|m| matches!(m, Msg::Act(Act::Ask(super::shell::Ask::InviteLinks)))), "{msgs:?}");
+}
+
+#[test]
+fn the_rail_ends_with_the_update_tile_only_while_an_update_is_ready() {
+    let p = Parts::new();
+    let kit = Kit::default();
+    let state = State::default();
+    let tile = super::parts::update_tile_id;
+    assert!(simulator(frame(&state, &p, &kit)).find(tile()).is_err(), "no update, no tile");
+    let ready = Around { update: Some("0.1.50"), ..p.around() };
+    let pane: Element<'_, Msg> = iced::widget::text("pane").into();
+    let mut ui = simulator(state.view(ready, &kit, crate::ui::templates::Pane::whole(pane), None, |m| m));
+    ui.click(tile()).expect("the rail offers the update");
+    let msgs: Vec<Msg> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Msg::Act(Act::Ask(super::shell::Ask::ViewUpdate)))), "{msgs:?}");
 }
 
 #[test]

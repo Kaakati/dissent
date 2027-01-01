@@ -26,7 +26,7 @@ use super::overhang::Overhang;
 use super::rich::{self, Link, OnLink};
 use super::target::Target;
 use super::{attachments, composer, composer_id, edit_id, invite, Msg, PlaceInfo, State};
-use crate::ui::atoms::{self, button_with, emoji as emoji_text, italic, label, rich_at, run, run_in, scroll, scroll_x, surface, ButtonKind, IconButton, Round, Scale, Surface, TipPosition, Tone, Typeset, Weight};
+use crate::ui::atoms::{self, button_with, emoji as emoji_text, italic, label, rich_at, run, run_in, scroll, scroll_x, surface, ButtonKind, IconButton, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::atoms::avatar::hue_of;
 use crate::ui::palette::oklch;
 use crate::ui::organisms::menu::{self, Entry, Item as MenuItem};
@@ -91,8 +91,6 @@ pub struct Chrome<'a> {
     /// Whether the member list beside the conversation is open, for the header's toggle; `None` where there is no
     /// member list, which hides the toggle.
     pub members_open: Option<bool>,
-    /// The version of an update ready to install: the header shows its green download button.
-    pub update: Option<&'a str>,
     /// The app's decoded pictures, where people's avatars are (the shell loads them); `None` shows initials.
     pub images: Option<&'a ImageCache>,
     /// A direct conversation or group may be called from here: no call of it is on screen already.
@@ -101,17 +99,12 @@ pub struct Chrome<'a> {
 
 impl Default for Chrome<'_> {
     fn default() -> Self {
-        Self { header: true, members_open: None, update: None, images: None, calls: false }
+        Self { header: true, members_open: None, images: None, calls: false }
     }
 }
 
 /// The id the header's More menu is kept under, among the message menus (no message has it).
 pub(super) const HEADER_MENU: &str = "\u{0}header";
-
-/// The header's update button, for finding it in tests.
-pub(super) fn update_button_id() -> iced::widget::Id {
-    iced::widget::Id::new("chat-update-button")
-}
 
 /// A header button with its tooltip below it (`tipSide="bottom"`).
 fn tip<'a>(el: impl Into<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
@@ -244,12 +237,6 @@ fn header<'a>(state: &'a State, target: &'a Target, faces: Faces<'a>, chrome: Ch
                 tools = tools.push(tip(icon_btn_on(&kit.icons, Icon::PanelRight, 20.0, open, Msg::Out(super::Out::ToggleMembers)), label.into()));
             }
         }
-    }
-    if let Some(version) = chrome.update {
-        // `UpdateButton`: a round button on the success tint, the 18 px download glyph in the success colour.
-        let get = IconButton::new(&kit.icons, Icon::Download, ButtonKind::Round(Round::Download)).glyph(&kit.icons, Icon::Download, 18.0, |p| p.success);
-        let get = container(get.on_press(Msg::Out(super::Out::ViewUpdate)).into_button()).id(update_button_id());
-        tools = tools.push(tip(get, format!("Update available: v{}", version.trim_start_matches('v'))));
     }
     let hint = if target.is_channel() { "Search".to_string() } else { format!("Search {title}") };
     let search = search_field(&kit.icons, &hint, &state.filter, Msg::Filter);

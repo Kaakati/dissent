@@ -34,6 +34,8 @@ use crate::ui::{templates, ImageCache, ImageKind, Kit, Menu, MenuMsg, Outcome};
 pub enum Ask {
     /// Rail "+": create a server.
     AddServer,
+    /// The rail's update tile: open the update dialog on the found update.
+    ViewUpdate,
     JoinServer,
     /// Server settings, optionally at a page ("Server Profile", "Privacy", "Boosts", "Members", "Invites", "Bans").
     ServerSettings { community: String, page: Option<&'static str> },
@@ -179,6 +181,8 @@ pub struct Around<'a> {
     pub people: &'a people::State,
     /// Transfers running, paused or waiting: the sidebar's Transfers badge.
     pub transfers: usize,
+    /// The version of an update ready to install: the rail's last tile offers it.
+    pub update: Option<&'a str>,
 }
 
 #[derive(Default)]

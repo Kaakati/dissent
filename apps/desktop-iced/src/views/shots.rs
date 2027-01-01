@@ -118,6 +118,8 @@ async fn shell_home() {
     assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.communities.value().is_some_and(|l| l.len() == 4)).await);
     pump(&mut app, &mut rx).await;
     mock_home(&mut app);
+    // An update is ready: the rail ends with its tile.
+    app.settings.updates.found = Some(dissent_app::updates::UpdateInfo { version: "0.1.50".into(), current_version: "0.1.49".into(), date: None, notes: None, portable: false });
     snapshot_png(&app, 1600.0, 900.0, &out("iced-home"));
     engine.shutdown().await.expect("shutdown");
 }

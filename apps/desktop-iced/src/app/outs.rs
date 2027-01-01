@@ -38,11 +38,6 @@ impl App {
                 self.members_open = !self.members_open;
                 self.sync_dm_panel()
             }
-            // The header shows the button only while a found update is held, so this installs that one.
-            chat::Out::ViewUpdate => match self.settings.updates.found.clone() {
-                Some(info) => self.update(Message::Updates(crate::areas::updates::Msg::OpenDialog(info))),
-                None => Task::none(),
-            },
             chat::Out::StartCall { video } => match (video, calls::Place::of_route(&self.store.route)) {
                 (true, Some(calls::Place::Dm { peer })) => self.update(Message::Calls(calls::Msg::StartVideoCall(peer))),
                 (_, Some(place)) => self.update(Message::Calls(calls::Msg::StartCall(place))),
