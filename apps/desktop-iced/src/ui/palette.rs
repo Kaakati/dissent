@@ -301,6 +301,8 @@ pub const THEMED_GHOST_HOVER: Color = rgba(0x000000, 0.22);
 /// A field on a themed card (`--input`, `--input-border`).
 pub const THEMED_INPUT: Color = rgba(0x000000, 0.34);
 pub const THEMED_INPUT_BORDER: Color = rgba(0xffffff, 0.28);
+/// The shade behind a server's name at the top of its banner (`from-black/55`), fading to nothing below.
+pub const BANNER_SHADE: Color = rgba(0x000000, 0.55);
 /// A round button on a profile banner (`BANNER_BUTTON`: black at 50 %, 70 % hovered).
 pub const BANNER_BUTTON: Color = rgba(0x000000, 0.5);
 pub const BANNER_BUTTON_HOVER: Color = rgba(0x000000, 0.7);

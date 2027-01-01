@@ -156,6 +156,8 @@ pub enum Msg {
     Devices(Result<Arc<dissent_app::voice::AudioDevices>, String>),
     Volume(bool, u32),
     VolumeDone,
+    /// The server's channel list scrolled to this offset.
+    SidebarScrolled(String, f32),
     Out(Out),
 }
 
@@ -198,6 +200,8 @@ pub struct State {
     /// The device menus list the system's audio devices. Off in tests, which never touch a device.
     pub audio: bool,
     pub voice: Option<VoiceMenu>,
+    /// How far the open server's channel list is scrolled, and which server that was: the banner collapses with it.
+    sidebar_y: Option<(String, f32)>,
 }
 
 pub fn now_ms() -> u64 {
@@ -230,6 +234,11 @@ pub fn conv_key(c: &dissent_core::ConversationSummary) -> String {
 }
 
 impl State {
+    /// How far `community`'s channel list is scrolled (0 until it scrolls).
+    pub fn sidebar_y(&self, community: &str) -> f32 {
+        self.sidebar_y.as_ref().filter(|(c, _)| c == community).map_or(0.0, |(_, y)| *y)
+    }
+
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.shown.as_deref().or_else(|| self.snapshot.value().map(|s| &**s))
     }
@@ -280,7 +289,9 @@ impl State {
             }
         }
         let mine = store.me.value().and_then(|m| crate::areas::people::look::ProfileLook::of_me(m).picture().map(str::to_string));
-        for path in mine.into_iter().chain(banners.iter().cloned()) {
+        // The open server's banner, at the top of its channel list.
+        let server = store.community().and_then(|v| v.banner_poster.clone().or_else(|| v.banner.clone()));
+        for path in mine.into_iter().chain(server).chain(banners.iter().cloned()) {
             let p = std::path::PathBuf::from(path);
             if self.images.wants(ImageKind::Picture, &p) {
                 tasks.push(self.images.load(cx.engine, ImageKind::Picture, p).map(Msg::Image));
@@ -324,6 +335,10 @@ impl State {
     pub fn update(&mut self, msg: Msg, cx: &Cx, around: Around<'_>) -> Task<Msg> {
         match msg {
             Msg::Navigate(route) => out(Out::Navigate(route)),
+            Msg::SidebarScrolled(community, y) => {
+                self.sidebar_y = Some((community, y));
+                Task::none()
+            }
             Msg::Snapshot(g, s) => {
                 if self.snapshot.finish(g, s) {
                     self.shown = None;

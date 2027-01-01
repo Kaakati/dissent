@@ -185,6 +185,28 @@ fn banner_png() -> Vec<u8> {
     out.into_inner()
 }
 
+/// A server's banner at the top of its channel list: open, then half collapsed by scrolling the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn shell_server_banner() {
+    use crate::views::shell::Msg as ShellMsg;
+    let (engine, mut rx, _dir) = engine("shot-server-banner").await;
+    engine.complete_first_run().expect("first run done");
+    engine.set_display_name("Sami".into()).await.expect("name");
+    let s = engine.create_community("Book Club".into()).await.expect("community");
+    let cid = s.id.parse().expect("id");
+    engine.set_community_banner(cid, banner_png()).await.expect("banner");
+    let mut app = app_on(&engine).await;
+    send(&mut app, Message::Navigate(Route::Server { community: s.id.clone(), channel: None })).await;
+    assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.store.community().is_some_and(|v| v.banner.is_some())).await);
+    let path = app.store.community().and_then(|v| v.banner.clone()).expect("banner path");
+    assert!(until(&mut app, &mut rx, Duration::from_secs(5), |a| a.shell.images.get(crate::ui::ImageKind::Picture, std::path::Path::new(&path)).is_some()).await, "the banner picture loads");
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-server-banner"));
+    send(&mut app, Message::Shell(ShellMsg::SidebarScrolled(s.id.clone(), 80.0))).await;
+    snapshot_png(&app, 1600.0, 900.0, &out("iced-server-banner-scrolled"));
+    engine.shutdown().await.expect("shutdown");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "networked: run with scripts/fwtest.sh"]
 async fn shell_themed_profiles() {

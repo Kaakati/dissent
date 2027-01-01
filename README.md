@@ -80,7 +80,7 @@ Everything listed here is in the app today. There is no paid tier.
 - The title bar has Back and Forward (also Alt+Left and Alt+Right) through the places you've visited, and a live network line showing the DHT, your peers and their latency.
 - Voice channels join with one click and open straight into the call, with no text pane.
 - Private channels visible only to chosen members and roles, sealed under the channel's own key.
-- Server profile: name, icon, banner (image or looping GIF), traits and description. Invite links render as cards with the banner, icon, member and online counts, and you can join, or open a server you're already in, straight from the card. A card loads its preview only when you click it, since loading one contacts the devices the link names.
+- Server profile: name, icon, banner (image or looping GIF), traits and description. The banner tops the server's channel list and folds into the header as you scroll. Invite links render as cards with the banner, icon, member and online counts, and you can join, or open a server you're already in, straight from the card. A card loads its preview only when you click it, since loading one contacts the devices the link names.
 - History for new members follows the server's setting: only messages after they joined, or the full history.
 - A right-click menu on any member (also Shift+F10 or the Menu key) opens their profile and the same actions as their profile card, under the same permission rules.
 - Earned boost levels: a server's level rises with the number of members who host a working relay for it, verified by each member's own app. Levels raise call quality ceilings; nothing is ever locked or sold. See [`docs/design/12-boosts.md`](docs/design/12-boosts.md).

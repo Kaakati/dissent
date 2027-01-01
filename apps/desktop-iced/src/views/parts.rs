@@ -13,7 +13,7 @@ use crate::areas::people;
 use crate::store::Route;
 use crate::ui::atoms::{button_with, icon_button, label, lh, pill_tall, slider as kit_slider, surface, tip, unread_mark, ButtonKind, IconButton, Scale, Surface, TipPosition, Tone, Typeset, Weight};
 use crate::ui::molecules::{avatar_group, collapsible_header, search_button, section_header, split_button as join_split, split_main, split_options, Face, ListRow};
-use crate::ui::organisms::{header_bar_padded, rail as kit_rail};
+use crate::ui::organisms::{header_bar_padded, rail as kit_rail, server_top::{self, on_banner as banner_behind}, ServerBanner};
 use crate::ui::tokens::*;
 use crate::ui::{atoms::{pill, scroll, separator}, organisms::menu, style, Avatar, AvatarSize, Icon, ImageKind, Kit, MenuMsg, Palette, Pill, Placement};
 
@@ -299,13 +299,24 @@ fn stack_dot<'a>(row_el: Element<'a, Msg>, h: f32) -> Element<'a, Msg> {
 
 fn server_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'a CommunityView, channel: Option<&str>) -> Element<'a, Msg> {
     let cid = view.id.clone();
+    let y = state.sidebar_y(&cid);
+    // An animated banner shows its still frame, since the native app draws no GIF motion.
+    let picture_path = view.banner_poster.as_deref().or(view.banner.as_deref());
+    let banner = (picture_path.is_some() || view.banner_preset.is_some()).then(|| ServerBanner {
+        picture: picture_path.and_then(|p| state.images.get(ImageKind::Picture, std::path::Path::new(p))),
+        preset: view.banner_preset,
+        community: view.id.as_str(),
+    });
+    let on_banner = banner_behind(banner.is_some(), y);
+    let (name_tone, chevron): (Tone, fn(&Palette) -> iced::Color) = if on_banner { (Tone::Of(|p| p.on_accent), |p| p.on_accent) } else { (Tone::Strong, |p| p.muted) };
     let title = row![
-        one_line(view.name.as_str(), Scale::Body, SIDEBAR_W - S2 * 4.0 - ICON_SM - S2).weight(Weight::Semibold).tone(Tone::Strong).width(Length::Fill),
-        kit.icons.themed(Icon::ChevronDown, ICON_SM, |p| p.muted)
+        one_line(view.name.as_str(), Scale::Body, SIDEBAR_W - S2 * 4.0 - ICON_SM - S2).weight(Weight::Semibold).tone(name_tone).width(Length::Fill),
+        kit.icons.themed(Icon::ChevronDown, ICON_SM, chevron)
     ]
     .spacing(S2)
     .align_y(Alignment::Center);
-    let head = button_with(row_content(title, 40.0), ButtonKind::Row { selected: false })
+    let kind = if on_banner { ButtonKind::ShadeGhost } else { ButtonKind::Row { selected: false } };
+    let head = button_with(row_content(title, 40.0), kind)
         .width(Length::Fill)
         .height(40)
         .padding([0.0, S2])
@@ -325,7 +336,9 @@ fn server_sidebar<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: 
         move |at| Msg::OpenMenu(MenuFor::ChannelList(c2.clone()), at),
         Msg::Menu,
     );
-    column![column_top(head), scroll(body).height(Length::Fill)].into()
+    let c3 = cid.clone();
+    let list = scroll(body).height(Length::Fill).on_scroll(move |v| Msg::SidebarScrolled(c3.clone(), v.absolute_offset().y));
+    column![server_top::server_top(banner, head, y), list].into()
 }
 
 fn channel_tree<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, view: &'a CommunityView, selected: Option<&str>) -> Element<'a, Msg> {
