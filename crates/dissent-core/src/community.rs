@@ -57,6 +57,9 @@ pub(crate) struct Community {
     /// Decrypted text by content key: a message or reply id, or the target of an edit. The newest
     /// hlc wins. Local to this device, so it is not part of `CommunityState`.
     pub content: BTreeMap<EventId, (Hlc, String)>,
+    /// The salt of each held text whose author committed to it, by the commitment, so this device can resend the
+    /// text to a member that cannot open it. See `text_commit` and `late_text`.
+    pub salts: crate::world::TextSalts,
     pub sender: Option<Arc<TopicSender>>,
     pub task: Option<ReceiverTask>,
     /// Control keys of the MLS epochs this device has been in. See `epoch_keys`.
@@ -81,6 +84,7 @@ impl Community {
             ring_dirty: false,
             join_hlc: BTreeMap::new(),
             content: BTreeMap::new(),
+            salts: BTreeMap::new(),
             sender: None,
             task: None,
             epochs: Default::default(),

@@ -561,7 +561,17 @@ pub(crate) fn append_sealed_records<T: Serialize>(
 
 /// Reads sealed records. A partly written tail is cut, as in `read_records`. A record that does not
 /// open under `vault` is an error, not a skipped record.
+#[cfg(test)]
 pub(crate) fn read_sealed_records<T: DeserializeOwned>(path: &Path, vault: &Vault) -> Result<Vec<T>> {
+    read_sealed_bodies(path, vault)?
+        .iter()
+        .map(|body| postcard::from_bytes(body).map_err(encoding))
+        .collect()
+}
+
+/// The opened body of each sealed record, for a caller that decodes a record's fields in parts, as when later
+/// releases append fields to it. Same rules as `read_sealed_records`.
+pub(crate) fn read_sealed_bodies(path: &Path, vault: &Vault) -> Result<Vec<Vec<u8>>> {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -577,7 +587,7 @@ pub(crate) fn read_sealed_records<T: DeserializeOwned>(path: &Path, vault: &Vaul
         let body = vault
             .open_sealed(CONTENT_AAD, &bytes[pos + 4..end])
             .map_err(|e| CoreError::Invalid(format!("content log does not open: {e}")))?;
-        out.push(postcard::from_bytes(&body).map_err(encoding)?);
+        out.push(body.to_vec());
         pos = end;
     }
     if pos < bytes.len() {

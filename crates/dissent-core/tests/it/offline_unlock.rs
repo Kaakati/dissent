@@ -215,6 +215,89 @@ async fn the_author_resends_a_message_past_the_window_but_not_to_a_later_joiner(
     .await;
 }
 
+/// Id of the message in `channel` whose text is `text`, as `peer` holds it.
+fn message_id(peer: &Peer, community: CommunityId, channel: ChannelId, text: &str) -> String {
+    peer.engine
+        .channel_messages(community, channel, 100)
+        .into_iter()
+        .find(|m| m.text == text)
+        .expect("the message is held")
+        .id
+}
+
+/// Asks `member` from `asker` for the committed text of `event` until it answers.
+async fn vouched(asker: &Peer, community: CommunityId, member: &Peer, event: &str) -> Option<Vec<(String, String)>> {
+    for _ in 0..50 {
+        let given = test_support::ask_vouched_text(&asker.engine, community, member.identity.device_id(), &[event]).await;
+        if given.is_some() {
+            return given;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    None
+}
+
+/// Bob holds a message whose epoch his group dropped before he opened it, and Alice, its author, is offline. Carol,
+/// who read it, gives him the text, which he checks against Alice's commitment: a forged text, or the real one under a
+/// wrong salt, is refused. Dave, who joined after it was sent, gets nothing from Carol.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "networked"]
+async fn a_member_resends_a_message_past_the_window_while_its_author_is_offline() {
+    bounded(async {
+        let (alice, bob, id, general, _) = pair(true).await;
+        let carol = peer("carol").await;
+        let invite = alice.engine.create_invite(id).await.expect("invite");
+        join_ready(&alice, &carol, &invite).await;
+        // Carol's support is on, but Bob's answer still holds Alice to the MLS form.
+        mls_form_now(&alice, id).await;
+        test_support::hold_unseal(&bob.engine, id, true);
+        send(&alice, id, general, "vouched-message".into()).await;
+        let old = message_id(&alice, id, general, "vouched-message");
+        assert!(test_support::has_text_commitment(&alice.engine, id, &old), "alice commits to her text");
+        wait_seen(&carol, id, general, "vouched-message").await;
+        eventually("bob stores the message", || {
+            bob.engine.channel_messages(id, general, 100).iter().any(|m| m.id == old).then_some(())
+        })
+        .await;
+        for _ in 0..(dissent_mls::PAST_EPOCHS + 3) {
+            assert!(test_support::mls_self_update(&alice.engine, id).await, "alice commits");
+        }
+        let epoch = alice.engine.mls_epoch(id);
+        eventually("bob and carol are at alice's epoch", || {
+            (bob.engine.mls_epoch(id) == epoch && carol.engine.mls_epoch(id) == epoch).then_some(())
+        })
+        .await;
+        let dave = peer("dave").await;
+        let invite = alice.engine.create_invite(id).await.expect("invite");
+        join_ready(&alice, &dave, &invite).await;
+        let (alice_identity, alice_dir) = stop(alice).await;
+
+        assert!(!test_support::offer_forged_text(&bob.engine, id, &old, "forged"), "a forged text is refused");
+        assert!(
+            !test_support::offer_forged_text(&bob.engine, id, &old, "vouched-message"),
+            "the real text under a salt that is not alice's is refused"
+        );
+        test_support::hold_unseal(&bob.engine, id, false);
+        reads_all(&bob, id, general, "vouched-message", 1).await;
+
+        eventually("dave holds the event", || {
+            dave.engine.channel_messages(id, general, 100).iter().any(|m| m.id == old).then_some(())
+        })
+        .await;
+        assert_eq!(vouched(&dave, id, &carol, &old).await, Some(Vec::new()), "carol gives a later joiner nothing");
+        assert_eq!(
+            vouched(&dave, id, &bob, &old).await,
+            Some(Vec::new()),
+            "nor does bob, who was given it and now could resend it"
+        );
+        let held = dave.engine.channel_messages(id, general, 100).into_iter().find(|m| m.id == old).expect("held");
+        assert!(held.locked, "it stays locked for dave");
+        let alice = start(alice_identity, alice_dir).await;
+        finish(vec![alice, bob, carol, dave]).await;
+    })
+    .await;
+}
+
 /// Under `SinceJoin`, Bob reads a private channel and is offline while its readers change twice: Carol is removed,
 /// then added back, and each change starts a key generation. Back online, he is given every generation he was a
 /// reader in, not only the current one.
@@ -319,6 +402,16 @@ async fn the_author_refuses_a_message_sent_while_the_asker_was_out_of_the_commun
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         assert_eq!(given, Some(Vec::new()), "a message sent while bob was out is not resent to him");
+        wait_seen(&carol, id, general, "while-out").await;
+        let mut vouched = None;
+        for _ in 0..50 {
+            vouched = test_support::ask_vouched_text(&bob.engine, id, carol_device, &[&out]).await;
+            if vouched.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(vouched, Some(Vec::new()), "nor does another member who read it give it to him");
         let held = bob.engine.channel_messages(id, general, 100).into_iter().find(|m| m.id == out).expect("held");
         assert!(held.locked, "it stays locked for bob");
         finish(vec![alice, bob, carol]).await;

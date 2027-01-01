@@ -415,6 +415,7 @@ impl Engine {
             Request::Fetch { community, ids } => Response::Events(self.events_for(community, &ids)),
             Request::ChannelKeys { community, channel } => self.serve_channel_keys(conn_from, community, channel),
             Request::ResealText { community, events } => self.serve_late_text(conn_from, community, &events),
+            Request::VouchedText { community, events } => self.serve_vouched_text(conn_from, community, &events),
             Request::RelayCheck { community, url } => self.answer_relay_check(conn_from, community, url).await,
             Request::FetchRaw { community, ids } => Response::EventsRaw(
                 self.events_for(community, &ids).iter().map(|se| se.encode()).collect(),
@@ -802,6 +803,8 @@ pub(crate) async fn receive_loop(
                 engine.send_epoch_check(community).await;
                 // Gossip sent just before a neighbour joined does not reach it. Sync with it now.
                 for device in fresh {
+                    // It may hold text this device cannot open.
+                    engine.late_text_peer_up(device);
                     let task = engine.clone();
                     engine.spawn_task(async move {
                         let _ = task.sync_with(community, device).await;

@@ -11,10 +11,12 @@ use dissent_events::{EventId, Hlc, Payload, SealedKind, SignedEvent};
 use dissent_identity::{CommunityId, DeviceId};
 use dissent_mls::{MlsClient, MlsError, Reservation};
 
+use crate::attachments::{ManifestEntry, SealedHeader};
 use crate::engine::Engine;
 use crate::error::{CoreError, Result};
 use crate::store::{append_sealed_records, content_vault, write_bytes_atomic, write_bytes_unsynced};
-use crate::world::ContentRecord;
+use crate::text_commit::{self, TextCommitment, TextSalt};
+use crate::world::{ContentRecord, ContentTail};
 
 /// Ratchet steps before the MLS state is flushed regardless of time.
 const FLUSH_EVERY_STEPS: u64 = 100;
@@ -182,20 +184,33 @@ impl Engine {
         mls.epoch(&community.0).ok()
     }
 
-    /// Encrypts `text` for a community's group. Returns the epoch and the ciphertext. Written to
-    /// disk at once: a crash that lost the sender ratchet could reuse a key for the next message.
+    /// Encrypts `text` for a community's group, with a commitment to it in the cleartext header. Returns the epoch
+    /// and the payload bytes. See `seal_text`.
     pub(crate) fn seal(&self, community: CommunityId, text: &str) -> Result<(u64, Vec<u8>)> {
+        let sealed = self.seal_text(community, text, Vec::new())?;
+        Ok((sealed.epoch, sealed.ciphertext))
+    }
+
+    /// Encrypts `text` for a community's group in the MLS form. The payload is the cleartext header (`manifest` and
+    /// the commitment to the text, see `text_commit`) in front of the MLS ciphertext, which seals the text and the
+    /// commitment's salt. Written to disk at once: a crash that lost the sender ratchet could reuse a key for the
+    /// next message.
+    pub(crate) fn seal_text(&self, community: CommunityId, text: &str, manifest: Vec<ManifestEntry>) -> Result<SealedText> {
         if self.banned_device_in_group(community) {
             return Err(CoreError::Invalid("a banned member could not be removed from this server yet, so this was not sent: try again in a moment".into()));
         }
-        let plaintext = postcard::to_allocvec(&text.to_string())
-            .map_err(|e| CoreError::Encoding(e.to_string()))?;
-        self.with_mls(|mls| {
-            let epoch = mls.epoch(&community.0)?;
-            let ciphertext = self.encrypt_reserving(mls, &community.0, &plaintext)?;
-            Ok((epoch, ciphertext))
-        })
-        .map_err(mls_err)
+        let salt = TextSalt::random();
+        let plaintext = text_commit::plaintext(text, &salt).map_err(|e| CoreError::Encoding(e.to_string()))?;
+        let (epoch, mls_ciphertext) = self
+            .with_mls(|mls| {
+                let epoch = mls.epoch(&community.0)?;
+                let ciphertext = self.encrypt_reserving(mls, &community.0, &plaintext)?;
+                Ok((epoch, ciphertext))
+            })
+            .map_err(mls_err)?;
+        let header = SealedHeader { manifest, commitment: Some(TextCommitment::of(&salt, text)) };
+        let ciphertext = crate::attachments::wrap_header(&header, mls_ciphertext)?;
+        Ok(SealedText { epoch, ciphertext, salt })
     }
 
     /// Records decrypted text for a content key, unless we already hold newer text for it.
@@ -206,6 +221,13 @@ impl Engine {
         hlc: Hlc,
         text: String,
     ) {
+        self.store_salted_text(community, key, hlc, text, None);
+    }
+
+    /// Records decrypted text for a content key, with the salt its author committed to it with, unless we already
+    /// hold newer text for it. The salt is kept in memory and in the same record, so this device can resend the text
+    /// to a member that cannot open it (`late_text`).
+    pub(crate) fn store_salted_text(&self, community: CommunityId, key: EventId, hlc: Hlc, text: String, salt: Option<TextSalt>) {
         let mut w = self.write();
         let paths = w.paths.clone();
         let Some(c) = w.communities.get_mut(&community) else {
@@ -215,10 +237,18 @@ impl Engine {
             return;
         }
         c.content.insert(key, (hlc, text.clone()));
+        if let Some(salt) = salt {
+            c.salts.insert(TextCommitment::of(&salt, &text), salt);
+        }
         w.index_community_message(community, key, &text);
         let record = ContentRecord { key, hlc, text };
         let key = content_vault(&self.inner.vault, &community);
-        if let Err(e) = append_sealed_records(&paths.content_log(&community), &key, &[record]) {
+        let path = paths.content_log(&community);
+        let written = match salt {
+            Some(salt) => append_sealed_records(&path, &key, &[(record, ContentTail { salt })]),
+            None => append_sealed_records(&path, &key, &[record]),
+        };
+        if let Err(e) = written {
             tracing::warn!(community = %community, error = %e, "could not persist decrypted text");
         }
     }
@@ -228,7 +258,7 @@ impl Engine {
     /// A message from a later epoch than ours means we missed a commit. Then we ask its author for
     /// the commits, and retry once, in the background. A message in the MLS form that the group can no longer open
     /// (its epoch is past the window of past epochs, or its sender generation is past the out-of-order tolerance) is
-    /// asked of its author instead (`late_text`). A message in the history form whose epoch key this device lacks
+    /// asked of its author instead (`late_text`), and, when its author committed to its text, of any member online. A message in the history form whose epoch key this device lacks
     /// asks members for the history keys.
     pub(crate) fn unseal_pending(&self, community: CommunityId) {
         if self.secret_behind(community) {
@@ -264,6 +294,7 @@ impl Engine {
             (candidates, c.state().present_since(&self.inner.me))
         };
         let mut late = Vec::new();
+        let mut vouched = Vec::new();
         let mut keys_missing = false;
         for se in candidates {
             if let Payload::PrivateSealed {
@@ -284,7 +315,8 @@ impl Engine {
                 continue;
             };
             let epoch = *epoch;
-            let (manifest, mls_ciphertext) = crate::attachments::split_manifest(ciphertext);
+            let (header, mls_ciphertext) = crate::attachments::split_header(ciphertext);
+            let manifest = header.manifest;
             if !manifest.is_empty() {
                 for entry in &manifest {
                     self.add_blob_scope(entry.hash, crate::blob_gate::Scope::Community(community));
@@ -313,16 +345,19 @@ impl Engine {
                     keys_missing = true;
                 } else if !history && !ahead && after_join && our_epoch.is_some() {
                     late.push((se.event.id, se.event.body.device));
+                    if header.commitment.is_some() {
+                        vouched.push(se.event.id);
+                    }
                 }
                 continue;
             };
             if device != se.event.body.device {
                 continue;
             }
-            let Ok(text) = postcard::from_bytes::<String>(&bytes) else {
+            let Some((text, salt)) = text_commit::open_plaintext(&bytes) else {
                 continue;
             };
-            self.accept_opened_text(community, &se, text);
+            self.accept_opened_text(community, &se, text, salt);
         }
         if keys_missing {
             self.fetch_history_keys_soon(community);
@@ -330,26 +365,29 @@ impl Engine {
         if !late.is_empty() {
             self.ask_late_text(community, late);
         }
+        self.ask_vouched_text(community, vouched);
     }
 
     /// Keeps the text of a sealed event this device opened or was sent by its author. The cleartext manifest must
     /// describe exactly the files in the text; otherwise the sender advertised a different blob, and the text is
-    /// refused. Returns whether it was kept.
-    pub(crate) fn accept_opened_text(&self, community: CommunityId, se: &SignedEvent, text: String) -> bool {
+    /// refused. `salt` is kept with the text only when it opens the commitment in the signed header, so this device
+    /// never resends a text under a commitment it does not match. Returns whether the text was kept.
+    pub(crate) fn accept_opened_text(&self, community: CommunityId, se: &SignedEvent, text: String, salt: Option<TextSalt>) -> bool {
         let Payload::Sealed { ciphertext, .. } = &se.event.body.payload else {
             return false;
         };
-        let (manifest, _) = crate::attachments::split_manifest(ciphertext);
+        let (header, _) = crate::attachments::split_header(ciphertext);
         let (_, files) = crate::attachments::unpack(&text);
-        if !crate::attachments::manifest_matches(&manifest, &files) {
+        if !crate::attachments::manifest_matches(&header.manifest, &files) {
             tracing::warn!(community = %community, "refused a message whose manifest does not match");
             return false;
         }
         let Some((key, hlc)) = content_key(se) else {
             return false;
         };
+        let salt = salt.filter(|salt| header.commitment.is_some_and(|c| c.opens(salt, &text)));
         let for_hook = text.clone();
-        self.store_content(community, key, hlc, text);
+        self.store_salted_text(community, key, hlc, text, salt);
         self.auto_download(Some(community), key.to_string(), &for_hook);
         true
     }
@@ -394,6 +432,14 @@ impl Engine {
                 .remove(&(community, device));
         });
     }
+}
+
+/// A text sealed in the MLS form: the epoch, the payload bytes (header and ciphertext), and the salt of the
+/// commitment in the header, which the sender keeps with its own copy of the text.
+pub(crate) struct SealedText {
+    pub epoch: u64,
+    pub ciphertext: Vec<u8>,
+    pub salt: TextSalt,
 }
 
 /// Where a message's epoch stands against the group's current one, for the MLS form.

@@ -11,8 +11,9 @@ use crate::identity_watch::IdentityChange;
 use crate::directory::{AddressBook, Directory, StoredAddr};
 use crate::error::{CoreError, Result};
 use crate::store::{
-    content_vault, migrate_plain_log, read_sealed_records, Paths,
+    content_vault, migrate_plain_log, read_sealed_bodies, Paths,
 };
+use crate::text_commit::{TextCommitment, TextSalt};
 use crate::views::{
     ChannelInfo, CommunityRef, CommunitySummary, CommunityView, HandleView, MemberInfo,
     MentionView, MessageItem, ReplyPreview, UserView,
@@ -679,7 +680,7 @@ fn load_community(
         directory.learn(&se.cert);
     }
     let mut community = Community::load(genesis, valid);
-    community.content = load_content(paths, id, vault);
+    (community.content, community.salts) = load_content(paths, id, vault);
     Ok(community)
 }
 
@@ -716,8 +717,9 @@ fn load_dms(paths: &Paths, directory: &mut Directory) -> BTreeMap<RootId, Vec<Si
     out
 }
 
-/// Decrypted content records. Each key keeps the record with the newest hlc.
-fn load_content(paths: &Paths, id: &CommunityId, vault: &Vault) -> BTreeMap<EventId, (Hlc, String)> {
+/// Decrypted content records. Each key keeps the record with the newest hlc. With them, the salt of each text whose
+/// record kept one, by the commitment it opens.
+fn load_content(paths: &Paths, id: &CommunityId, vault: &Vault) -> (BTreeMap<EventId, (Hlc, String)>, TextSalts) {
     let key = content_vault(vault, id);
     if let Err(e) = migrate_plain_log::<ContentRecord>(
         &paths.legacy_content_log(id),
@@ -726,7 +728,9 @@ fn load_content(paths: &Paths, id: &CommunityId, vault: &Vault) -> BTreeMap<Even
     ) {
         warn!(community = %id, error = %e, "could not migrate the plaintext content log");
     }
-    let records: Vec<ContentRecord> = match read_sealed_records(&paths.content_log(id), &key) {
+    let records: Vec<(ContentRecord, Option<TextSalt>)> = match read_sealed_bodies(&paths.content_log(id), &key)
+        .and_then(|bodies| bodies.iter().map(|body| ContentRecord::decode(body)).collect())
+    {
         Ok(records) => records,
         Err(e) => {
             warn!(community = %id, error = %e, "content log could not be read");
@@ -734,21 +738,45 @@ fn load_content(paths: &Paths, id: &CommunityId, vault: &Vault) -> BTreeMap<Even
         }
     };
     let mut out: BTreeMap<EventId, (Hlc, String)> = BTreeMap::new();
-    for rec in records {
+    let mut salts = TextSalts::new();
+    for (rec, salt) in records {
+        if let Some(salt) = salt {
+            salts.insert(TextCommitment::of(&salt, &rec.text), salt);
+        }
         let newer = out.get(&rec.key).is_none_or(|(hlc, _)| rec.hlc > *hlc);
         if newer {
             out.insert(rec.key, (rec.hlc, rec.text));
         }
     }
-    out
+    (out, salts)
 }
 
-/// One line of `content.log`: decrypted text for a content key.
+/// The salt of each text this device holds whose author committed to it, by that commitment. See `text_commit`.
+pub(crate) type TextSalts = BTreeMap<TextCommitment, TextSalt>;
+
+/// One line of `content.log`: decrypted text for a content key. A record may be followed, in the same sealed frame,
+/// by a `ContentTail`; a release from before the tail reads the record and ignores it.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ContentRecord {
     pub key: EventId,
     pub hlc: Hlc,
     pub text: String,
+}
+
+/// What follows a `ContentRecord` in its frame: the salt the author committed to the text with. Appended fields go
+/// after `salt`.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ContentTail {
+    pub salt: TextSalt,
+}
+
+impl ContentRecord {
+    /// A record and its salt, from one opened frame. A frame without a tail has no salt.
+    fn decode(body: &[u8]) -> Result<(Self, Option<TextSalt>)> {
+        let (record, tail) = postcard::take_from_bytes::<Self>(body).map_err(|e| CoreError::Encoding(e.to_string()))?;
+        let salt = postcard::from_bytes::<ContentTail>(tail).ok().map(|t| t.salt);
+        Ok((record, salt))
+    }
 }
 
 /// A reaction event, read by members: its time, author, whether it adds the reaction, and the emoji.
@@ -859,5 +887,31 @@ impl World {
             view.names = reactors.iter().map(|r| self.display_name(r)).collect();
         }
         views
+    }
+}
+
+#[cfg(test)]
+mod content_record_tests {
+    use super::*;
+
+    fn record(text: &str) -> ContentRecord {
+        ContentRecord { key: EventId([1; 32]), hlc: Hlc { wall_ms: 5, counter: 0 }, text: text.into() }
+    }
+
+    #[test]
+    fn a_salted_record_reads_in_this_release_and_in_one_from_before_the_salt() {
+        let salt = TextSalt([9; 32]);
+        let body = postcard::to_allocvec(&(record("hi"), ContentTail { salt })).unwrap();
+        let (back, got) = ContentRecord::decode(&body).unwrap();
+        assert_eq!((back.text.as_str(), got), ("hi", Some(salt)));
+        let released: ContentRecord = postcard::from_bytes(&body).expect("an older release reads the record");
+        assert_eq!(released.text, "hi");
+    }
+
+    #[test]
+    fn a_record_from_before_the_salt_reads_without_one() {
+        let body = postcard::to_allocvec(&record("old")).unwrap();
+        let (back, got) = ContentRecord::decode(&body).unwrap();
+        assert_eq!((back.text.as_str(), got), ("old", None));
     }
 }

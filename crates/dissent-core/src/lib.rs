@@ -53,6 +53,7 @@ mod peer_exchange;
 mod paging;
 mod peer_lookup;
 mod late_text;
+mod text_commit;
 mod reseal;
 mod sealed;
 mod directory;

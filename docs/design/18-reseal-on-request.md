@@ -1,8 +1,8 @@
 # Reseal on request
 
 A member can hold a channel message it cannot open even though it was in the group when the message was sent. This
-note covers how such messages open later. The first part is built; the commitment for answers from a third member is
-still a proposal.
+note covers how such messages open later: from the author, or, for a message whose author committed to its text, from
+any member that read it. Both are built.
 
 ## Why a member's message stays locked
 
@@ -55,25 +55,93 @@ when the member missed an epoch's key altogether, as after rejoining the group f
 - **History keys.** A message in the history form that is locked, not ahead and sent after this device's join asks
   members for the history keys (`fetch_history_keys`), at most every 30 s per community.
 
-## Not built: answers from a third member
+## Answers from any member
 
-When the author never comes back, a member that opened the message could resend it, but then the receiver needs proof
-that the text is the author's. Today a sealed message carries no plaintext commitment. The proposal: the author adds a
-salted commitment when it seals, carried through `SealedControl` (generation `CARRIER_GENERATION`), so older clients
-show it as locked and do not fail the batch (see `05-encrypted-servers.md`, "Compatibility rule").
+Before this, only the author's device could resend a text, so a message stayed locked while its author was offline
+even when members who had read it were online. A member can resend a text only if the reader can check it is the
+author's, and the signed event then bound only the ciphertext, which the reader cannot open. So the author now commits
+to the text when it seals it, and any member that read the message can resend it. See
+`crates/dissent-core/src/text_commit.rs` and `crates/dissent-core/src/late_text/vouched.rs`.
 
-The commitment must be keyed, never a bare hash of the text: anyone holding the event could otherwise try every short
-message ("yes", "ok") against it. The author draws a random 32-byte salt, puts it inside the sealed payload next to the
-text, and publishes `blake3(b"dissent/reseal-commit/v1" || salt || text)` in the carrier. The salt reaches only those
-who can open the message. The answer carries the salt with the text, and the receiver recomputes the commitment. The
-same path would serve a joiner whose add commit reached the sender only after it sent: today the sender holds such a
-send for a while (`membership::join::wait_for_pending_adds`), and the message stays locked when that is not enough.
+- **The commitment.** Every text sealed in the MLS form (`Engine::seal_text`: messages, replies, edits, reactions and
+  votes) draws a random 32-byte salt. The salt goes inside the MLS plaintext, after the postcard text. The commitment
+  `blake3(b"dissent/reseal-commit/v1" || salt || text)` goes in the cleartext header in front of the ciphertext
+  (`attachments::SealedHeader`), which the event signature covers. The commitment is keyed by the salt, never a bare
+  hash of the text: anyone holding the event could otherwise try every short message ("yes", "ok") against it. Only
+  those who open the message learn the salt.
+- **Older clients.** Nothing new is visible to them. The header is the file manifest's block (`DFM1`, a length, the
+  postcard manifest): the commitment follows the manifest inside that block, and an older client decodes the manifest
+  and skips the rest of the block, so it finds the ciphertext where it did. A message without files now carries the
+  block with an empty manifest, which older clients read as no files. The plaintext still starts with the postcard
+  text, and postcard ignores the salt after it. No RPC, event kind or carrier changes for them. The history form and
+  private channels are unchanged: they have their own way back (history keys, key generations).
+- **Keeping the salt.** A member that opens a message keeps the salt only if it opens the commitment in the signed
+  header, so it never resends a text under a commitment it does not match. The sender keeps the salt of its own
+  messages, replies and edits. The salt is stored after the text in the same `content.sealed` record (`ContentTail`),
+  so it is sealed under the vault like the text; an older release reads the record and ignores it. In memory it is
+  kept by commitment (`Community::salts`).
+- **The request.** `Request::VouchedText { community, events }`, answered with `Response::VouchedText` (event, text
+  and salt), both appended to the RPC enums. Any member answers under the author's rule (`ServeRule`, above) with
+  itself in the author's place: the asker must be an active person whose current membership began before the
+  message, whose device's entry epoch, when this member saw it, is not after the message's epoch, and who may read
+  the channel. A member gives only a text it holds at the event's own HLC with a salt that opens the commitment. An
+  older device answers with an error.
+- **The check.** The reader keeps a text only for an event it asked for, holds, and whose signed commitment the given
+  text and salt open. A member can withhold a text but cannot change it. A reader that was given a text keeps the
+  salt too, so it can give the text on under the same rule.
+- **When it asks.** The unseal pass finds the message locked as for the author's path (MLS form, not ahead, sent after
+  this device's join) and the header has a commitment. It then asks the author as before and, in parallel, starts a
+  loop for the community. Each round asks the members that are online (gossip neighbours first, then members whose
+  beacon is fresh), one after another, at most 256 events a request, until every event is given or open.
+- **Backoff.** A member that answered without text waits `Timings::late_text_retry` (30 s) before it is asked again,
+  twice as long after each fruitless ask, up to `late_text_retry_cap` (15 min); its beacons do not cut that short.
+  A member that did not answer at all is asked again as soon as its beacon arrives or it becomes a gossip neighbour.
+  The loop sleeps until the next wait ends, wakes early when a member comes online, and ends when nothing is wanted.
+  A member that gives text is asked again whenever needed. All of this is in memory: a restart asks again.
+
+### Trade-offs and limits
+
+- **Messages from before the commitment stay author-only.** A message sealed by a release without it carries no
+  commitment, and nothing else binds its plaintext to the signed event: the MLS ciphertext authenticates the sender
+  only to those who can open it. It still opens only from its author's device. A reader could take such a text from
+  a third member unchecked, but then any member could put words in another's mouth, so that is not done.
+- **An author can equivocate, as before.** An author could commit to one text and seal another. Members that open it
+  then keep no salt and give nothing; only the author's own resend could reach the locked reader. That is no more
+  than the author could always do by resending a different text.
+- **The commitment reveals nothing new.** It is a keyed hash under a 256-bit salt; the text's length was already
+  visible from the ciphertext. Each sealed text grows by 73 bytes (64 with files): the salt, the commitment and, without files, the header around it.
+- **The rule is the author's.** A member that did not see the asker's device enter the group answers only if the
+  asker's current membership began before its own, as the author does. A joiner whose add commit reached the sender
+  only after it sent (the message is sealed at an epoch before the joiner's device entered) is still refused by every
+  member; `membership::join::wait_for_pending_adds` keeps that window short.
+
+## What still stays locked
+
+A message shows "This message is waiting for a key" whenever it is sealed, not deleted and has no text here
+(`World::message_items`, `locked`), and "Sent before you joined" when it is also older than the member's first join.
+With this change, these are the ways a member still sees one while a member who reads it is online:
+
+- The message predates the commitment and its author's device is offline, or refused it (an event the author answered
+  without is not asked of it again in this run).
+- The message was sent while the member was out of the community, after leaving or a ban: every member refuses it, by
+  design. It shows as waiting for a key rather than sent before you joined, since the label uses the first join.
+- The message was sent before the member's device entered the group (above), or the member's device has no group at
+  all, as when its welcome never arrived: then no request is made, since the member cannot tell what it missed.
+- Commits are missing (the message is ahead of the group): the member catches up from the author or any neighbour,
+  again on each unseal pass, and then opens or asks as above.
+- A history-form message whose epoch key is missing: the member asks members for the history keys, at most every 30 s.
+- A private-channel message: it opens from the channel's key generations, served under the channel's history rule.
 
 ## Tests
 
 `crates/dissent-core/tests/it/offline_unlock.rs`, run with `scripts/fwtest.sh dissent-core it --ignored offline_unlock::`:
 a long MLS backlog with live messages arriving, 12 epoch changes while away (both forms), a backlog synced from a third
 member while the author is gone (both forms), and a message whose epoch left the window before it was opened
-(`test_support::hold_unseal`), which only the author's resend opens, while a later joiner asking for it is refused, and a member who left and joined again is refused a message sent while it was out.
+(`test_support::hold_unseal`), which only the author's resend opens, while a later joiner asking for it is refused, and a member who left and joined again is refused a message sent while it was out, by the author and by a member who read it.
+`a_member_resends_a_message_past_the_window_while_its_author_is_offline`: the same locked message, with the author
+offline, opens from a third member who read it; a forged text and the real text under a wrong salt are refused; and a
+later joiner gets nothing from that member or from the reader it served. Unit tests cover the commitment
+(`text_commit`), the header and plaintext formats as older clients read them (`attachments`, `text_commit`), the
+content record with its salt (`world`), and the backoff and loop (`late_text::vouched`).
 `crates/dissent-mls/tests/group.rs` pins the window: a message from 8 epochs back opens after a restart, one from 9 does
 not.

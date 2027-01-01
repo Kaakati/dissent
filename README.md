@@ -142,7 +142,7 @@ Everything listed here is in the app today. There is no paid tier.
 
 - No accounts, no phone numbers, no central server.
 - Server messages, reactions and private channels sealed with MLS; control events (membership, roles, handles) sealed under the server's secret, and optionally under the MLS group with member-only mode.
-- Messages sent while you were offline open when you come back, even after many key changes: the app opens them one key change at a time, asks the author's device to resend any it can no longer open (only to someone who was a member when it was sent), and private channels hand out every key generation a reader was given.
+- Messages sent while you were offline open when you come back, even after many key changes: the app opens them one key change at a time, asks the author's device to resend any it can no longer open (only to someone who was a member when it was sent), and private channels hand out every key generation a reader was given. If the author is offline, any member who read the message can resend it instead, under the same rule; the author's device signs a commitment to each text, so the app checks that a resent text is exactly what the author wrote (messages sent before this release still need their author).
 - Post-quantum hybrid key exchange (X25519 + ML-KEM-768) for connections and for server encryption.
 - Your identity, messages and other profile data are sealed on disk under a key held in the OS credential store.
 - Hide my IP address (Settings › Network), in two strengths:

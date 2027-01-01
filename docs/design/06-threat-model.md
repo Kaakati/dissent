@@ -609,6 +609,25 @@ Old messages keep their MLS form and stay locked for joiners. Nothing can open t
 Member-only control, the epoch keys of control events, and the rule that bans and removals rotate the epoch
 are unchanged.
 
+## Resent text: who can give a locked member a message, and what they can change
+
+A member that holds a channel message it can no longer open asks for its text (`18-reseal-on-request.md`). The
+author's device answers from its own word. Any member that read the message can answer too, but only for a message
+whose author committed to its text: the signed event carries `blake3(domain || salt || text)` in clear, and the salt
+is sealed with the text.
+
+- **Who can forge a text.** No one but the author. The reader keeps a resent text only when it and its salt open the
+  commitment the author signed, so a member can withhold a text but not change it. A message from before the
+  commitment carries none and is still taken from its author alone.
+- **Who is served.** The same people the author serves: an active person whose current membership began before the
+  message and who may read its channel. A member who was out when it was sent, after leaving or a ban, or who joined
+  later, is refused by every member, as by the author.
+- **What the commitment shows.** Relays, seeders and anyone else holding the event see a 32-byte value that is
+  random to them without the salt, which only those who open the message learn. It does not let a short text
+  ("yes", "ok") be guessed. The text's length was already visible from the ciphertext.
+- **What the answer reveals.** The member who answers learns which locked messages the asker holds, as the author
+  did. The salt is kept in the sealed content log, beside the text it belongs to.
+
 ## Durability: what a power cut can drop
 
 Events in a community's events log are written without a sync. A group flush syncs the logs at most every 250 ms. It also runs before any MLS state that depends on those events is written, and on shutdown. A crash of the app loses nothing, because the bytes are already with the operating system. A power cut can lose the events written in the last 250 ms. Peers hold the same events, and a device asks for what it lacks when it next syncs with them, so an event is lost for good only if every copy is lost in the same window.
@@ -1092,7 +1111,8 @@ still apply to what it carries. Dials this device makes are never judged.
    loudly, through the audio-level byte. So does a volunteer forwarder, a member outside the call,
    which also learns the call's roster and addresses (see "A forwarder who is not in the call").
    Message metadata (author, time, channel) is visible to members, as in any group chat.
-7. **Fixed: data at rest.** The identity file, the MLS state, the decrypted content log and each founder's
+7. **Fixed: data at rest.** The identity file, the MLS state, the decrypted content log (with the salts of the text
+   commitments a device can resend, `18-reseal-on-request.md`) and each founder's
    community signing key (`community.key`) are sealed with XChaCha20-Poly1305 under a per-file subkey of the data
    key. The community key's label names its community, so a copied file doesn't open in another community's folder.
    The data key is held in the OS credential store: Windows Credential Manager, macOS Keychain or Linux Secret

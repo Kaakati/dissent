@@ -70,6 +70,8 @@ pub(crate) struct Inner {
     /// Locked messages this device asked their authors to resend, and the limits on asking and answering. See
     /// `late_text`.
     pub late_text: Mutex<crate::late_text::LateTextBook>,
+    /// Wakes the loops asking members for committed text, when a member comes online or more text is wanted.
+    pub late_text_wake: tokio::sync::Notify,
     /// Private-channel key requests in flight, one per channel and generation.
     pub private_fetching: Mutex<std::collections::BTreeSet<(CommunityId, dissent_events::ChannelId, u64)>>,
     /// MLS commits that were refused for now, most often because the ban behind them has not
@@ -315,6 +317,7 @@ impl Engine {
             dirty_logs: Default::default(),
             mls_catching_up: Mutex::new(std::collections::BTreeSet::new()),
             late_text: Mutex::new(Default::default()),
+            late_text_wake: tokio::sync::Notify::new(),
             private_fetching: Mutex::new(std::collections::BTreeSet::new()),
             deferred_commits: Mutex::new(BTreeMap::new()),
             banned_adds: Mutex::new(BTreeMap::new()),

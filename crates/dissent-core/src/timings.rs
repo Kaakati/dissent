@@ -76,6 +76,11 @@ pub struct Timings {
     pub epoch_check_every: Duration,
     /// The shortest gap between two epoch checks for one community.
     pub epoch_check_gap: Duration,
+    /// How long a member that gave none of the committed text asked of it waits before it is asked again. The wait
+    /// doubles with each ask that brings nothing. See `late_text::vouched`.
+    pub late_text_retry: Duration,
+    /// The longest such wait.
+    pub late_text_retry_cap: Duration,
 }
 
 impl Default for Timings {
@@ -108,6 +113,8 @@ impl Default for Timings {
             relink_drop_after: Duration::from_secs(15),
             epoch_check_every: Duration::from_secs(300),
             epoch_check_gap: Duration::from_secs(30),
+            late_text_retry: Duration::from_secs(30),
+            late_text_retry_cap: Duration::from_secs(900),
         }
     }
 }
@@ -152,6 +159,8 @@ mod tests {
         assert_eq!(t.relink_drop_after, Duration::from_secs(15));
         assert_eq!(t.epoch_check_every, Duration::from_secs(300));
         assert_eq!(t.epoch_check_gap, Duration::from_secs(30));
+        assert_eq!(t.late_text_retry, Duration::from_secs(30));
+        assert_eq!(t.late_text_retry_cap, Duration::from_secs(900));
     }
 
     #[test]

@@ -1805,12 +1805,32 @@ pub(crate) fn manifest_of(plain: &str) -> Vec<ManifestEntry> {
         .collect()
 }
 
-/// Puts the manifest in front of the MLS ciphertext. A payload without files is unchanged.
-pub(crate) fn wrap_manifest(entries: &[ManifestEntry], ciphertext: Vec<u8>) -> Result<Vec<u8>> {
-    if entries.is_empty() {
+/// The cleartext header in front of a sealed payload, inside the signed event: the manifest, and the commitment to
+/// the text (`text_commit`). The block is `MANIFEST_MAGIC`, its length, the postcard manifest, then a postcard
+/// `HeaderTail` when there is a commitment. A release from before the commitment decodes the manifest and ignores
+/// the rest of the block, so it still finds the ciphertext after it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SealedHeader {
+    pub manifest: Vec<ManifestEntry>,
+    pub commitment: Option<crate::text_commit::TextCommitment>,
+}
+
+/// What follows the manifest in the header block. Appended fields go after `commitment`.
+#[derive(Serialize, Deserialize)]
+struct HeaderTail {
+    commitment: crate::text_commit::TextCommitment,
+}
+
+/// Puts the header in front of the ciphertext. A payload without files or commitment is unchanged.
+pub(crate) fn wrap_header(header: &SealedHeader, ciphertext: Vec<u8>) -> Result<Vec<u8>> {
+    if *header == SealedHeader::default() {
         return Ok(ciphertext);
     }
-    let body = postcard::to_allocvec(entries).map_err(|e| CoreError::Encoding(e.to_string()))?;
+    let encoding = |e: postcard::Error| CoreError::Encoding(e.to_string());
+    let mut body = postcard::to_allocvec(&header.manifest).map_err(encoding)?;
+    if let Some(commitment) = header.commitment {
+        body.extend(postcard::to_allocvec(&HeaderTail { commitment }).map_err(encoding)?);
+    }
     let mut out = MANIFEST_MAGIC.to_vec();
     out.extend((body.len() as u32).to_be_bytes());
     out.extend(body);
@@ -1818,23 +1838,37 @@ pub(crate) fn wrap_manifest(entries: &[ManifestEntry], ciphertext: Vec<u8>) -> R
     Ok(out)
 }
 
-/// Splits the manifest off a payload. A payload without a well-formed manifest returns no entries
-/// and unchanged bytes.
-pub(crate) fn split_manifest(payload: &[u8]) -> (Vec<ManifestEntry>, &[u8]) {
+/// Splits the header off a payload. A payload without a well-formed header returns an empty one and unchanged bytes.
+pub(crate) fn split_header(payload: &[u8]) -> (SealedHeader, &[u8]) {
     let Some(rest) = payload.strip_prefix(MANIFEST_MAGIC) else {
-        return (Vec::new(), payload);
+        return (SealedHeader::default(), payload);
     };
     if rest.len() < 4 {
-        return (Vec::new(), payload);
+        return (SealedHeader::default(), payload);
     }
     let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
     if rest.len() < 4 + len {
-        return (Vec::new(), payload);
+        return (SealedHeader::default(), payload);
     }
-    match postcard::from_bytes::<Vec<ManifestEntry>>(&rest[4..4 + len]) {
-        Ok(entries) => (entries, &rest[4 + len..]),
-        Err(_) => (Vec::new(), payload),
+    match postcard::take_from_bytes::<Vec<ManifestEntry>>(&rest[4..4 + len]) {
+        Ok((manifest, tail)) => {
+            let commitment = postcard::from_bytes::<HeaderTail>(tail).ok().map(|t| t.commitment);
+            (SealedHeader { manifest, commitment }, &rest[4 + len..])
+        }
+        Err(_) => (SealedHeader::default(), payload),
     }
+}
+
+/// Puts the manifest in front of the MLS ciphertext. A payload without files is unchanged.
+pub(crate) fn wrap_manifest(entries: &[ManifestEntry], ciphertext: Vec<u8>) -> Result<Vec<u8>> {
+    wrap_header(&SealedHeader { manifest: entries.to_vec(), commitment: None }, ciphertext)
+}
+
+/// Splits the manifest off a payload. A payload without a well-formed manifest returns no entries
+/// and unchanged bytes.
+pub(crate) fn split_manifest(payload: &[u8]) -> (Vec<ManifestEntry>, &[u8]) {
+    let (header, rest) = split_header(payload);
+    (header.manifest, rest)
 }
 
 /// True when the manifest describes exactly the files in the sealed text, in order.
@@ -2185,6 +2219,25 @@ mod tests {
         let (got, rest) = split_manifest(&wrapped);
         assert_eq!(got, manifest);
         assert_eq!(rest, b"mls bytes");
+    }
+
+    /// How a release from before the commitment split a payload: the manifest block by its length, then
+    /// `postcard::from_bytes` of the manifest alone.
+    fn split_as_released(payload: &[u8]) -> (Vec<ManifestEntry>, &[u8]) {
+        let rest = payload.strip_prefix(MANIFEST_MAGIC).expect("a header");
+        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        (postcard::from_bytes(&rest[4..4 + len]).expect("the manifest decodes"), &rest[4 + len..])
+    }
+
+    #[test]
+    fn a_commitment_rides_in_the_header_and_an_older_reader_skips_it() {
+        let commitment = Some(crate::text_commit::TextCommitment([5; 32]));
+        for manifest in [Vec::new(), manifest_of(&pack("text", &[file(1, 100)]).unwrap())] {
+            let header = SealedHeader { manifest: manifest.clone(), commitment };
+            let wrapped = wrap_header(&header, b"mls bytes".to_vec()).unwrap();
+            assert_eq!(split_header(&wrapped), (header, b"mls bytes".as_slice()));
+            assert_eq!(split_as_released(&wrapped), (manifest, b"mls bytes".as_slice()), "the older split finds the ciphertext");
+        }
     }
 
     #[test]

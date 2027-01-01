@@ -221,6 +221,14 @@ pub(crate) enum Request {
         community: CommunityId,
         events: Vec<EventId>,
     },
+    /// The text of messages whose authors committed to their text, asked of any member, as when the author is
+    /// offline. Answered with `Response::VouchedText` under the rule the author applies to `ResealText`; the asker
+    /// keeps a text only when it opens the author's commitment. A device from before this answers with an error.
+    /// Appended, see `late_text::vouched`.
+    VouchedText {
+        community: CommunityId,
+        events: Vec<EventId>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -317,6 +325,9 @@ pub(crate) enum Response {
     AvatarDecoration(Option<Box<crate::decorations::SignedDecoration>>),
     /// The answer to `Request::ResealText`: `(event, text)` for each requested event the responder may give. Appended.
     ResealText(Vec<(EventId, String)>),
+    /// The answer to `Request::VouchedText`: the text and salt of each requested event the responder may give.
+    /// Appended.
+    VouchedText(Vec<crate::late_text::VouchedItem>),
 }
 
 impl Request {
@@ -348,7 +359,8 @@ impl Request {
             | Request::Holdings { community, .. }
             | Request::CategoryKeys { community, .. }
             | Request::PushCategoryKeys { community, .. }
-            | Request::ResealText { community, .. } => Some(*community),
+            | Request::ResealText { community, .. }
+            | Request::VouchedText { community, .. } => Some(*community),
             _ => None,
         }
     }

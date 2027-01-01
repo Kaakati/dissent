@@ -150,6 +150,8 @@ pub fn fast_timings() -> crate::Timings {
         relink_drop_after: Duration::from_secs(6),
         epoch_check_every: Duration::from_secs(3),
         epoch_check_gap: Duration::from_secs(1),
+        late_text_retry: Duration::from_secs(1),
+        late_text_retry_cap: Duration::from_secs(4),
     }
 }
 
@@ -782,6 +784,46 @@ pub fn hold_unseal(engine: &crate::Engine, community: dissent_identity::Communit
     if !on {
         engine.unseal_pending(community);
     }
+}
+
+/// Asks `member` from `engine` for the committed text of `events` in `community`, as a locked reader asks any member,
+/// and returns what it gave as `(event id, text)`. `None` when it did not answer with text.
+pub async fn ask_vouched_text(
+    engine: &crate::Engine,
+    community: dissent_identity::CommunityId,
+    member: dissent_identity::DeviceId,
+    events: &[&str],
+) -> Option<Vec<(String, String)>> {
+    let events = events.iter().filter_map(|id| id.parse().ok()).collect();
+    match engine.call(member, &crate::rpc::Request::VouchedText { community, events }).await {
+        Ok(crate::rpc::Response::VouchedText(items)) => {
+            Some(items.into_iter().map(|item| (item.event.to_string(), item.text)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Hands `engine` `text` for `event` as a member's answer to its request for committed text would, with a salt that
+/// is not the author's. Returns whether `engine` kept it: a reader keeps only text that opens the author's commitment.
+pub fn offer_forged_text(engine: &crate::Engine, community: dissent_identity::CommunityId, event: &str, text: &str) -> bool {
+    let Ok(event) = event.parse() else {
+        return false;
+    };
+    let item = crate::late_text::VouchedItem { event, text: text.to_string(), salt: crate::text_commit::TextSalt([0x5a; 32]) };
+    !engine.take_vouched_text(community, &[event], vec![item]).is_empty()
+}
+
+/// Whether the signed header of `event` in `engine`'s copy of `community` carries a commitment to its text.
+pub fn has_text_commitment(engine: &crate::Engine, community: dissent_identity::CommunityId, event: &str) -> bool {
+    let Ok(event) = event.parse() else {
+        return false;
+    };
+    engine
+        .read()
+        .communities
+        .get(&community)
+        .and_then(|c| c.stored(&event).and_then(crate::late_text::commitment_of))
+        .is_some()
 }
 
 /// Asks `author` from `engine` for the text of `events` in `community`, as a locked reader does, and returns what it

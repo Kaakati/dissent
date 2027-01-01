@@ -90,18 +90,22 @@ impl Engine {
         plain: String,
     ) -> Result<MessageItem> {
         let private = self.is_private_channel(community, channel);
+        let mut salt = None;
         let payload = if private {
             self.private_payload(community, channel, SealedKind::Message, &plain).await?
         } else {
             self.wait_until_sealable(community).await;
+            let manifest = crate::attachments::manifest_of(&plain);
             let (kind, epoch, ciphertext) = match self.history_seal(community, &plain) {
-                Some((epoch, ciphertext)) => (SealedKind::HistoryMessage, epoch, ciphertext),
+                Some((epoch, ciphertext)) => {
+                    (SealedKind::HistoryMessage, epoch, crate::attachments::wrap_manifest(&manifest, ciphertext)?)
+                }
                 None => {
-                    let (epoch, ciphertext) = self.seal(community, &plain)?;
-                    (SealedKind::Message, epoch, ciphertext)
+                    let sealed = self.seal_text(community, &plain, manifest)?;
+                    salt = Some(sealed.salt);
+                    (SealedKind::Message, sealed.epoch, sealed.ciphertext)
                 }
             };
-            let ciphertext = crate::attachments::wrap_manifest(&crate::attachments::manifest_of(&plain), ciphertext)?;
             Payload::Sealed {
                 epoch,
                 kind,
@@ -109,7 +113,7 @@ impl Engine {
             }
         };
         let se = self.author_publish(community, channel, payload).await?;
-        self.store_content(community, se.event.id, se.event.body.hlc, plain.clone());
+        self.store_salted_text(community, se.event.id, se.event.body.hlc, plain.clone(), salt);
         // The sender tells the seeders about the thumbnails and previews, so they keep them for members who join later.
         // A private channel's media hashes are for its readers only, so seeders are not told them.
         if !private {
@@ -177,15 +181,17 @@ impl Engine {
         plain: String,
     ) -> Result<()> {
         let kind = SealedKind::Edit { target: message };
+        let mut salt = None;
         let payload = if self.is_private_channel(community, channel) {
             self.private_payload(community, channel, kind, &plain).await?
         } else {
             self.wait_until_sealable(community).await;
-            let (epoch, ciphertext) = self.seal(community, &plain)?;
-            Payload::Sealed { epoch, kind, ciphertext }
+            let sealed = self.seal_text(community, &plain, Vec::new())?;
+            salt = Some(sealed.salt);
+            Payload::Sealed { epoch: sealed.epoch, kind, ciphertext: sealed.ciphertext }
         };
         let se = self.author_publish(community, channel, payload).await?;
-        self.store_content(community, message, se.event.body.hlc, plain);
+        self.store_salted_text(community, message, se.event.body.hlc, plain, salt);
         Ok(())
     }
 

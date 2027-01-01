@@ -42,15 +42,17 @@ impl Engine {
             crate::attachments::pack_all(&text, &[], &[], &[], Some(&mentions))?
         };
         let kind = SealedKind::Reply { target };
+        let mut salt = None;
         let payload = if self.is_private_channel(community, channel) {
             self.private_payload(community, channel, kind, &text).await?
         } else {
             self.wait_until_sealable(community).await;
-            let (epoch, ciphertext) = self.seal(community, &text)?;
-            Payload::Sealed { epoch, kind, ciphertext }
+            let sealed = self.seal_text(community, &text, Vec::new())?;
+            salt = Some(sealed.salt);
+            Payload::Sealed { epoch: sealed.epoch, kind, ciphertext: sealed.ciphertext }
         };
         let se = self.author_publish(community, channel, payload).await?;
-        self.store_content(community, se.event.id, se.event.body.hlc, text);
+        self.store_salted_text(community, se.event.id, se.event.body.hlc, text, salt);
         let id = se.event.id.to_string();
         self.read()
             .message_items(&community, &channel, REPLY_LOOKUP)

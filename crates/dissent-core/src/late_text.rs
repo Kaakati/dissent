@@ -8,8 +8,14 @@
 //! point over the authenticated connection to the device that signed the event, so it is the author's own word and
 //! needs no commitment. The author answers only an active person who was in the community for the whole stretch from
 //! the start of its current membership to the message (`ServeRule`): a message from before the asker joined, or from
-//! while it was out after leaving or being banned, stays locked. When the author cannot tell, it refuses. See
-//! `docs/design/18-reseal-on-request.md`.
+//! while it was out after leaving or being banned, stays locked. When the author cannot tell, it refuses.
+//!
+//! A message whose author committed to its text (`text_commit`) can also be given by any member that opened it, under
+//! the same rule, while the author is offline (`vouched`). See `docs/design/18-reseal-on-request.md`.
+
+mod vouched;
+
+pub(crate) use vouched::{commitment_of, VouchedItem};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::PoisonError;
@@ -50,6 +56,32 @@ pub(crate) struct LateTextBook {
     /// When this device last asked members for the history keys of each community, for a message in the history
     /// form whose epoch key it lacks.
     history_asked: BTreeMap<CommunityId, Instant>,
+    /// Locked events whose author committed to their text, by community, to ask any member for. See `vouched`.
+    vouch_pending: BTreeMap<CommunityId, BTreeSet<EventId>>,
+    /// Communities whose asking loop runs. One per community.
+    vouch_running: BTreeSet<CommunityId>,
+    /// Members asked lately that gave nothing, by community: each is left alone until its backoff ends.
+    peer_wait: BTreeMap<(CommunityId, DeviceId), Backoff>,
+}
+
+/// How a member answered a request for committed text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It gave some of the text.
+    Gave,
+    /// It answered without any: it may not hold the text, or may not give it to this device.
+    Empty,
+    /// It did not answer: it is offline or out of reach.
+    NoAnswer,
+}
+
+/// When a member that gave nothing may be asked again. The wait doubles with each fruitless ask, up to a cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Backoff {
+    ready_at: Instant,
+    delay: Duration,
+    /// The last ask got no answer at all, so the member's coming online ends the wait.
+    unreachable: bool,
 }
 
 impl LateTextBook {
@@ -125,6 +157,73 @@ impl LateTextBook {
         self.served.insert(from, Instant::now());
         true
     }
+
+    /// Adds committed events to ask any member for. Returns whether any is new.
+    fn want_vouched(&mut self, community: CommunityId, events: impl IntoIterator<Item = EventId>) -> bool {
+        let set = self.vouch_pending.entry(community).or_default();
+        let before = set.len();
+        set.extend(events);
+        set.len() > before
+    }
+
+    /// Up to `MAX_PER_REQUEST` of the committed events still wanted in `community`.
+    fn vouch_batch(&self, community: CommunityId) -> Vec<EventId> {
+        self.vouch_pending.get(&community).map(|set| set.iter().take(MAX_PER_REQUEST).copied().collect()).unwrap_or_default()
+    }
+
+    /// Settles events: given, or open here by now.
+    fn vouch_settled(&mut self, community: CommunityId, events: &BTreeSet<EventId>) {
+        if let Some(set) = self.vouch_pending.get_mut(&community) {
+            set.retain(|id| !events.contains(id));
+            if set.is_empty() {
+                self.vouch_pending.remove(&community);
+            }
+        }
+    }
+
+    /// Starts the asking loop of `community` unless it runs. Returns whether it started.
+    fn start_vouch_run(&mut self, community: CommunityId) -> bool {
+        self.vouch_running.insert(community)
+    }
+
+    /// Ends the asking loop of `community` when nothing is wanted there any more. Returns whether it ended; otherwise
+    /// the loop goes on, so an event added as it was about to end is not left waiting.
+    fn end_vouch_run(&mut self, community: CommunityId) -> bool {
+        if self.vouch_pending.contains_key(&community) {
+            return false;
+        }
+        self.vouch_running.remove(&community);
+        true
+    }
+
+    /// Whether `peer` may be asked for `community`'s committed text at `now`.
+    fn peer_ready(&self, community: CommunityId, peer: DeviceId, now: Instant) -> bool {
+        self.peer_wait.get(&(community, peer)).is_none_or(|b| now >= b.ready_at)
+    }
+
+    /// Records how `peer` answered. A member that gave text is asked again whenever needed; one that gave nothing
+    /// waits, twice as long as last time, from `base` up to `cap`.
+    fn peer_answered(&mut self, community: CommunityId, peer: DeviceId, outcome: Outcome, base: Duration, cap: Duration) {
+        let key = (community, peer);
+        if outcome == Outcome::Gave {
+            self.peer_wait.remove(&key);
+            return;
+        }
+        let delay = self.peer_wait.get(&key).map_or(base, |b| (b.delay * 2).min(cap)).max(base);
+        let unreachable = outcome == Outcome::NoAnswer;
+        self.peer_wait.insert(key, Backoff { ready_at: Instant::now() + delay, delay, unreachable });
+    }
+
+    /// `peer` came online: a wait that began because it did not answer ends. A member that answered without text
+    /// keeps its wait, so its beacons do not bring the same question again and again.
+    fn peer_up(&mut self, peer: DeviceId) {
+        self.peer_wait.retain(|(_, d), b| *d != peer || !b.unreachable);
+    }
+
+    /// When the next waiting member of `community` may be asked again, if any waits.
+    fn next_ready(&self, community: CommunityId) -> Option<Instant> {
+        self.peer_wait.range((community, DeviceId([0; 32]))..=(community, DeviceId([0xff; 32]))).map(|(_, b)| b.ready_at).min()
+    }
 }
 
 /// Which of this device's messages an asker was in the group for. Anything it cannot show is refused.
@@ -192,13 +291,30 @@ impl Engine {
         });
     }
 
-    /// A member's presence beacon arrived: ask its devices at once for what waits on them.
+    /// A member's presence beacon arrived: ask its devices at once for what waits on them, and let it be asked for
+    /// committed text again if it was out of reach.
     pub(crate) fn late_text_member_seen(&self, root: RootId) {
         let devices = self.read().directory.devices_of(&root);
-        let waiting = self.late_book().waiting_on(&devices);
+        self.late_text_devices_up(&devices);
+    }
+
+    /// `device` became a gossip neighbour in `community`: as for a beacon, it is asked at once for what waits on it.
+    pub(crate) fn late_text_peer_up(&self, device: DeviceId) {
+        self.late_text_devices_up(&[device]);
+    }
+
+    fn late_text_devices_up(&self, devices: &[DeviceId]) {
+        let waiting = {
+            let mut book = self.late_book();
+            for device in devices {
+                book.peer_up(*device);
+            }
+            book.waiting_on(devices)
+        };
         for (community, author) in waiting {
             self.start_late_text(community, author, true);
         }
+        self.inner.late_text_wake.notify_waiters();
     }
 
     fn start_late_text(&self, community: CommunityId, author: DeviceId, now: bool) {
@@ -246,19 +362,23 @@ impl Engine {
             let Some(se) = se.filter(|se| se.event.body.device == author) else {
                 continue;
             };
-            if self.accept_opened_text(community, &se, text) {
+            if self.accept_opened_text(community, &se, text, None) {
                 given.insert(id);
                 channels.insert(se.event.body.channel);
             }
         }
-        // The text arrived on its own, after the events, so the open views refresh.
+        self.late_text_arrived(community, channels);
+        given
+    }
+
+    /// Text arrived on its own, after the events, so the open views of `channels` refresh.
+    fn late_text_arrived(&self, community: CommunityId, channels: BTreeSet<dissent_events::ChannelId>) {
         for channel in channels {
             self.emit(EngineEvent::MessagesChanged {
                 community_id: community.to_string(),
                 channel_id: channel.to_string(),
             });
         }
-        given
     }
 
     /// Answers `ResealText`: the text of each requested event this device signed, sealed in the MLS form and still
