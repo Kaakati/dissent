@@ -517,6 +517,12 @@ pub fn markdown_plain(text: &str) -> String {
     lines.join("\n")
 }
 
+/// Whether `text` ends inside a fenced code block: an odd number of ``` fences. The composer's Enter then adds a line
+/// instead of sending, as Discord's does.
+pub fn open_fence(text: &str) -> bool {
+    text.matches("```").count() % 2 == 1
+}
+
 /// A text with a selection, as [`wrap_selection`] returns it. Offsets are UTF-8 byte offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wrapped {
@@ -715,6 +721,14 @@ mod tests {
     fn plain_text_drops_markers_and_keeps_labels_and_code() {
         assert_eq!(markdown_plain("**bold** and [docs](https://a.example) `code`"), "bold and docs code");
         assert_eq!(markdown_plain("# Title\n- item"), "Title\nitem");
+    }
+
+    #[test]
+    fn an_odd_number_of_fences_leaves_a_code_block_open() {
+        assert!(!open_fence("plain"));
+        assert!(open_fence("```rust\nfn main() {}"));
+        assert!(!open_fence("```\ncode\n```"));
+        assert!(open_fence("```a```\n```"));
     }
 
     #[test]

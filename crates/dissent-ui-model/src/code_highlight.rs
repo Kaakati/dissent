@@ -213,10 +213,63 @@ pub struct CodeToken {
     pub text: String,
 }
 
-/// The coloured runs of `code` in the language a fence names, or `None` when the language is not one coloured here
-/// (the block stays plain). The runs' texts joined are exactly `code`.
+/// The language `code` most likely is, for a fence that names none, or `None` when nothing in it says. Each language
+/// scores the marks only it (or few others) has; the best score of at least two wins, so a line of prose stays plain.
+pub fn guess_language(code: &str) -> Option<&'static str> {
+    let t = code.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = t.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
+    // Whole-text shapes first: they are certain where they apply.
+    let (first, last) = (t.chars().next(), t.chars().last());
+    if matches!((first, last), (Some('{'), Some('}')) | (Some('['), Some(']'))) && t.contains("\":") && !t.contains(';') {
+        return Some("json");
+    }
+    if first == Some('<') && (t.contains("</") || t.contains("/>")) {
+        return Some("xml");
+    }
+    let marked = lines.iter().filter(|l| l.starts_with('+') || l.starts_with('-') || l.starts_with("@@")).count();
+    if lines.len() >= 2 && marked == lines.len() && lines.iter().any(|l| l.starts_with('+')) && lines.iter().any(|l| l.starts_with('-')) {
+        return Some("diff");
+    }
+    let upper = t.to_uppercase();
+    let has = |needles: &[&str]| needles.iter().filter(|n| t.contains(**n)).count();
+    let words = |needles: &[&str]| needles.iter().filter(|n| upper.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == **n)).count();
+    let starts = |needles: &[&str]| lines.iter().filter(|l| needles.iter().any(|n| l.trim_start().starts_with(n))).count();
+    let js = has(&["const ", "let ", "var ", "function", "=>", "console.", "===", "!==", "require(", "export ", "undefined", "await ", "async ", "fetch(", "document.", "null;"]);
+    let ts = has(&[": string", ": number", ": boolean", "interface ", "type ", "as const", "<T>", "): void"]);
+    let scores = [
+        ("rust", has(&["fn ", "let mut ", "::", "->", "impl ", "pub ", "&str", "println!", "Vec<", "Option<", "match ", "use ", "#[derive"])),
+        ("python", has(&["def ", "elif ", "self.", "None", "print(", "__init__", "import ", "lambda ", "True", "False"]) + starts(&["from ", "class "]).min(1)),
+        ("typescript", if ts > 0 { js + ts + 1 } else { 0 }),
+        ("javascript", js),
+        ("go", has(&["func ", "package ", ":=", "fmt.", "go ", "chan ", "defer "])),
+        ("java", has(&["public class", "System.out", "public static void", "private ", "@Override", "extends ", "import java"])),
+        ("csharp", has(&["using System", "namespace ", "Console.", "public void", "var ", "async Task", "{ get; set; }"])),
+        ("cpp", has(&["#include", "std::", "cout", "template<", "nullptr", "int main"])),
+        ("c", has(&["#include", "printf(", "int main", "malloc(", "->", "NULL"])),
+        ("sql", words(&["SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "DELETE", "JOIN", "CREATE", "TABLE", "VALUES"])),
+        ("bash", starts(&["$ ", "#!/", "sudo ", "echo ", "cd ", "export ", "apt ", "npm ", "cargo ", "git ", "curl ", "ls "]) * 2 + has(&["&&", "| grep", "$("])),
+        ("css", if t.contains('{') && lines.iter().filter(|l| { let l = l.trim(); l.ends_with(';') && l.contains(':') && !l.contains('(') }).count() >= 1 && lines.iter().any(|l| l.trim_end().ends_with('{') && !l.contains('(')) { 3 } else { 0 }),
+        ("yaml", if lines.len() >= 2 && !t.contains('{') && !t.contains(';') && lines.iter().all(|l| yaml_line(l.trim_start())) { 2 } else { 0 }),
+    ];
+    // The first of equal scores wins: the list runs from the most to the least distinctive.
+    let (lang, best) = scores.iter().fold(("", 0), |acc, (l, s)| if *s > acc.1 { (l, *s) } else { acc });
+    (best >= 2).then_some(lang)
+}
+
+/// A YAML-looking line: a list item, a comment, or a `key:` whose key is one word.
+fn yaml_line(l: &str) -> bool {
+    let key = |k: &str| !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    l.starts_with("- ") || l.starts_with('#') || l.split_once(": ").is_some_and(|(k, _)| key(k)) || l.strip_suffix(':').is_some_and(key)
+}
+
+/// The coloured runs of `code` in the language a fence names, or in the one [`guess_language`] finds when the fence
+/// names none. `None` when the language is not one coloured here (the block stays plain). The runs' texts joined are
+/// exactly `code`.
 pub fn highlight(code: &str, fence: &str) -> Option<Vec<CodeToken>> {
-    let lang = language_of(fence)?;
+    let lang = if crate::text::js_trim(fence).is_empty() { guess_language(code)? } else { language_of(fence)? };
     let s = chars(code);
     let mut out = Out::default();
     match lang {
@@ -1279,6 +1332,33 @@ mod tests {
     }
 
     use TokenKind::*;
+
+    #[test]
+    fn a_fence_without_a_language_is_guessed_from_the_code() {
+        let cases = [
+            ("fn main() {\n    let mut v: Vec<u8> = Vec::new();\n    println!(\"{v:?}\");\n}", "rust"),
+            ("def greet(name):\n    return None if not name else name", "python"),
+            ("const x = await fetch('/api');\nif (x.ok === true) { console.log(x); }", "javascript"),
+            ("interface User { id: number; name: string }\nexport const a: User = { id: 1, name: '' };", "typescript"),
+            ("package main\nimport \"fmt\"\nfunc main() { x := 1; fmt.Println(x) }", "go"),
+            ("SELECT name FROM users WHERE id = 1;", "sql"),
+            ("const x = await fetch(\"/api\");\nif (x.ok) { return 1; }", "javascript"),
+            ("$ cargo build --release\n$ ls target", "bash"),
+            ("{\"name\": \"dissent\", \"ok\": true}", "json"),
+            ("<div class=\"a\"><br/></div>", "xml"),
+            ("- old\n+ new", "diff"),
+            ("#include <stdio.h>\nint main() { printf(\"hi\"); return 0; }", "c"),
+            (".card {\n  color: red;\n  margin: 0;\n}", "css"),
+            ("name: dissent\nversion: 1\nfeatures:\n  - polls", "yaml"),
+        ];
+        for (code, want) in cases {
+            assert_eq!(guess_language(code), Some(want), "{code}");
+            assert!(highlight(code, "").is_some_and(|t| t.iter().any(|t| t.kind.is_some())), "{code} is coloured");
+        }
+        for plain in ["just some words", "x", "hello: there is a colon", ""] {
+            assert_eq!(guess_language(plain), None, "{plain:?} stays plain");
+        }
+    }
 
     #[test]
     fn an_unknown_language_is_not_coloured() {

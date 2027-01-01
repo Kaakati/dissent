@@ -258,7 +258,7 @@ fn conversation_row<'a>(state: &'a State, around: Around<'a>, kit: &'a Kit, c: &
         Some(call) if call.scope == Some("dm") => Some("In a call with you".into()),
         Some(call) => Some(live_call_line(call.participants.len(), false)),
         None if group => Some(format!("{} {}", c.members.len(), if c.members.len() == 1 { "member" } else { "members" })),
-        None => presence.and_then(presence_line).map(str::to_string).or_else(|| (!c.last_text.is_empty()).then(|| c.last_text.lines().next().unwrap_or_default().to_string())),
+        None => presence.and_then(presence_line).map(str::to_string).or_else(|| (!c.last_text.is_empty()).then(|| dissent_ui_model::markdown::markdown_plain(&c.last_text).lines().next().unwrap_or_default().to_string())),
     };
     // Room for the text: the sidebar less its padding, the avatar and the gaps, and any marks on the right.
     let marks = [pinned, muted, c.mentions > 0 || (c.unread > 0 && !muted)].iter().filter(|m| **m).count() as f32;
