@@ -16,6 +16,7 @@
 //!   the disclaimer's date and blocks, picture crops for avatars and banners.
 //! - [`server`], [`roles`], [`moderation`], [`channel_layout`]: server and channel settings rules, the permission matrix
 //!   and gate texts, who may moderate whom, and channel layout editing.
+//! - [`polls`]: the Create a Poll dialog's rules and the poll card's wording.
 //! - [`typing`]: who is typing, in words; [`recovery`]: guardian recovery's codes, progress and links.
 //! - [`people`], [`switcher`], [`view_prefs`]: the Friends page, member groups, status and mute choices; the quick
 //!   switcher's ranking; the sealed mutes and collapsed categories of the sidebar.
@@ -38,6 +39,7 @@ pub mod mutes;
 pub mod net_line;
 pub mod people;
 pub mod pictures;
+pub mod polls;
 pub mod profile_theme;
 pub mod recovery;
 pub mod roles;

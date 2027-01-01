@@ -74,6 +74,10 @@ const EXT_MENTIONS: u8 = 2;
 /// `Vec<EmbedExtra>`. Each entry names its preview by position, so the sealed `Embed` stays as it was.
 const EXT_EMBEDS: u8 = 3;
 
+/// The tag of an extension holding the poll a message asks: a postcard [`crate::polls::PollSpec`]. The message text is
+/// the question, so an older client shows the poll as a plain message. See `docs/design/22-polls.md`.
+const EXT_POLL: u8 = 4;
+
 /// Keeps a link preview's picture on this device, under its attachment id, where the thumbnails are.
 pub(crate) fn keep_picture(paths: &crate::store::Paths, file: &FileRef, jpeg: &[u8]) -> Result<()> {
     paths.write_bytes(&thumb_path(paths, &attachment_id(file)), jpeg)
@@ -173,6 +177,31 @@ pub(crate) fn pack_all_with(
         bytes.extend_from_slice(&trailer);
     }
     Ok(format!("{MARK}{}", data_encoding::BASE64URL_NOPAD.encode(&bytes)))
+}
+
+/// Packs a poll: its question as the text, the poll itself as an extension, and who the question mentions.
+pub(crate) fn pack_poll(poll: &crate::polls::PollSpec, mentions: Option<&Mentions>) -> Result<String> {
+    let mut bytes = postcard::to_allocvec(&Packed {
+        text: poll.question.clone(),
+        files: Vec::new(),
+        embeds: Vec::new(),
+    })
+    .map_err(|e| CoreError::Encoding(e.to_string()))?;
+    let mut exts = vec![(EXT_POLL, postcard::to_allocvec(poll).map_err(|e| CoreError::Encoding(e.to_string()))?)];
+    if let Some(m) = mentions.filter(|m| !m.is_empty()) {
+        exts.push((EXT_MENTIONS, postcard::to_allocvec(m).map_err(|e| CoreError::Encoding(e.to_string()))?));
+    }
+    let trailer = postcard::to_allocvec(&Trailer { exts }).map_err(|e| CoreError::Encoding(e.to_string()))?;
+    bytes.extend_from_slice(&trailer);
+    Ok(format!("{MARK}{}", data_encoding::BASE64URL_NOPAD.encode(&bytes)))
+}
+
+/// The poll a sealed payload asks, if it is one and the poll is well formed.
+pub(crate) fn poll_of(plain: &str) -> Option<crate::polls::PollSpec> {
+    let body = plain.strip_prefix(MARK)?;
+    let bytes = data_encoding::BASE64URL_NOPAD.decode(body.as_bytes()).ok()?;
+    let (_, rest) = postcard::take_from_bytes::<Packed>(&bytes).ok()?;
+    trailer_body::<crate::polls::PollSpec>(rest, EXT_POLL).filter(crate::polls::PollSpec::is_valid)
 }
 
 /// The parts of a sealed payload.

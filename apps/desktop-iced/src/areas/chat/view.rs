@@ -105,6 +105,8 @@ impl Default for Chrome<'_> {
 
 /// The id the header's More menu is kept under, among the message menus (no message has it).
 pub(super) const HEADER_MENU: &str = "\u{0}header";
+/// The composer's "+" menu: Upload a File, Create Poll.
+pub(super) const COMPOSER_MENU: &str = "\u{0}composer";
 
 /// A header button with its tooltip below it (`tipSide="bottom"`).
 fn tip<'a>(el: impl Into<Element<'a, Msg>>, label: String) -> Element<'a, Msg> {
@@ -613,6 +615,9 @@ fn body(m: &Item, name: &str, start: bool, revealed: &[u32], pics: &super::pictu
     } else if m.locked {
         let why = if m.before_join { "🔒 Sent before you joined" } else { "🔒 This message is waiting for a key" };
         Some(label(why, Scale::Body).line_height(LineHeight::Absolute(LH_BODY.into())).color(p.muted).into())
+    } else if m.poll.is_some() {
+        // A poll's question is on its card (see `extras`).
+        None
     } else if m.text.is_empty() {
         // A file-only message has no empty text line.
         (!files).then(|| Space::new().height(LH_BODY).into())
@@ -691,6 +696,11 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images
     let p = kit.palette();
     let mut col = Column::new().spacing(4);
     let mut any = false;
+    if let Some(poll) = m.poll.as_ref().filter(|_| !m.deleted && !m.locked) {
+        any = true;
+        let me = state.place().map_or("", |p| p.me.as_str());
+        col = col.push(super::poll::card(m, poll, &state.poll_cards, me, super::now_ms(), kit));
+    }
     if !m.deleted && !m.locked {
         for link in links::invite_links(&m.text) {
             any = true;
@@ -766,7 +776,8 @@ fn toolbar<'a>(state: &'a State, place: Option<&'a PlaceInfo>, m: &'a Item, kit:
     let panel = picking.then(|| picker(state, move |e| Msg::React(id.clone(), e), kit));
     // Below the button, flipping above when the window has no room under it; it floats over the rows.
     r = r.push(popover(react, panel, Placement::Side { side: Side::Below, align: Align::End, gap: 4.0 }, Msg::Picker(None)));
-    if mine && !m.locked {
+    // A poll is not edited: its author ends it instead.
+    if mine && !m.locked && m.poll.is_none() {
         r = r.push(icon_button(&kit.icons, Icon::Pencil, Msg::StartEdit(m.id.clone())));
     }
     if can_delete(place, m, state.open().is_some_and(Target::is_channel)) {
@@ -787,7 +798,7 @@ pub(super) fn menu_entries(state: &State, id: &str) -> Option<Vec<Entry<Msg>>> {
     let id = m.id.clone();
     let mut out: Vec<Entry<Msg>> = Vec::new();
     out.push(MenuItem::new("Add Reaction", Msg::Picker(Some(id.clone()))).icon(Icon::SmilePlus).into());
-    if state.is_mine(m) && !m.locked {
+    if state.is_mine(m) && !m.locked && m.poll.is_none() {
         out.push(MenuItem::new("Edit Message", Msg::StartEdit(id.clone())).icon(Icon::Pencil).into());
     }
     out.push(MenuItem::new("Reply", Msg::Reply(id.clone())).icon(Icon::Reply).into());
@@ -935,7 +946,14 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
     let radius = if has_top { border::Radius { top_left: 0.0, top_right: 0.0, bottom_right: 8.0, bottom_left: 8.0 } } else { border::Radius::from(8.0) };
     let field = surface(
         row![
-            container(lg(Icon::Plus, Msg::Attach)).padding([6, 0]),
+            container(menu::dropdown(
+                lg(Icon::Plus, Msg::OpenComposerMenu),
+                state.button_menu_for(COMPOSER_MENU),
+                &kit.icons,
+                Placement::Side { side: Side::Above, align: Align::Start, gap: 8.0 },
+                Msg::MenuNav,
+            ))
+            .padding([6, 0]),
             editor,
             container(popover(
                 lg(Icon::Smile, Msg::ComposerPicker(!state.composer_picker)),

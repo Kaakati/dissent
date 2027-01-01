@@ -79,6 +79,8 @@ mod messages;
 mod net;
 mod rail_order;
 mod reactions;
+pub mod polls;
+pub use polls::PollDraft;
 mod relays;
 pub use relays::HostedRelay;
 mod rotation;

@@ -92,7 +92,7 @@ impl App {
         let mut layers: Vec<organisms::Layer<'a, Message>> = Vec::new();
         layers.extend(self.server.layers(&cx, &self.kit).into_iter().map(|l| shell::map_layer(l, Message::Server)));
         layers.extend(self.people.layers(look).into_iter().map(|l| shell::map_layer(l, Message::People)));
-        layers.extend(self.chat.layers().into_iter().map(|l| shell::map_layer(l, Message::Chat)));
+        layers.extend(self.chat.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Chat)));
         layers.extend(self.updates.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Updates)));
         layers.extend(self.recovery.layers(&self.kit).into_iter().map(|l| shell::map_layer(l, Message::Recovery)));
         // The ringing dialog comes last among them, so it is on top.

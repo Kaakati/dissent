@@ -153,6 +153,7 @@ impl Engine {
             before_join: false,
             reply_to: None,
             reactions: Vec::new(),
+            poll: crate::attachments::poll_of(&plain).map(|spec| crate::polls::poll_view(&me, &spec, &[], |_| String::new())),
         })
     }
 
@@ -164,16 +165,27 @@ impl Engine {
         text: String,
     ) -> Result<()> {
         let text = clean_message(&text)?;
+        self.edit_message_plain(community, channel, message, text).await
+    }
+
+    /// Replaces the sealed payload of our message `message` with `plain`, which may be packed (see `end_poll`).
+    pub(crate) async fn edit_message_plain(
+        &self,
+        community: CommunityId,
+        channel: ChannelId,
+        message: EventId,
+        plain: String,
+    ) -> Result<()> {
         let kind = SealedKind::Edit { target: message };
         let payload = if self.is_private_channel(community, channel) {
-            self.private_payload(community, channel, kind, &text).await?
+            self.private_payload(community, channel, kind, &plain).await?
         } else {
             self.wait_until_sealable(community).await;
-            let (epoch, ciphertext) = self.seal(community, &text)?;
+            let (epoch, ciphertext) = self.seal(community, &plain)?;
             Payload::Sealed { epoch, kind, ciphertext }
         };
         let se = self.author_publish(community, channel, payload).await?;
-        self.store_content(community, message, se.event.body.hlc, text);
+        self.store_content(community, message, se.event.body.hlc, plain);
         Ok(())
     }
 
@@ -377,9 +389,19 @@ impl Engine {
 
 /// The notice for a private-channel message, which is stored as a carrier, so its kind is read from the opened
 /// event. It is a new message only when this device can read it now. A member without the channel key for its
-/// generation gets no alert and no view change. None for any other event.
+/// generation gets no alert and no view change. A carried public-channel message (a poll vote) changes the
+/// messages, and never alerts. None for any other event.
 pub(crate) fn private_notice(community: &CommunityId, c: &Community, ev: &Event) -> Option<EngineEvent> {
+    if !matches!(ev.body.payload, Payload::SealedControl { generation: dissent_events::CARRIER_GENERATION, .. }) {
+        return None;
+    }
     let opened = c.open(ev).ok()?;
+    if let Payload::Sealed { .. } = &opened.body.payload {
+        return Some(EngineEvent::MessagesChanged {
+            community_id: community.to_string(),
+            channel_id: opened.body.channel.to_string(),
+        });
+    }
     let Payload::PrivateSealed {
         kind,
         generation,
@@ -422,7 +444,7 @@ pub(crate) fn event_for(community: &CommunityId, ev: &Event) -> EngineEvent {
         Payload::Edit { .. }
         | Payload::Delete { .. }
         | Payload::Sealed {
-            kind: SealedKind::Edit { .. } | SealedKind::React { .. } | SealedKind::Unreact { .. },
+            kind: SealedKind::Edit { .. } | SealedKind::React { .. } | SealedKind::Unreact { .. } | SealedKind::Vote { .. },
             ..
         } => EngineEvent::MessagesChanged { community_id, channel_id },
         _ => EngineEvent::CommunityUpdated { community_id },

@@ -12,6 +12,7 @@ pub mod invite;
 pub mod item;
 mod overhang;
 pub mod pictures;
+pub mod poll;
 pub mod rich;
 pub mod target;
 pub mod timeline;
@@ -24,6 +25,8 @@ pub use view::{saved_row, Chrome};
 mod frames;
 #[cfg(test)]
 mod opening;
+#[cfg(test)]
+mod poll_shots;
 #[cfg(test)]
 mod shots;
 #[cfg(test)]
@@ -294,6 +297,10 @@ pub enum Msg {
     Done(Result<(), String>),
     /// Read state was written: the counts change.
     MarkedRead(Result<(), String>),
+    /// The composer's "+": its menu (Upload a File, Create Poll).
+    OpenComposerMenu,
+    /// The Create a Poll dialog and the poll cards.
+    Poll(poll::PollMsg),
     Out(Out),
 }
 
@@ -334,6 +341,10 @@ pub struct State {
     /// When the meters were last read: the latest progress report or tick.
     pub(crate) meter_now: u64,
     density: Density,
+    /// The Create a Poll dialog, while it is open.
+    poll_form: Option<poll::Form>,
+    /// The poll cards' picks and toggles.
+    poll_cards: poll::Cards,
 }
 
 /// An open message menu: whose, and whether it opened at the pointer or under the toolbar's More.
@@ -397,6 +408,8 @@ impl Default for State {
             meters: Default::default(),
             meter_now: 0,
             density: Density::default(),
+            poll_form: None,
+            poll_cards: poll::Cards::default(),
         }
     }
 }
@@ -466,8 +479,26 @@ impl State {
     }
 
     /// The area's question as a dialog layer, for the app to host over the window.
-    pub fn layers(&self) -> Vec<Layer<'_, Msg>> {
-        self.dialog.iter().map(|c| c.layer(|_| Msg::Confirm, Msg::Dismiss)).collect()
+    pub fn layers(&self, kit: &Kit) -> Vec<Layer<'_, Msg>> {
+        let mut out: Vec<Layer<'_, Msg>> = self.poll_layer(kit).into_iter().collect();
+        out.extend(self.dialog.iter().map(|c| c.layer(|_| Msg::Confirm, Msg::Dismiss)));
+        out
+    }
+
+    /// Opens the composer's "+" menu: Upload a File and Create Poll, as Discord's menu has them.
+    fn open_composer_menu(&mut self) {
+        self.picker = None;
+        self.composer_picker = false;
+        let entries = vec![
+            MenuItem::new("Upload a File", Msg::Attach).icon(Icon::Upload).into(),
+            MenuItem::new("Create Poll", Msg::Poll(poll::PollMsg::Open)).icon(Icon::ChartBar).into(),
+        ];
+        self.menu = Some(MessageMenu { id: view::COMPOSER_MENU.into(), at_pointer: false, menu: Menu::new(entries) });
+    }
+
+    /// The Create a Poll dialog's content, while it is open.
+    pub fn poll_form(&self) -> Option<&poll::Form> {
+        self.poll_form.as_ref()
     }
 
     pub fn typers(&self) -> &[String] {
@@ -1001,6 +1032,11 @@ impl State {
                 });
                 Task::none()
             }
+            Msg::OpenComposerMenu => {
+                self.open_composer_menu();
+                Task::none()
+            }
+            Msg::Poll(m) => self.update_poll(m, cx),
             Msg::OpenHeaderMenu(members_open) => {
                 self.picker = None;
                 let label = if members_open { "Hide member list" } else { "Show member list" };
@@ -1075,7 +1111,8 @@ impl State {
                 self.signal(engine, signal)
             }
             Msg::Key(k) => match k {
-                Key2::Send => self.send(cx),
+                Key2::Enter if markdown::open_fence(&self.composer.text()) => self.update(Msg::Edit(text_editor::Action::Edit(text_editor::Edit::Enter)), cx),
+                Key2::Send | Key2::Enter => self.send(cx),
                 Key2::Wrap(marker) => {
                     self.composer.wrap(marker);
                     Task::none()
@@ -1184,7 +1221,7 @@ impl State {
                 operation::focus(composer_id())
             }
             Msg::StartEdit(id) => {
-                let Some(item) = self.find(&id) else { return Task::none() };
+                let Some(item) = self.find(&id).filter(|m| m.poll.is_none()) else { return Task::none() };
                 let mut c = Composer::default();
                 composer::set_text(&mut c.content, &item.text, item.text.len(), None);
                 self.editing = Some((id, c));
@@ -1198,7 +1235,10 @@ impl State {
                 Task::none()
             }
             Msg::EditKey(k) => match k {
-                Key2::Send => self.save_edit(cx),
+                Key2::Enter if self.editing.as_ref().is_some_and(|(_, c)| markdown::open_fence(&c.text())) => {
+                    self.update(Msg::EditAction(text_editor::Action::Edit(text_editor::Edit::Enter)), cx)
+                }
+                Key2::Send | Key2::Enter => self.save_edit(cx),
                 Key2::Escape => {
                     self.editing = None;
                     Task::none()

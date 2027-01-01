@@ -153,6 +153,9 @@ pub(crate) enum Action {
     Edit { target: [u8; 32], text: String },
     /// Deletes our own message `target`. Its text is removed wherever the action arrives.
     Delete { target: [u8; 32] },
+    /// Our vote on the poll `target`: the positions of the answers chosen. None withdraws it. Appended, so an older
+    /// client cannot decode it and drops it, as it would any action it does not know. See `polls.rs`.
+    Vote { target: [u8; 32], choices: Vec<u8> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1395,7 +1398,7 @@ impl Engine {
             Action::Reply { target, text } => {
                 self.on_text(&meta, id, body.from, body.hlc, text, Some(target), device, signed.cert.root)?
             }
-            action @ (Action::React { .. } | Action::Edit { .. } | Action::Delete { .. }) => {
+            action @ (Action::React { .. } | Action::Vote { .. } | Action::Edit { .. } | Action::Delete { .. }) => {
                 self.record_action(conv, id, body.from, body.hlc, action)?;
                 self.notify_conv(&meta);
             }

@@ -331,7 +331,7 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
     assert_eq!(s.dialog(), Some(&Dialog::Delete(mid.clone())), "Delete asks first");
     assert!(s.menu_for(&mid).is_none(), "picking closes the menu");
     {
-        let mut ui = iced_test::simulator(templates::host(s.view(&c, &light, Default::default()), s.layers()));
+        let mut ui = iced_test::simulator(templates::host(s.view(&c, &light, Default::default()), s.layers(&light)));
         assert!(ui.find("Delete this message for everyone? This can't be undone.").is_ok(), "the confirm shows over the chat");
         ui.click("Cancel").expect("cancel");
         for m in ui.into_messages().collect::<Vec<_>>() {
@@ -339,8 +339,43 @@ async fn chat_renders_in_light_mode_and_its_menu_and_confirm_are_the_kits() {
         }
     }
     act(&mut s, &a, Msg::Dismiss).await;
-    assert!(s.dialog().is_none() && s.layers().is_empty());
+    assert!(s.dialog().is_none() && s.layers(&light).is_empty());
     a.shutdown().await.expect("shutdown");
+}
+
+/// Markdown end to end: Enter inside an open ``` block adds a line instead of sending, the closed message goes out as
+/// typed, and the other side receives the same text, its code coloured and its marks read as formatting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn markdown_is_typed_sent_and_received_as_written() {
+    let (a, mut a_rx, _da) = testing::engine("md-a").await;
+    let (b, mut b_rx, _db) = testing::engine("md-b").await;
+    let (target, _) = server(&a, &b).await;
+    let (mut sa, mut sb) = (State::default(), State::default());
+    open(&mut sa, &a, &target).await;
+    open(&mut sb, &b, &target).await;
+
+    let start = "**Look** at this:\n```rust\nfn main() {}";
+    composer::set_text(&mut sa.composer.content, start, start.len(), None);
+    act(&mut sa, &a, Msg::Key(Key2::Enter)).await;
+    assert_eq!(sa.composer_text(), format!("{start}\n"), "Enter in an open code block adds a line");
+    assert!(sa.timeline().is_some_and(|t| t.sending.is_empty()), "nothing was sent");
+
+    let full = "**Look** at this:\n```rust\nfn main() {}\n```\n> ~~old~~ __new__ ||secret||";
+    composer::set_text(&mut sa.composer.content, full, full.len(), None);
+    act(&mut sa, &a, Msg::Key(Key2::Enter)).await;
+    assert_eq!(sa.composer_text(), "", "a closed block sends on Enter");
+    until(&mut sb, &b, &mut b_rx, "b receives the markdown as written", |s| shown(s, full).is_some()).await;
+    until(&mut sa, &a, &mut a_rx, "a lists it", |s| shown(s, full).is_some()).await;
+
+    use dissent_ui_model::markdown::{parse_blocks, Block, Inline};
+    let blocks = parse_blocks(full);
+    assert!(matches!(&blocks[0], Block::Para(i) if matches!(i.first(), Some(Inline::Strong(_)))), "{blocks:?}");
+    assert!(blocks.iter().any(|b| matches!(b, Block::Code { lang, text } if lang == "rust" && text.contains("fn main"))), "{blocks:?}");
+    assert!(blocks.iter().any(|b| matches!(b, Block::Quote(_))), "{blocks:?}");
+    assert_eq!(super::rich::spoiler_count(full), 1);
+    assert_eq!(dissent_ui_model::markdown::markdown_plain(full).lines().next(), Some("Look at this:"), "previews and notifications drop the marks");
+    let _ = (a.shutdown().await, b.shutdown().await);
 }
 
 /// The rail's update tile (its `Ask::ViewUpdate`) opens the update dialog over the app, and Later puts the button
@@ -395,4 +430,53 @@ async fn the_invite_card_previews_on_click_and_joins_from_the_card() {
     assert!(b.communities().iter().any(|c| c.id == summary.id), "b is in the server");
     let _ = a.shutdown().await;
     let _ = b.shutdown().await;
+}
+
+/// Polls through the area, as a user makes them: Create a Poll from the dialog, a pick and Vote on the other side,
+/// the count on both, then the author's End Poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "networked: run with scripts/fwtest.sh"]
+async fn chat_poll_is_created_voted_on_and_ended_between_two_engines() {
+    use super::poll::PollMsg;
+    let (a, mut a_rx, _da) = testing::engine("chat-poll-a").await;
+    let (b, mut b_rx, _db) = testing::engine("chat-poll-b").await;
+    let (target, _) = server(&a, &b).await;
+    let (mut sa, mut sb) = (State::default(), State::default());
+    open(&mut sa, &a, &target).await;
+    open(&mut sb, &b, &target).await;
+
+    act(&mut sa, &a, Msg::Poll(PollMsg::Open)).await;
+    for m in [
+        PollMsg::Question("Lunch?".into()),
+        PollMsg::Answer(0, "Pizza".into()),
+        PollMsg::Answer(1, "Sushi".into()),
+        PollMsg::AddAnswer,
+        PollMsg::Answer(2, "Tacos".into()),
+        PollMsg::Duration(dissent_ui_model::polls::Duration::OneHour),
+    ] {
+        act(&mut sa, &a, Msg::Poll(m)).await;
+    }
+    assert!(sa.poll_form().is_some_and(|f| f.can_post()));
+    act(&mut sa, &a, Msg::Poll(PollMsg::Post)).await;
+    assert!(sa.poll_form().is_none(), "the dialog closes once posted");
+
+    let poll_of = |s: &State| shown(s, "Lunch?").and_then(|m| m.poll.clone().map(|p| (m.id.clone(), p)));
+    until(&mut sb, &b, &mut b_rx, "b receives the poll", |s| poll_of(s).is_some()).await;
+    let (id, p) = poll_of(&sb).expect("poll");
+    assert_eq!((p.answers.len(), p.multi, p.voters), (3, false, 0));
+
+    // b picks Sushi, then changes to Tacos before voting: a single-answer poll keeps the newest pick.
+    act(&mut sb, &b, Msg::Poll(PollMsg::Pick(id.clone(), 1))).await;
+    act(&mut sb, &b, Msg::Poll(PollMsg::Pick(id.clone(), 2))).await;
+    act(&mut sb, &b, Msg::Poll(PollMsg::Vote(id.clone()))).await;
+    until(&mut sb, &b, &mut b_rx, "b sees its vote", |s| poll_of(s).is_some_and(|(_, p)| p.answers[2].mine && p.voters == 1)).await;
+    until(&mut sa, &a, &mut a_rx, "a counts b's vote", |s| {
+        poll_of(s).is_some_and(|(_, p)| p.answers.iter().map(|x| x.votes).collect::<Vec<_>>() == [0, 0, 1])
+    })
+    .await;
+
+    act(&mut sa, &a, Msg::Poll(PollMsg::End(id.clone()))).await;
+    until(&mut sb, &b, &mut b_rx, "b sees the poll closed", |s| poll_of(s).is_some_and(|(_, p)| p.ended_ms.is_some())).await;
+    a.shutdown().await.expect("shutdown");
+    b.shutdown().await.expect("shutdown");
 }

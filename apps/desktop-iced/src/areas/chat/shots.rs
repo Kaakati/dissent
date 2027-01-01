@@ -17,12 +17,12 @@ use crate::ui::Kit;
 
 const W: f32 = 978.0;
 const H: f32 = 870.0;
-const ME: &str = "sami0000000000000000000000000000000000000000000000000";
-const MAYA: &str = "maya0000000000000000000000000000000000000000000000000";
-const JONAS: &str = "jonas000000000000000000000000000000000000000000000000";
-const OMAR: &str = "omar0000000000000000000000000000000000000000000000000";
+pub(super) const ME: &str = "sami0000000000000000000000000000000000000000000000000";
+pub(super) const MAYA: &str = "maya0000000000000000000000000000000000000000000000000";
+pub(super) const JONAS: &str = "jonas000000000000000000000000000000000000000000000000";
+pub(super) const OMAR: &str = "omar0000000000000000000000000000000000000000000000000";
 
-fn out(name: &str) -> PathBuf {
+pub(super) fn out(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots/chat");
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(format!("{name}.png"))
@@ -33,12 +33,12 @@ fn handle() -> iced::task::Handle {
 }
 
 /// Today at `h:m` local time, in ms.
-fn today(h: u32, m: u32) -> u64 {
+pub(super) fn today(h: u32, m: u32) -> u64 {
     let at = chrono::Local::now().date_naive().and_hms_opt(h, m, 0).expect("a time");
     at.and_local_timezone(chrono::Local).earliest().expect("a local time").timestamp_millis() as u64
 }
 
-fn msg(id: &str, author: &str, name: &str, ms: u64, text: &str) -> Item {
+pub(super) fn msg(id: &str, author: &str, name: &str, ms: u64, text: &str) -> Item {
     let mut m = Item::sending(0, author, text.into(), ms, None);
     m.id = id.into();
     m.author_name = name.into();
@@ -86,7 +86,7 @@ fn place(target: &Target, title: &str) -> PlaceInfo {
     p
 }
 
-fn state(target: Target, title: &str, items: Vec<Item>, history_start: bool) -> State {
+pub(super) fn state(target: Target, title: &str, items: Vec<Item>, history_start: bool) -> State {
     let mut s = State { open: Some(target.clone()), ..State::default() };
     let tl = s.timelines.touch(target.clone(), Timeline::default);
     let g = tl.newest.begin(handle());
@@ -119,11 +119,11 @@ pub(super) fn avatar_cache() -> crate::ui::ImageCache {
     cache
 }
 
-fn channel() -> Target {
+pub(super) fn channel() -> Target {
     Target::Channel { community: "c".into(), channel: "general".into() }
 }
 
-fn shot(s: &State, name: &str) {
+pub(super) fn shot(s: &State, name: &str) {
     shot_with(s, name)
 }
 
@@ -135,7 +135,7 @@ fn shot_with(s: &State, name: &str) {
 }
 
 /// The pane in `chrome` with the pictures in `images`, written to `target/ui-shots/chat/<name>.png`.
-fn shot_in(s: &State, name: &str, chrome: super::Chrome<'_>, images: &crate::ui::ImageCache) {
+pub(super) fn shot_in(s: &State, name: &str, chrome: super::Chrome<'_>, images: &crate::ui::ImageCache) {
     let kit = Kit::default();
     let chrome = super::Chrome { images: Some(images), ..chrome };
     let settings = iced_test::core::Settings {
@@ -160,6 +160,17 @@ fn shot_in(s: &State, name: &str, chrome: super::Chrome<'_>, images: &crate::ui:
 fn general() {
     let s = state(channel(), "general", vec![msg("a", MAYA, "Maya", today(9, 27), "Saturday walk along the ridge, anyone?")], true);
     shot(&s, "iced-general");
+}
+
+/// Every piece of Discord markdown, and fenced code in several languages, with and without a language word.
+#[test]
+#[ignore = "writes screenshots"]
+fn markdown() {
+    let a = msg("a", OMAR, "Omar", today(11, 0), "**Bold** *italic* __under__ ~~strike~~ ***both*** __*under italic*__ ||spoiler|| `code`\n# Heading one\n## Heading two\n### Heading three\n-# subtext\n> quote line one\n> quote line two\n>>> block quote\nstill quoted\n- item\n  - nested item\n* star item\n1. first\n2. second\n[masked link](https://example.com) and https://example.com/raw and \\*escaped\\*");
+    let b = msg("b", MAYA, "Maya", today(11, 1), "```rust\n// Reads a config file\nfn load(path: &str) -> Result<Config, Error> {\n    let text = std::fs::read_to_string(path)?;\n    let n: u32 = 42;\n    Ok(toml::from_str(&text)?)\n}\n```\n```python\ndef greet(name):\n    # say hello\n    return f\"Hello, {name}!\" if name else None\n```\n```json\n{\"name\": \"dissent\", \"version\": 1, \"ok\": true}\n```");
+    let c = msg("c", JONAS, "Jonas", today(11, 2), "```\nconst x = await fetch(\"/api\"); // no language word\nif (x.ok) { return 1; }\n```\n```ts\ninterface User { id: number; name?: string }\nexport const admin: User = { id: 1 };\n```\n```diff\n- old line\n+ new line\n```");
+    let s = state(channel(), "general", vec![a, b, c], true);
+    shot(&s, "iced-markdown");
 }
 
 /// `ref-rm.png`: a busy channel: reactions, a file, the "New messages" line, markdown, a reply and a queued send.

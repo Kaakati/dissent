@@ -31,6 +31,8 @@ mod history_support_tests;
 #[cfg(test)]
 mod file_size_tests;
 #[cfg(test)]
+mod poll_tests;
+#[cfg(test)]
 mod private_tests;
 #[cfg(test)]
 mod relay_host_tests;
@@ -45,7 +47,7 @@ pub(crate) mod testutil;
 pub mod wire;
 
 pub use control::{
-    carry_private, carry_sealed, is_member_sealable, is_member_sealed, is_sealable, member_parts, member_sealed_payload, open_private_text, private_aad,
+    carry_mls, carry_private, carry_sealed, is_member_sealable, is_member_sealed, is_sealable, member_parts, member_sealed_payload, open_private_text, private_aad,
     seal_private_text,
     open_event, open_event_keyed, open_member, seal, seal_member, verify_member_tag, EpochKey,
     EpochKeys, OpenError, SealKey, CARRIER_GENERATION, EXPORT_LABEL,

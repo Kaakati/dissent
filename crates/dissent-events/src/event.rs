@@ -77,6 +77,10 @@ pub enum SealedKind {
     /// A plain message whose text is sealed under the history key of its epoch, so a member who joins
     /// later can read it when the server's history setting allows. Appended, see `docs/design/05`.
     HistoryMessage,
+    /// A vote on the poll `target`. The chosen answers are in the sealed bytes, so only members see them. Only ever
+    /// written inside a carrier (`control::carry_mls`, or `carry_private` in a private channel), so an older client
+    /// shows it as locked. Appended, see `docs/design/22-polls.md`.
+    Vote { target: EventId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -431,7 +431,7 @@ pub(crate) fn content_key(se: &SignedEvent) -> Option<(EventId, Hlc)> {
     };
     match kind {
         SealedKind::Message | SealedKind::HistoryMessage | SealedKind::Reply { .. } => Some((se.event.id, hlc)),
-        SealedKind::React { .. } | SealedKind::Unreact { .. } => Some((se.event.id, hlc)),
+        SealedKind::React { .. } | SealedKind::Unreact { .. } | SealedKind::Vote { .. } => Some((se.event.id, hlc)),
         SealedKind::Edit { target } => Some((*target, hlc)),
     }
 }

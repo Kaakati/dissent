@@ -187,6 +187,7 @@ pub(crate) fn legacy_item(w: &World, sd: &SignedDm) -> DmItem {
         mentions_me: false,
         mentions: Vec::new(),
         notice: None,
+        poll: None,
     }
 }
 

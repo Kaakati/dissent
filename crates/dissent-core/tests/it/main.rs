@@ -47,6 +47,7 @@ mod profile_banners;
 mod profile_themes;
 mod previews;
 mod picture_paths;
+mod polls;
 mod reactions;
 mod recovery_flow;
 mod seeder_serves;

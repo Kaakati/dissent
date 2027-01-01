@@ -299,15 +299,16 @@ impl Community {
             .values()
             .filter_map(|se| match &se.event.body.payload {
                 Payload::Sealed { .. } | Payload::PrivateSealed { .. } => Some(se.clone()),
-                // A private-channel message is stored as a carrier. Open it, so the unseal pass sees its
-                // generation and clear kind. The event keeps its id, which keys its text.
+                // A private-channel message, or a public one of a newer kind (a poll vote), is stored as a carrier.
+                // Open it, so the unseal pass sees its epoch or generation and clear kind. The event keeps its id,
+                // which keys its text.
                 Payload::SealedControl {
                     generation: dissent_events::CARRIER_GENERATION,
                     ..
                 } => self
                     .open(&se.event)
                     .ok()
-                    .filter(|ev| matches!(ev.body.payload, Payload::PrivateSealed { .. }))
+                    .filter(|ev| matches!(ev.body.payload, Payload::PrivateSealed { .. } | Payload::Sealed { .. }))
                     .map(|ev| SignedEvent {
                         event: ev.into_owned(),
                         cert: se.cert.clone(),

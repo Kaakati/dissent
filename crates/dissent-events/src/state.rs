@@ -841,7 +841,8 @@ impl CommunityState {
                     SealedKind::Message => {}
                     SealedKind::Reply { target }
                     | SealedKind::React { target }
-                    | SealedKind::Unreact { target } => {
+                    | SealedKind::Unreact { target }
+                    | SealedKind::Vote { target } => {
                         self.live_message(chan, target)?;
                     }
                     SealedKind::Edit { target } => {
@@ -873,7 +874,7 @@ impl CommunityState {
                         return Err(Rejection::NotAuthorOfTarget);
                     }
                 }
-                SealedKind::React { target } | SealedKind::Unreact { target } => {
+                SealedKind::React { target } | SealedKind::Unreact { target } | SealedKind::Vote { target } => {
                     self.live_message(chan, target)?;
                 }
             },
@@ -1373,7 +1374,8 @@ impl CommunityState {
                     }
                 }
                 // Reactions are aggregated by members, from the sealed emoji. Nothing is stored here.
-                SealedKind::React { .. } | SealedKind::Unreact { .. } => {}
+                // Votes are tallied by members too, from the sealed choices.
+                SealedKind::React { .. } | SealedKind::Unreact { .. } | SealedKind::Vote { .. } => {}
             },
             Payload::Message { text } => {
                 self.messages.entry(chan).or_default().push(MessageView {

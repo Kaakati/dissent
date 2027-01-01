@@ -250,6 +250,8 @@ impl Composer {
 #[derive(Clone, Debug)]
 pub enum Key2 {
     Send,
+    /// Enter: sends, or inside an unclosed ``` block adds a line, as Discord does.
+    Enter,
     Wrap(&'static str),
     MentionMove(isize),
     MentionPick,
@@ -287,7 +289,7 @@ pub fn bindings<M: Clone + 'static>(
             Key::Named(key::Named::ArrowUp) if list_open => Some(Binding::Custom(to(Key2::MentionMove(-1)))),
             Key::Named(key::Named::ArrowDown) if list_open => Some(Binding::Custom(to(Key2::MentionMove(1)))),
             Key::Named(key::Named::Enter) if m.shift() => Some(Binding::Enter),
-            Key::Named(key::Named::Enter) => Some(Binding::Custom(to(Key2::Send))),
+            Key::Named(key::Named::Enter) => Some(Binding::Custom(to(Key2::Enter))),
             Key::Named(key::Named::Escape) if escape_used => Some(Binding::Custom(to(Key2::Escape))),
             _ => Binding::from_key_press(press),
         }

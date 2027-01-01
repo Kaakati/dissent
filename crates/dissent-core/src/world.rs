@@ -545,6 +545,7 @@ impl World {
         let start = msgs.len().saturating_sub(limit);
         let by_id: BTreeMap<EventId, &MessageView> = msgs.iter().map(|m| (m.id, m)).collect();
         let reaction_ops = reaction_index(c);
+        let vote_ops = vote_index(c);
         msgs[start..]
             .iter()
             .map(|m| {
@@ -578,6 +579,10 @@ impl World {
                         .reply_to
                         .and_then(|target| self.reply_preview(c, &by_id, target)),
                     reactions: self.reaction_views(&reaction_ops.get(&m.id).cloned().unwrap_or_default()),
+                    poll: crate::attachments::poll_of(&text).filter(|_| !m.deleted).map(|spec| {
+                        let ops = vote_ops.get(&m.id).map_or(&[][..], Vec::as_slice);
+                        crate::polls::poll_view(&self.me, &spec, ops, |r| self.display_name(r))
+                    }),
                 }
             })
             .collect()
@@ -770,6 +775,31 @@ pub(crate) fn reaction_index(c: &Community) -> BTreeMap<EventId, Vec<ReactionOp>
         out.entry(target)
             .or_default()
             .push((se.event.body.hlc, se.event.body.author, react, emoji.clone()));
+    }
+    out
+}
+
+/// Every poll vote in a community that this device can read, by the poll it targets. Non-members hold no choices for
+/// these, so they are left out. `polls::tally` decides which count.
+pub(crate) fn vote_index(c: &Community) -> BTreeMap<EventId, Vec<crate::polls::VoteOp>> {
+    let mut out: BTreeMap<EventId, Vec<crate::polls::VoteOp>> = BTreeMap::new();
+    for se in c.sealed_in_order() {
+        let (dissent_events::Payload::Sealed { kind, .. } | dissent_events::Payload::PrivateSealed { kind, .. }) =
+            &se.event.body.payload
+        else {
+            continue;
+        };
+        let dissent_events::SealedKind::Vote { target } = kind else {
+            continue;
+        };
+        let Some(choices) = c.content.get(&se.event.id).and_then(|(_, text)| crate::polls::vote_choices(text)) else {
+            continue;
+        };
+        out.entry(*target).or_default().push(crate::polls::VoteOp {
+            hlc: se.event.body.hlc,
+            who: se.event.body.author,
+            choices,
+        });
     }
     out
 }

@@ -87,7 +87,8 @@ Everything listed here is in the app today. There is no paid tier.
 
 ### Messages
 
-- Markdown formatting, code blocks with syntax highlighting, spoilers, mentions (including `@everyone` for owners and admins), replies, reactions, edits, pins, forwarding and message links.
+- Markdown formatting (Discord's syntax), code blocks with syntax highlighting (the language is guessed when the block names none), Enter inside an open ``` block adds a line instead of sending, spoilers, mentions (including `@everyone` for owners and admins), replies, reactions, edits, pins, forwarding and message links.
+- Polls in channels, DMs and groups, as on Discord: the composer's **+** menu has Create Poll (a question, up to 10 answers, a duration from 1 hour to 2 weeks, one or several answers). Votes are sealed like messages; each person's latest vote counts, you can change or remove it while the poll is open, and its author can end it early.
 - Link previews fetched by the sender, so readers never contact the website.
 - External links open in your default browser only after a confirmation that shows the full address, with its host in bold and a stronger warning when a link's text names another site. Only `http`, `https` and `mailto` links are opened.
 - Saved messages, reminders, full scroll-back history and per-server notification levels.

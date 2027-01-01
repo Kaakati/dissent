@@ -4,7 +4,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use dissent_core::{AttachmentView, DmItem, MentionView, MessageItem, ReactionView, ReplyPreview};
+use dissent_core::{AttachmentView, DmItem, MentionView, MessageItem, PollView, ReactionView, ReplyPreview};
 use dissent_ui_model::history::HasId;
 
 /// A message this device is sending: shown at once, under the conversation, until the engine lists it.
@@ -57,6 +57,8 @@ pub struct Item {
     /// A line this device wrote itself (a missed call), shown as a quiet notice.
     pub notice: Option<String>,
     pub local: Option<Local>,
+    /// The poll this message asks, with its votes so far. Its question is also `text`.
+    pub poll: Option<PollView>,
 }
 
 impl Item {
@@ -97,6 +99,7 @@ impl From<MessageItem> for Item {
             retryable: false,
             notice: None,
             local: None,
+            poll: m.poll,
         }
     }
 }
@@ -126,6 +129,7 @@ impl From<DmItem> for Item {
             notice: m.notice,
             delivery: m.delivery,
             local: None,
+            poll: m.poll,
         }
     }
 }
@@ -165,6 +169,7 @@ impl Item {
             retryable: false,
             notice: None,
             local: Some(Local::Sending { local }),
+            poll: None,
         }
     }
 
@@ -196,6 +201,7 @@ impl Item {
         for m in &self.mentions {
             (&m.id, &m.display_name).hash(&mut h);
         }
+        self.poll.hash(&mut h);
         h.finish()
     }
 }

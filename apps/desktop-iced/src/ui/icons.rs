@@ -42,6 +42,8 @@ pub enum Icon {
     Bot,
     /// `camera`
     Camera,
+    /// `chart-bar`
+    ChartBar,
     /// `check` (also imported as `CheckIcon`)
     Check,
     /// `chevron-down`
@@ -229,7 +231,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 108] = [
+    pub const ALL: [Icon; 109] = [
         Icon::AlarmClock,
         Icon::ArrowDown,
         Icon::ArrowLeft,
@@ -246,6 +248,7 @@ impl Icon {
         Icon::BookmarkX,
         Icon::Bot,
         Icon::Camera,
+        Icon::ChartBar,
         Icon::Check,
         Icon::ChevronDown,
         Icon::ChevronRight,
@@ -359,6 +362,7 @@ impl Icon {
             Icon::BookmarkX => include_bytes!("../../assets/icons/bookmark-x.svg"),
             Icon::Bot => include_bytes!("../../assets/icons/bot.svg"),
             Icon::Camera => include_bytes!("../../assets/icons/camera.svg"),
+            Icon::ChartBar => include_bytes!("../../assets/icons/chart-bar.svg"),
             Icon::Check => include_bytes!("../../assets/icons/check.svg"),
             Icon::ChevronDown => include_bytes!("../../assets/icons/chevron-down.svg"),
             Icon::ChevronRight => include_bytes!("../../assets/icons/chevron-right.svg"),

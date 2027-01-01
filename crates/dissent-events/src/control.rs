@@ -40,6 +40,45 @@ const CARRIED_PRIVATE: u8 = 3;
 /// cannot read a private channel's name or readers. See `carry_sealed`.
 const CARRIED_SEALED: u8 = 4;
 
+/// Carrier kind of a public-channel message of a kind added after the carrier rule, such as a poll vote. The body is
+/// a postcard `MlsBody`, which opens to `Payload::Sealed`: the kind is clear and the text is sealed under the MLS epoch,
+/// as for any other public-channel message. Replay opens no key for it. See `carry_mls`.
+const CARRIED_MLS: u8 = 5;
+
+/// A public-channel message's clear kind and epoch, and its MLS-sealed text.
+#[derive(Serialize, Deserialize)]
+struct MlsBody {
+    kind: SealedKind,
+    epoch: u64,
+    ciphertext: Vec<u8>,
+}
+
+/// Wraps a public-channel message in the carrier, so an older client that does not know `kind` shows it as locked
+/// rather than failing the batch it is in. The caller seals `ciphertext` under the MLS epoch `epoch`, as for
+/// `Payload::Sealed`. The result goes in the body before it is signed.
+pub fn carry_mls(kind: SealedKind, epoch: u64, ciphertext: Vec<u8>) -> Result<Payload> {
+    let body = postcard::to_allocvec(&MlsBody { kind, epoch, ciphertext }).map_err(|e| Error::Encoding(e.to_string()))?;
+    let carried = postcard::to_allocvec(&Carried { kind: CARRIED_MLS, body }).map_err(|e| Error::Encoding(e.to_string()))?;
+    Ok(Payload::SealedControl {
+        generation: CARRIER_GENERATION,
+        ciphertext: carried,
+    })
+}
+
+/// Opens a carried public-channel message to the `Payload::Sealed` replay checks. No key is needed.
+fn open_mls(ciphertext: &[u8]) -> std::result::Result<Payload, OpenError> {
+    let carried = carried(ciphertext).ok_or(OpenError::Forged)?;
+    if carried.kind != CARRIED_MLS {
+        return Err(OpenError::Forged);
+    }
+    let body: MlsBody = postcard::from_bytes(&carried.body).map_err(|_| OpenError::Forged)?;
+    Ok(Payload::Sealed {
+        epoch: body.epoch,
+        kind: body.kind,
+        ciphertext: body.ciphertext,
+    })
+}
+
 /// Wraps a community-secret seal of a private channel's access event, or of a channel order, in the carrier, so an
 /// older client shows it as locked rather than failing the batch it is in. `sealed` must be a payload from `seal`.
 pub fn carry_sealed(sealed: &Payload) -> Result<Payload> {
@@ -577,6 +616,7 @@ pub fn open_event_keyed<'a>(
         } => match carried(ciphertext) {
             Some(Carried { kind, .. }) if kind == CARRIED_MEMBER => open_member(epochs, &ev.body)?,
             Some(Carried { kind, .. }) if kind == CARRIED_PRIVATE => open_private(ciphertext)?,
+            Some(Carried { kind, .. }) if kind == CARRIED_MLS => open_mls(ciphertext)?,
             Some(Carried { kind, .. }) if kind == CARRIED_SEALED => open_sealed_carried(&ev.body, ciphertext, ring)?,
             // A kind this build does not know is refused as forged, not locked, so it does not look
             // like a key that is missing.

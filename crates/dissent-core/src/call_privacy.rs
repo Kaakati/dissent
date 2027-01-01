@@ -221,6 +221,7 @@ fn note_item(n: &CallNote, notice: String) -> DmItem {
         mentions_me: false,
         mentions: Vec::new(),
         notice: Some(notice),
+        poll: None,
     }
 }
 

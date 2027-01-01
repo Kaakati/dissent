@@ -266,6 +266,51 @@ pub struct MessageItem {
     pub mentions: Vec<MentionView>,
     /// True when the message's `@everyone` counts: the author could mention everyone when it was accepted.
     pub mentions_everyone: bool,
+    /// The poll this message asks, with its votes so far. `None` for any other message. See `polls.rs`.
+    pub poll: Option<PollView>,
+}
+
+/// A poll as this device tallies it. The question is also the message's `text`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct PollView {
+    pub question: String,
+    pub answers: Vec<PollAnswerView>,
+    /// True when a voter may choose more than one answer.
+    pub multi: bool,
+    /// When voting closes, in ms since the Unix epoch.
+    pub ends_ms: u64,
+    /// When the author ended the poll early. Voting closed then.
+    pub ended_ms: Option<u64>,
+    /// How many people have a vote in, whatever they chose.
+    pub voters: usize,
+}
+
+impl PollView {
+    /// When voting closes: the end the author set, or the earlier time they ended it.
+    pub fn closes_ms(&self) -> u64 {
+        self.ended_ms.map_or(self.ends_ms, |ended| ended.min(self.ends_ms))
+    }
+
+    /// True once voting has closed at `now_ms`.
+    pub fn closed(&self, now_ms: u64) -> bool {
+        now_ms >= self.closes_ms()
+    }
+
+    /// True when this user has a vote in.
+    pub fn voted(&self) -> bool {
+        self.answers.iter().any(|a| a.mine)
+    }
+}
+
+/// One answer of a poll, with its votes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct PollAnswerView {
+    pub text: String,
+    pub votes: usize,
+    /// True when this user chose it.
+    pub mine: bool,
+    /// Display names of up to `polls::VOTER_NAMES` people who chose it, for a tooltip.
+    pub names: Vec<String>,
 }
 
 /// A person a message mentions, for the mention pill.
@@ -439,6 +484,8 @@ pub struct DmItem {
     /// Set on an entry this device wrote itself, not a message: a call the call setting turned away
     /// ("Missed call from X: not in your friends"). Shown as a quiet line. See `call_privacy`.
     pub notice: Option<String>,
+    /// The poll this message asks, with its votes so far. See `polls.rs`.
+    pub poll: Option<PollView>,
 }
 
 /// Change notifications. Serialised as `{"kind": "...", ...}`.

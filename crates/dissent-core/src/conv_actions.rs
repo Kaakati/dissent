@@ -7,7 +7,8 @@
 //!
 //! - an edit or a delete counts only when its author wrote the target message;
 //! - a reaction is kept per person and emoji, and the latest action from each person wins;
-//! - a delete also clears the target's text from the message log, on every device that gets it.
+//! - a delete also clears the target's text from the message log, on every device that gets it;
+//! - a poll vote is kept per person, and tallied when the poll is read (see `polls.rs`).
 //!
 //! Actions apply in HLC order and are stored once per id, so a repeated or late action changes nothing.
 
@@ -60,6 +61,8 @@ pub(crate) struct Overlay {
     replies: HashMap<[u8; 32], [u8; 32]>,
     /// Per message, each emoji in the order it first got a reaction, with the people who use it.
     reactions: HashMap<[u8; 32], Vec<(String, BTreeSet<RootId>)>>,
+    /// Per poll message, every vote on it. `polls::tally` decides which count.
+    votes: HashMap<[u8; 32], Vec<crate::polls::VoteOp>>,
 }
 
 /// The messages that a conversation's stored actions delete.
@@ -88,10 +91,24 @@ impl Overlay {
                 Action::React { target, emoji, on } if authors.contains_key(target) => {
                     ov.react(*target, emoji, act.from, *on);
                 }
+                Action::Vote { target, choices } if authors.contains_key(target) => {
+                    ov.votes.entry(*target).or_default().push(crate::polls::VoteOp {
+                        hlc: act.hlc,
+                        who: act.from,
+                        choices: choices.clone(),
+                    });
+                }
                 _ => {}
             }
         }
         ov
+    }
+
+    /// The poll message `id` asks in `text`, tallied from its votes.
+    fn poll_view(&self, w: &World, id: [u8; 32], text: &str) -> Option<crate::views::PollView> {
+        let spec = crate::attachments::poll_of(text)?;
+        let ops = self.votes.get(&id).map_or(&[][..], Vec::as_slice);
+        Some(crate::polls::poll_view(&w.me, &spec, ops, |r| w.display_name(r)))
     }
 
     fn react(&mut self, target: [u8; 32], emoji: &str, who: RootId, on: bool) {
@@ -130,6 +147,7 @@ fn target_of(action: &Action) -> Option<[u8; 32]> {
     match action {
         Action::Reply { target, .. }
         | Action::React { target, .. }
+        | Action::Vote { target, .. }
         | Action::Edit { target, .. }
         | Action::Delete { target } => Some(*target),
         Action::Text(_) | Action::Rename(_) | Action::Leave => None,
@@ -238,7 +256,21 @@ impl Engine {
             edited: ov.edits.contains_key(&m.id),
             deleted,
             notice: None,
+            poll: if deleted { None } else { ov.poll_view(w, m.id, text) },
         }
+    }
+
+    /// The poll `target` in `conv`, as its latest text asks it. Refused when it is not a poll or was deleted.
+    pub(crate) fn conv_poll(&self, conv: ConvId, target: [u8; 32]) -> Result<crate::polls::PollSpec> {
+        self.live_message_author(conv, target)?;
+        let w = self.read();
+        let msgs = w.conv_msgs.get(&conv).map_or(&[][..], Vec::as_slice);
+        let acts = w.conv_acts.get(&conv).map_or(&[][..], Vec::as_slice);
+        let ov = Overlay::build(acts, msgs);
+        msgs.iter()
+            .find(|m| m.id == target)
+            .and_then(|m| crate::attachments::poll_of(ov.edits.get(&m.id).map_or(m.text.as_str(), String::as_str)))
+            .ok_or_else(|| CoreError::NotFound(format!("poll {}", id_text(&target))))
     }
 
     /// Sends `action` into `conv` and applies it here. Returns the action's message id.
@@ -476,7 +508,7 @@ impl Engine {
     }
 
     /// Fails unless the conversation has its group, which reactions, edits and deletes need.
-    fn require_ready(&self, conv: ConvId) -> Result<()> {
+    pub(crate) fn require_ready(&self, conv: ConvId) -> Result<()> {
         if !self.active_meta(&conv)?.ready {
             return Err(CoreError::Invalid("this conversation is still being set up".into()));
         }
@@ -499,7 +531,7 @@ impl Engine {
     }
 
     /// Checks that `target` is our own message and not deleted yet.
-    fn own_live_message(&self, conv: ConvId, target: [u8; 32]) -> Result<()> {
+    pub(crate) fn own_live_message(&self, conv: ConvId, target: [u8; 32]) -> Result<()> {
         if self.live_message_author(conv, target)? != self.inner.me {
             return Err(CoreError::Invalid("only the author may edit or delete this message".into()));
         }

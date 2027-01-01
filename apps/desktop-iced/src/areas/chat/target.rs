@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use dissent_core::{ChannelId, CommunityId, ConvId, Engine, EventId, Mentions, OutgoingFile, RootId, TypingTarget};
+use dissent_core::{ChannelId, CommunityId, ConvId, Engine, EventId, Mentions, OutgoingFile, PollDraft, RootId, TypingTarget};
 use dissent_ui_model::links::MessagePlace;
 use dissent_ui_model::unread;
 
@@ -174,6 +174,42 @@ impl Target {
             }
             Self::Dm { peer } => engine.dm_react(parse(peer)?, &id, emoji, on).await.map_err(err),
             Self::Group { id: g } => engine.conv_react(parse(g)?, &id, emoji, on).await.map_err(err),
+        }
+    }
+
+    /// Asks a poll here. Returns the poll message's id.
+    pub async fn send_poll(&self, engine: Engine, draft: PollDraft) -> Result<String, String> {
+        match self {
+            Self::Channel { community, channel } => {
+                let (c, ch) = ids(community, channel)?;
+                engine.send_poll(c, ch, draft).await.map(|m| m.id).map_err(err)
+            }
+            Self::Dm { peer } => engine.dm_send_poll(parse(peer)?, draft).await.map(|m| m.id).map_err(err),
+            Self::Group { id } => engine.conv_send_poll(parse(id)?, draft).await.map(|m| m.id).map_err(err),
+        }
+    }
+
+    /// Votes on the poll `id` with the answers at `choices`. None withdraws the vote.
+    pub async fn vote_poll(&self, engine: Engine, id: String, choices: Vec<u8>) -> Result<(), String> {
+        match self {
+            Self::Channel { community, channel } => {
+                let (c, ch) = ids(community, channel)?;
+                engine.vote_poll(c, ch, parse(&id)?, choices).await.map_err(err)
+            }
+            Self::Dm { peer } => engine.dm_vote_poll(parse(peer)?, &id, choices).await.map_err(err),
+            Self::Group { id: g } => engine.conv_vote_poll(parse(g)?, &id, choices).await.map_err(err),
+        }
+    }
+
+    /// Ends our own poll `id` now.
+    pub async fn end_poll(&self, engine: Engine, id: String) -> Result<(), String> {
+        match self {
+            Self::Channel { community, channel } => {
+                let (c, ch) = ids(community, channel)?;
+                engine.end_poll(c, ch, parse(&id)?).await.map_err(err)
+            }
+            Self::Dm { peer } => engine.dm_end_poll(parse(peer)?, &id).await.map_err(err),
+            Self::Group { id: g } => engine.conv_end_poll(parse(g)?, &id).await.map_err(err),
         }
     }
 
