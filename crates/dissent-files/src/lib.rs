@@ -28,7 +28,7 @@ pub use inplace::{FilesProtocol, Linked, ServedHook};
 pub use iroh_blobs::provider::events::EventSender;
 pub use name::{sanitize_mime, sanitize_name, MAX_NAME_LEN};
 pub use received::{danger_of_content, danger_of_name, danger_of_path, mark_received, Danger};
-pub use swarm::{SwarmFetch, MAX_PARALLEL};
+pub use swarm::{SwarmFetch, MAX_LANES, MAX_PARALLEL};
 pub use tally::{pieces_of, SourceCount, PIECE_BYTES};
 pub use thumbnail::{
     is_preview_image, is_thumbnail, make_preview_image, make_thumbnail, make_thumbnail_rgb, Thumbnail, PREVIEW_IMAGE_MAX_BYTES,

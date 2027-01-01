@@ -309,13 +309,17 @@ Not events, and not gossip: each device asks (built in phase 3, `tracker::swarm`
   holders first (freshest answer first), then partial holders, then the listers' devices. A provider that fails a
   slice (bad chunk, stall, or no copy) puts it back for another; after two failures it is dropped. Rarest-first
   ordering of slices is not built: slices go in file order.
-- **One request per provider at a time, sized to its speed**: each request costs a round trip with nothing moving, so
-  a provider's next request asks for as many neighbouring slices as its last request's rate moves in about 1 s, up to
+- **Requests sized to the provider's speed**: each request costs a round trip with nothing moving, so a provider's next
+  request asks for as many neighbouring slices as its last request's rate moves in about 1 s, up to
   16 (64 MiB), and never more than its share of what is left. A provider that runs out of slices waits while others
   still have requests running, so a slice one of them gives back is taken up by whoever is free; before, it stopped, and
   the last slices could be left to the one provider that kept failing them.
 - **Windows stay at the QUIC defaults** (1.25 MB per stream): one stream moves at most one window per round trip, about
-  8 MB/s per request over a relay's 150 ms. A larger stream window is not safe with noq: its reassembler closes the
+  8 MB/s per request over a relay's 150 ms. So once a provider has sent its first slice, up to 3 requests run to it at
+  once on its one connection (3 with one or two providers, 2 with three or four, 1 from five on, so the download stays
+  near 8 requests in all). The extra requests count for their share of the slices from the start. An extra request
+  that finds the provider's upload slots full gives its slices back and stops: it only uses slots that would stand
+  idle, and the sharer's slots already hold a downloader to half of them while others wait. A larger stream window is not safe with noq: its reassembler closes the
   connection ("too many gaps in stream buffer") once a stream holds more than 1024 out-of-order fragments, which a lossy
   path reaches with several MB in flight.
 - Receipt: on completion the downloader publishes `FileReceipt` with the bytes each provider's root delivered.

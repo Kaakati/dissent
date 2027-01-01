@@ -1664,6 +1664,53 @@ async fn a_swarm_download_takes_slices_from_every_provider_and_skips_one_without
     assert!(none.map(|m| m.is_empty()).unwrap_or(true));
 }
 
+/// A provider that counts the GET requests it serves at the same time, and the most at once.
+async fn serve_counting_overlap(files: &Files) -> (Endpoint, Router, Arc<AtomicU64>) {
+    let endpoint = loopback_endpoint().await;
+    let most = Arc::new(AtomicU64::new(0));
+    let now = Arc::new(AtomicU64::new(0));
+    let mask = EventMask { get: RequestMode::NotifyLog, ..EventMask::DEFAULT };
+    let (events, mut messages) = EventSender::channel(64, mask);
+    let most_seen = Arc::clone(&most);
+    tokio::spawn(async move {
+        while let Some(message) = messages.recv().await {
+            if let ProviderMessage::GetRequestReceivedNotify(request) = message {
+                let running = now.fetch_add(1, Ordering::SeqCst) + 1;
+                most_seen.fetch_max(running, Ordering::SeqCst);
+                let now = Arc::clone(&now);
+                let mut updates = request.rx;
+                tokio::spawn(async move {
+                    while let Ok(Some(_)) = updates.recv().await {}
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        }
+    });
+    let router = Router::builder(endpoint.clone()).accept(ALPN, BlobsProtocol::new(files.store(), Some(events))).spawn();
+    (endpoint, router, most)
+}
+
+#[tokio::test]
+async fn a_lone_provider_is_asked_for_several_slices_at_once() {
+    // Over a relay one request runs at a few MB/s whatever the link, so a lone provider gets more than one request at
+    // a time. The cap slows the download so the requests overlap on loopback.
+    let alice = Peer::new().await;
+    let bob = Peer::new().await;
+    let plain = sample(40 * MIB);
+    let fref = alice.files.add(Input::Bytes { name: "lanes.bin".into(), mime: "application/octet-stream".into(), data: plain.clone() }).await.unwrap();
+    let (endpoint, _router, most) = serve_counting_overlap(&alice.files).await;
+    bob.files.set_download_cap(Some(40 * MIB as u64));
+    let done = bob
+        .files
+        .fetch_swarm(&bob.endpoint, &[endpoint.addr()], &fref, &bob.downloads(), |_, _| {}, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&done.path).unwrap(), plain);
+    assert!(done.failed.is_empty());
+    let most = most.load(Ordering::SeqCst);
+    assert!((2..=dissent_files::MAX_LANES as u64).contains(&most), "{most} requests ran at once");
+}
+
 #[tokio::test]
 async fn a_linked_file_is_served_from_disk_without_a_copy() {
     let alice = Peer::new().await;

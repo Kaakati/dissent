@@ -7,6 +7,12 @@
 //! fast provider asks for several slices in one request, enough for about [`REQUEST_TARGET`] at the rate its last
 //! request ran. A provider that runs out of slices waits while others still have slices in flight, so a slice one of
 //! them gives back is taken up again by whoever is free.
+//!
+//! One request over a relay runs at what its window allows per round trip, a few MB/s however fast both ends are. So a
+//! provider that has sent its first slice is asked for up to [`MAX_LANES`] requests at once, on the same connection,
+//! while few providers share the download. An extra request that finds the provider's upload slots full stops there:
+//! the extra requests only use slots that would stand idle, and the sharer's slots already keep one downloader to its
+//! share while others wait.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -39,6 +45,14 @@ const BUSY_LONGEST: std::time::Duration = std::time::Duration::from_secs(4);
 const REQUEST_TARGET: std::time::Duration = std::time::Duration::from_secs(1);
 /// Most slices in one request: 64 MiB.
 const MAX_BATCH: usize = 16;
+/// Most requests running at once to one provider.
+pub const MAX_LANES: usize = 3;
+
+/// How many requests each provider may have running at once when `providers` share a download: up to [`MAX_LANES`],
+/// keeping the requests of the whole download near [`MAX_PARALLEL`].
+fn lanes_for(providers: usize) -> usize {
+    (MAX_PARALLEL / providers.clamp(1, MAX_PARALLEL)).clamp(1, MAX_LANES)
+}
 
 /// A shared download cap: bytes per second for every swarm download together, or none.
 #[derive(Default)]
@@ -164,9 +178,10 @@ impl Files {
             }
             start = end;
         }
-        let workers = from.len().min(MAX_PARALLEL);
+        let lanes = lanes_for(from.len().min(MAX_PARALLEL));
+        // Every lane counts for a share of the slices from the start, so the first lane leaves some for the others.
         let queue = Arc::new(Queue {
-            state: Mutex::new(QueueState { slices, in_flight: 0, workers }),
+            state: Mutex::new(QueueState { slices, in_flight: 0, workers: from.len().min(MAX_PARALLEL) * lanes }),
             changed: tokio::sync::Notify::new(),
         });
         let (tx, mut rx) = mpsc::channel::<Event>(256);
@@ -181,6 +196,7 @@ impl Files {
                 addr: addr.clone(),
                 hash,
                 provider,
+                lanes,
                 queue: queue.clone(),
                 tx: tx.clone(),
             };
@@ -323,7 +339,7 @@ struct QueueState {
     slices: VecDeque<ChunkRanges>,
     /// Requests running now. Their slices may come back.
     in_flight: usize,
-    /// Workers still running.
+    /// Lanes still running, the extra lanes waiting for their provider's first slice included.
     workers: usize,
 }
 
@@ -365,7 +381,7 @@ impl Queue {
         self.changed.notify_waiters();
     }
 
-    /// A worker stopped.
+    /// A lane stopped.
     fn leave(&self) {
         let mut q = self.lock();
         q.workers = q.workers.saturating_sub(1);
@@ -390,8 +406,23 @@ struct Worker {
     addr: EndpointAddr,
     hash: Hash,
     provider: usize,
+    /// Requests this provider may have running at once.
+    lanes: usize,
     queue: Arc<Queue>,
     tx: mpsc::Sender<Event>,
+}
+
+/// What the lanes of one provider share.
+struct Lanes {
+    failures: std::sync::atomic::AtomicU32,
+    /// Told once the provider has sent a slice, so the extra lanes start.
+    served: tokio::sync::watch::Sender<bool>,
+}
+
+impl Lanes {
+    fn failed_out(&self) -> bool {
+        self.failures.load(std::sync::atomic::Ordering::Relaxed) >= MAX_FAILURES
+    }
 }
 
 impl Worker {
@@ -407,15 +438,41 @@ impl Worker {
             Ok(Err(e)) => return self.fail(e.to_string()).await,
             Err(_) => return self.fail("connect timed out".into()).await,
         };
-        let mut failures = 0;
+        let shared = Lanes { failures: 0.into(), served: tokio::sync::watch::channel(false).0 };
+        let extra = |lane: usize| {
+            let (conn, shared) = (&conn, &shared);
+            async move {
+                if lane < self.lanes {
+                    self.extra_lane(conn, shared).await;
+                }
+            }
+        };
+        const _: () = assert!(MAX_LANES == 3, "one future per lane below");
+        futures_lite::future::zip(self.lane(&conn, &shared, true), futures_lite::future::zip(extra(1), extra(2))).await;
+        conn.close(0u32.into(), b"done");
+    }
+
+    /// An extra lane: waits for the provider's first slice, then asks alongside the first lane until a busy answer.
+    async fn extra_lane(&self, conn: &iroh::endpoint::Connection, shared: &Lanes) {
+        let mut served = shared.served.subscribe();
+        if served.wait_for(|s| *s).await.is_ok() && !shared.failed_out() {
+            self.lane(conn, shared, false).await;
+        }
+        self.queue.leave();
+    }
+
+    /// One request after another to this provider. The first lane waits out busy answers; an extra lane stops at one.
+    async fn lane(&self, conn: &iroh::endpoint::Connection, shared: &Lanes, first: bool) {
         let mut pause = BUSY_FIRST;
         let mut want = 1;
-        while let Some(batch) = self.queue.take(want).await {
+        while !shared.failed_out() {
+            let Some(batch) = self.queue.take(want).await else { break };
             // Another provider may have filled part of it since, after a failure.
             let wanted = match missing(&self.store, self.hash).await {
                 Ok(missing) => batch.iter().fold(ChunkRanges::empty(), |all, s| all | (s.clone() & missing.clone())),
                 Err(e) => {
                     self.queue.done(batch);
+                    shared.failures.store(MAX_FAILURES, std::sync::atomic::Ordering::Relaxed);
                     return self.fail(e.to_string()).await;
                 }
             };
@@ -424,11 +481,16 @@ impl Worker {
                 continue;
             }
             let started = std::time::Instant::now();
-            match self.get(&conn, wanted, batch.len() as u64).await {
+            match self.get(conn, wanted, batch.len() as u64).await {
                 Ok(bytes) => {
                     self.queue.done(Vec::new());
+                    shared.served.send_replace(true);
                     pause = BUSY_FIRST;
                     want = next_batch(bytes, started.elapsed());
+                }
+                Err(SliceError::Busy) if self.busy_retry && !first => {
+                    self.queue.done(batch);
+                    return;
                 }
                 // Others may take the slices meanwhile; this provider is asked again after the pause, for whatever is left.
                 Err(SliceError::Busy) if self.busy_retry => {
@@ -443,16 +505,16 @@ impl Worker {
                         SliceError::Failed(e) => e,
                     };
                     self.queue.done(batch);
-                    failures += 1;
+                    shared.failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     want = 1;
                     let _ = self.tx.send(Event::Failed { provider: self.provider, error: e.to_string() }).await;
-                    if failures >= MAX_FAILURES {
-                        break;
-                    }
                 }
             }
         }
-        conn.close(0u32.into(), b"done");
+        // Extra lanes still waiting for a first slice that will not come stop too.
+        if first {
+            shared.served.send_replace(true);
+        }
     }
 
     /// Fetches the `ranges` of `slices` slices, and says how many bytes came. A provider that sends more than the slices
@@ -499,6 +561,16 @@ impl Worker {
 mod batch_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_lone_provider_gets_three_requests_and_many_providers_one_each() {
+        assert_eq!(lanes_for(1), MAX_LANES);
+        assert_eq!(lanes_for(2), MAX_LANES);
+        assert_eq!(lanes_for(3), 2);
+        assert_eq!(lanes_for(4), 2);
+        assert_eq!(lanes_for(5), 1);
+        assert_eq!(lanes_for(MAX_PARALLEL), 1);
+    }
 
     #[test]
     fn a_fast_provider_asks_for_about_a_second_of_slices_and_a_slow_one_for_one() {
