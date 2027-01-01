@@ -159,6 +159,18 @@ fn a_frame_that_fails_to_decode_drops_the_stream_until_a_keyframe_then_it_recove
 }
 
 #[test]
+fn your_own_tiles_start_no_decoder_and_clear_with_the_call() {
+    let (mut hub, _) = hub();
+    let mine = StreamKey::screen("me");
+    hub.set_own([(mine.clone(), 1600)]);
+    assert_eq!(hub.own().get(&mine), Some(&1600));
+    assert_eq!(hub.live_workers(), 0, "your own share is drawn from the engine's previews, not decoded");
+    assert!(hub.tile(&mine).is_none());
+    hub.hide_all();
+    assert!(hub.own().is_empty(), "the call's end forgets your own tiles");
+}
+
+#[test]
 fn decoder_threads_end_with_their_streams_and_with_the_hub() {
     let (mut hub, _) = hub();
     let keys: Vec<StreamKey> = ["a", "b", "c"].into_iter().map(StreamKey::camera).collect();

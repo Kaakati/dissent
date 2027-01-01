@@ -4,7 +4,9 @@
 //! pipeline's storage, keyed by stream. A new picture is written into them in place during `prepare`; they are
 //! reallocated only when the picture's size changes. The pipeline holds each stream's slot weakly and `trim` (run by
 //! Iced after every frame) evicts the textures of streams whose slot is gone, i.e. no longer shown. No RGBA copy and
-//! no image handle is made per frame; YUV to RGB happens in the fragment shader (`yuv.wgsl`).
+//! no image handle is made per frame; YUV to RGB happens in the fragment shader (`yuv.wgsl`). A picture drawn smaller
+//! than it is, as a shared screen usually is, is averaged over each screen pixel's footprint in the shader, so small
+//! text stays whole instead of breaking up between bilinear samples.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -130,6 +132,11 @@ pub(crate) fn fitted(bounds: Rectangle, video: (u32, u32), fit: Fit, max: f32) -
     Some([bounds.x + (bounds.width - w) / 2.0, bounds.y + (bounds.height - h) / 2.0, w, h])
 }
 
+/// The WGSL of the pipeline: `yuv.wgsl` after the surface's `SRGB_TARGET`.
+fn shader_source(srgb_target: bool) -> String {
+    format!("const SRGB_TARGET: bool = {srgb_target};\n{}", include_str!("yuv.wgsl"))
+}
+
 struct Entry {
     /// The slot the textures were last written from. Dead once the stream is no longer shown.
     slot: Weak<Slot>,
@@ -215,7 +222,7 @@ impl YuvPipeline {
 
 impl shader::Pipeline for YuvPipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let source = format!("const SRGB_TARGET: bool = {};\n{}", format.is_srgb(), include_str!("yuv.wgsl"));
+        let source = shader_source(format.is_srgb());
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("video yuv"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -323,6 +330,19 @@ mod tests {
         let [_, _, w, h] = fitted(rect(0.0, 0.0, 4000.0, 100.0), (720, 1280), Fit::Cover, MAX).unwrap();
         assert!(w <= MAX && h <= MAX);
         assert!((w / h - 720.0 / 1280.0).abs() < 0.001, "aspect kept");
+    }
+
+    /// The shader is compiled only on a GPU, which tests do not have, so a broken one would show first as a blank
+    /// tile in the app. naga is the compiler wgpu runs on it.
+    #[test]
+    fn the_shader_parses_and_validates_for_both_surfaces() {
+        use iced::wgpu::naga;
+        for srgb in [false, true] {
+            let module = naga::front::wgsl::parse_str(&shader_source(srgb)).unwrap_or_else(|e| panic!("yuv.wgsl does not parse: {e}"));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("yuv.wgsl does not validate: {e:?}"));
+        }
     }
 
     #[test]

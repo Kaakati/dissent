@@ -6,7 +6,7 @@
 use std::os::raw::c_int;
 
 use openh264::encoder::{
-    BitRate, Encoder, EncoderConfig as OpenH264Config, FrameRate, FrameType, IntraFramePeriod, RateControlMode,
+    BitRate, Encoder, EncoderConfig as OpenH264Config, FrameRate, FrameType, IntraFramePeriod, QpRange, RateControlMode,
     UsageType,
 };
 use openh264::formats::YUVSlices;
@@ -117,7 +117,17 @@ impl VideoEncoder for H264Encoder {
     }
 }
 
-fn build(config: &EncoderConfig) -> Result<Encoder> {
+/// The quantiser range of a screen, as (min, max). Left at the crate's default of 0 to 51, OpenH264 takes a 0 as
+/// "unset" and puts a screen on its own 26 to 35, and the first keyframe of a 1080p screen comes out near 35, whatever
+/// the bitrate: small text turns to a smear, and a still screen skips every frame after it, so it stays that way. A
+/// ceiling of 26 made that keyframe about 5 dB sharper on a page of small text for about 40% more bytes. Below 26 the
+/// keyframe grew faster than it sharpened. The floor of 12 is OpenH264's own lowest, so a still page can still be
+/// refined while the rate allows. Rate control then meets the rate by skipping frames rather than by blurring, which
+/// is the right trade for text. See "Screen share" in `docs/design/04-calls.md`.
+pub const SCREEN_QP: (u8, u8) = (12, 26);
+
+/// OpenH264's settings for `config`.
+fn openh264_config(config: &EncoderConfig) -> OpenH264Config {
     let openh264 = OpenH264Config::new()
         .bitrate(BitRate::from_bps(config.bitrate_kbps * 1_000))
         .max_frame_rate(FrameRate::from_hz(config.fps as f32))
@@ -131,7 +141,15 @@ fn build(config: &EncoderConfig) -> Result<Encoder> {
         } else {
             UsageType::CameraVideoRealTime
         });
-    Encoder::with_api_config(OpenH264API::from_source(), openh264).map_err(encode_error)
+    if config.screen {
+        openh264.qp(QpRange::new(SCREEN_QP.0, SCREEN_QP.1))
+    } else {
+        openh264
+    }
+}
+
+fn build(config: &EncoderConfig) -> Result<Encoder> {
+    Encoder::with_api_config(OpenH264API::from_source(), openh264_config(config)).map_err(encode_error)
 }
 
 fn encode_error(error: impl std::fmt::Display) -> VideoError {

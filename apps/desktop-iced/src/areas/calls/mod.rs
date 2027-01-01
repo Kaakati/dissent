@@ -1714,13 +1714,14 @@ impl State {
     /// Hands the hub exactly the streams drawn now, with their physical widths: the stage's tiles and the pop-out.
     /// The hub then runs a decoder for these and no others; with no call on screen it runs none.
     pub fn sync_video(&mut self, route: &Route, video: Option<&mut VideoHub>) {
-        let mut shown = self.plan(route).shown;
+        let Plan { mut shown, own, .. } = self.plan(route);
         if let Some(p) = self.popout.as_ref().filter(|p| p.window.is_some()) {
             let width = p.size.map_or(1280.0, |s| s.width) * if p.scale > 0.0 { p.scale } else { 1.0 };
             shown.push((StreamKey::screen(&p.root_id), width.round().max(1.0) as u32));
         }
         if let Some(video) = video {
             video.set_shown(shown.iter().cloned());
+            video.set_own(own);
             let now = Instant::now();
             self.frames.retain(|k, _| shown.iter().any(|(s, _)| s == k));
             for (key, _) in &shown {

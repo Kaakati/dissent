@@ -72,6 +72,17 @@ pub(crate) const PREVIEW_INTERVAL: Duration = Duration::from_millis(1_000 / 15);
 pub(crate) const LARGE_PREVIEW_INTERVAL: Duration = Duration::from_millis(1_000 / 30);
 /// JPEG quality of the previews, 1 to 100. About 70 keeps a 320 px preview near 15 KB.
 const PREVIEW_QUALITY: u8 = 70;
+/// JPEG quality of a screen's previews. Small text rings and smears at 70.
+const SCREEN_PREVIEW_QUALITY: u8 = 88;
+
+/// The JPEG quality of a preview of a screen or of a camera.
+pub(crate) fn preview_quality(screen: bool) -> u8 {
+    if screen {
+        SCREEN_PREVIEW_QUALITY
+    } else {
+        PREVIEW_QUALITY
+    }
+}
 /// Frames per second the previews are timed at, when a frame carries no clock of its own.
 const PREVIEW_FPS: u64 = 15;
 
@@ -283,7 +294,7 @@ impl Sending {
 }
 
 mod capture {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::{self, Receiver, TrySendError};
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::thread::JoinHandle;
@@ -295,7 +306,7 @@ mod capture {
 
     use dissent_media::{VideoCodec, MAX_LAYERS};
 
-    use super::{encode_jpeg, simulcast_layers, Encoded, LayerInfo, Plan, Preview, PREVIEW_WIDTH};
+    use super::{encode_jpeg, preview_quality, simulcast_layers, Encoded, LayerInfo, Plan, Preview, PREVIEW_WIDTH};
     use crate::error::{CoreError, Result};
 
     /// A camera's keyframe every this many seconds, as a safety net. A receiver that lost a frame or just joined asks for
@@ -369,6 +380,8 @@ mod capture {
         cpu: Arc<Mutex<Option<f64>>>,
         /// The picture's own size, when the thread saw it change and the call loop has not read it.
         native: Arc<Mutex<Option<(u32, u32)>>>,
+        /// How wide the thread makes the preview of its own picture, in pixels: as wide as the window draws it.
+        preview_width: Arc<AtomicU32>,
         rx: Receiver<Encoded>,
         previews: Receiver<Preview>,
         thread: Option<JoinHandle<()>>,
@@ -390,6 +403,7 @@ mod capture {
             let layers = Arc::new(Mutex::new(None));
             let cpu = Arc::new(Mutex::new(None));
             let native = Arc::new(Mutex::new(None));
+            let preview_width = Arc::new(AtomicU32::new(PREVIEW_WIDTH));
             let (tx, rx) = mpsc::sync_channel::<Encoded>(QUEUE * usize::from(MAX_LAYERS));
             let (preview_tx, previews) = mpsc::sync_channel::<Preview>(1);
             let screen = kind == CaptureKind::Screen;
@@ -401,6 +415,7 @@ mod capture {
             let thread_layers = layers.clone();
             let thread_cpu = cpu.clone();
             let thread_native = native.clone();
+            let thread_preview_width = preview_width.clone();
             let thread = std::thread::Builder::new()
                 .name(format!("dissent-{kind:?}").to_lowercase())
                 .spawn(move || {
@@ -511,8 +526,8 @@ mod capture {
                         }
                         captured = captured.wrapping_add(1);
                         if captured.is_multiple_of(PREVIEW_EVERY) {
-                            let (width, height, rgb) = frame.to_rgb_preview(PREVIEW_WIDTH);
-                            if let Some(jpeg) = encode_jpeg(width, height, &rgb) {
+                            let (width, height, rgb) = frame.to_rgb_preview(thread_preview_width.load(Ordering::Relaxed));
+                            if let Some(jpeg) = encode_jpeg(width, height, &rgb, preview_quality(screen)) {
                                 // The window may not be reading; a preview it misses is not needed.
                                 let _ = preview_tx.try_send(Preview {
                                     sender: 0,
@@ -551,7 +566,7 @@ mod capture {
                                 *slot = None;
                                 continue;
                             }
-                            let chunks = Lower::refresh(slot, table[index], applied.fps)
+                            let chunks = Lower::refresh(slot, table[index], applied.fps, screen)
                                 .and_then(|lower| lower.encode(&frame));
                             match chunks {
                                 Some(chunks) => out.push((index as u8, chunks)),
@@ -631,6 +646,7 @@ mod capture {
                 layers,
                 cpu,
                 native,
+                preview_width,
                 rx,
                 previews,
                 thread: Some(thread),
@@ -717,6 +733,13 @@ mod capture {
             *lock(&self.layers) = mask;
         }
 
+        /// Makes the previews of this capture's own picture `width` pixels wide, from the next one. Zero keeps the
+        /// default width. A preview is never wider than the picture.
+        pub(crate) fn set_preview_width(&self, width: u32) {
+            let width = if width == 0 { PREVIEW_WIDTH } else { width };
+            self.preview_width.store(width, Ordering::Relaxed);
+        }
+
         /// The latest preview of this capture's own picture, if one is ready. Never blocks.
         pub(crate) fn try_preview(&self) -> Option<Preview> {
             self.previews.try_recv().ok()
@@ -768,16 +791,11 @@ mod capture {
 
     impl Lower {
         /// The layer's encoder, opened or reopened when its size or rate changed, with its bitrate
-        /// kept at the layer's. A new encoder starts at a keyframe. `None` if it cannot open.
-        fn refresh(slot: &mut Option<Lower>, layer: LayerInfo, fps: u32) -> Option<&mut Lower> {
-            let config = EncoderConfig {
-                width: layer.width,
-                height: layer.height,
-                fps,
-                bitrate_kbps: layer.kbps.max(1),
-                keyframe_interval: fps * KEYFRAME_SECONDS,
-                screen: false,
-            };
+        /// kept at the layer's. A new encoder starts at a keyframe. `None` if it cannot open. A screen's
+        /// layers are coded as a screen too: in camera mode OpenH264 blurs text to hold the rate.
+        fn refresh(slot: &mut Option<Lower>, layer: LayerInfo, fps: u32, screen: bool) -> Option<&mut Lower> {
+            let plan = Plan { kbps: layer.kbps.max(1), codec: Codec::H264, width: layer.width, height: layer.height, fps };
+            let config = encoder_config(plan, screen);
             let reopen = slot.as_ref().is_none_or(|l| {
                 (l.config.width, l.config.height, l.config.fps) != (config.width, config.height, config.fps)
             });
@@ -1017,7 +1035,7 @@ pub(crate) fn share_thumbnail(target: ShareTarget, source: TestCapture) -> Resul
     } else {
         dissent_video::pattern::scrolling_document(WIDTH, 180, 0).to_rgb_preview(WIDTH)
     };
-    encode_jpeg(width, height, &rgb).ok_or_else(|| CoreError::Invalid("capture: the thumbnail did not encode".into()))
+    encode_jpeg(width, height, &rgb, PREVIEW_QUALITY).ok_or_else(|| CoreError::Invalid("capture: the thumbnail did not encode".into()))
 }
 
 /// A share's bitrate as a person can choose it, in kbps.
@@ -1170,7 +1188,7 @@ impl Decoders {
         }
         let max_width = max_width.max(PREVIEW_MIN_WIDTH);
         let (width, height, rgb) = picture.to_rgb_preview(max_width);
-        let jpeg = encode_jpeg(width, height, &rgb)?;
+        let jpeg = encode_jpeg(width, height, &rgb, preview_quality(frame.screen))?;
         self.shown.insert(key, now);
         Some(Preview {
             sender: frame.sender,
@@ -1184,9 +1202,9 @@ impl Decoders {
 }
 
 /// Encodes packed RGB as a JPEG at the preview quality.
-pub(crate) fn encode_jpeg(width: u32, height: u32, rgb: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn encode_jpeg(width: u32, height: u32, rgb: &[u8], quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, PREVIEW_QUALITY)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
         .encode(rgb, width, height, image::ExtendedColorType::Rgb8)
         .ok()?;
     Some(out)
@@ -1224,6 +1242,31 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         done()
+    }
+
+    /// The self view of a share was a 320 px JPEG stretched over the stage. Its previews now follow the tile.
+    #[test]
+    fn own_previews_are_as_wide_as_the_tile_and_never_wider_than_the_picture() {
+        let capture = capture::Capture::test_pattern(capture::CaptureKind::Screen).expect("the capture starts");
+        let width_of_next = |capture: &capture::Capture| {
+            while capture.try_preview().is_some() {}
+            let mut width = None;
+            assert!(wait_for(Duration::from_secs(10), || {
+                width = capture.try_preview().map(|p| p.width);
+                width.is_some()
+            }));
+            width.unwrap()
+        };
+        assert_eq!(width_of_next(&capture), PREVIEW_WIDTH, "the default before the window says");
+        capture.set_preview_width(500);
+        assert!(wait_for(Duration::from_secs(10), || capture.try_preview().is_some_and(|p| p.width == 500)), "the tile's width");
+        capture.set_preview_width(4_000);
+        assert!(
+            wait_for(Duration::from_secs(10), || capture.try_preview().is_some_and(|p| p.width == 640)),
+            "the 640 px start picture is not scaled up"
+        );
+        capture.set_preview_width(0);
+        assert!(wait_for(Duration::from_secs(10), || capture.try_preview().is_some_and(|p| p.width == PREVIEW_WIDTH)), "0 is the default");
     }
 
     #[test]
@@ -1504,7 +1547,7 @@ mod tests {
     #[test]
     fn a_preview_is_a_small_jpeg() {
         let rgb = vec![120u8; 320 * 180 * 3];
-        let jpeg = encode_jpeg(320, 180, &rgb).expect("encodes");
+        let jpeg = encode_jpeg(320, 180, &rgb, PREVIEW_QUALITY).expect("encodes");
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "a JPEG starts with SOI");
         assert!(jpeg.len() < 40_000, "a flat preview is tiny: {} bytes", jpeg.len());
     }

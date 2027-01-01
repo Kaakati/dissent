@@ -1697,6 +1697,8 @@ fn request_keyframes(room: &Room) {
 }
 
 /// Shows this device's own camera and screen in the window, as the self tile.
+/// Each preview is made as wide as the window draws this device's own tile (`Engine::set_video_tile` with its own root),
+/// so a shared screen's self view is not a 320 px picture stretched over the stage.
 fn show_own_previews(engine: &Engine, room: &Room) {
     let root_id = engine.inner.identity.root_id().to_string();
     for slot in [&room.camera, &room.screen] {
@@ -1704,8 +1706,10 @@ fn show_own_previews(engine: &Engine, room: &Room) {
         let Some(sending) = sending.as_ref() else {
             continue;
         };
+        let screen = sending.capture.kind() == CaptureKind::Screen;
+        let width = lock(&engine.inner.calls.tiles).get(&(root_id.clone(), screen)).copied().unwrap_or(0);
+        sending.capture.set_preview_width(width);
         if let Some(preview) = sending.capture.try_preview() {
-            let screen = sending.capture.kind() == CaptureKind::Screen;
             emit_preview(engine, preview.sender, &root_id, screen, &preview);
         }
     }

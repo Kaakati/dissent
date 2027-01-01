@@ -109,6 +109,7 @@ Everything listed here is in the app today. There is no paid tier.
 - An incoming call plays the ringtone until you answer or decline it, or it rings out (Settings › Notifications & sounds › Ringtone turns it off).
 - Mute, deafen, camera, screen share and leave respond on the first click, without waiting for every peer to hear of the change.
 - Camera video and screen sharing, including the shared screen's audio. Video uses AV1 when every participant can decode it and H.264 otherwise.
+- Shared screens keep small text readable: a screen is encoded to stay sharp and drops frames rather than blur, a shared screen is drawn with proper downscaling in a small tile, your own view of your share is as sharp as its tile, and in larger calls a sharer's screen stays at full quality even while they are silent.
 - Small calls connect everyone directly. Larger calls elect a member to forward everyone's encrypted streams, with a backup if it drops, and an owner can let the server's seeder forward calls.
 - Video quality climbs back after a dip in a viewer's or sharer's connection, and after a CPU spike ends.
 - Calls heal themselves: a link that dies mid-call is dialled again, a device left without working links rejoins the room its peers are in, and a voice-channel join that went unanswered is retried.

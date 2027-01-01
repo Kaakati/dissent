@@ -169,6 +169,8 @@ pub struct VideoHub {
     router: Arc<Router>,
     engine: Option<Engine>,
     generation: u64,
+    /// This device's own camera and screen drawn now, with their physical widths (see [`VideoHub::set_own`]).
+    own: HashMap<StreamKey, u32>,
 }
 
 impl VideoHub {
@@ -188,13 +190,13 @@ impl VideoHub {
             None => true,
         });
         engine.set_encoded_video_sink(Some(sink));
-        Self { router, engine: Some(engine.clone()), generation }
+        Self { router, engine: Some(engine.clone()), generation, own: HashMap::new() }
     }
 
     /// A hub with no engine, for tests that push frames themselves.
     #[cfg(test)]
     pub(crate) fn detached(ask: KeyframeAsk) -> Self {
-        Self { router: Arc::new(Router::new(ask)), engine: None, generation: 0 }
+        Self { router: Arc::new(Router::new(ask)), engine: None, generation: 0, own: HashMap::new() }
     }
 
     /// Hands one frame to the hub as the engine's sink would.
@@ -246,9 +248,35 @@ impl VideoHub {
         }
     }
 
+    /// Makes `own` the whole set of this device's own tiles with their physical widths. Nothing is decoded for them:
+    /// the engine makes its previews of this device's capture that wide (`Engine::set_video_tile` with the own root),
+    /// so a shared screen's self view is as sharp as its tile, not a small picture stretched over it.
+    pub fn set_own(&mut self, own: impl IntoIterator<Item = (StreamKey, u32)>) {
+        let own: HashMap<StreamKey, u32> = own.into_iter().collect();
+        if own == self.own {
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            for key in self.own.keys().filter(|k| !own.contains_key(*k)) {
+                engine.set_video_tile(&key.root_id, key.screen, 0);
+            }
+            for (key, width) in &own {
+                engine.set_video_tile(&key.root_id, key.screen, (*width).max(1));
+            }
+        }
+        self.own = own;
+    }
+
+    /// This device's own tiles as last set, with their widths.
+    #[cfg(test)]
+    pub(crate) fn own(&self) -> &HashMap<StreamKey, u32> {
+        &self.own
+    }
+
     /// Hides every stream, as when the call ends.
     pub fn hide_all(&mut self) {
         self.set_shown([]);
+        self.set_own([]);
     }
 
     /// The tile that draws a shown stream; `None` when the stream is not shown.
@@ -329,7 +357,7 @@ impl Drop for VideoHub {
     fn drop(&mut self) {
         if let Some(engine) = &self.engine {
             engine.set_encoded_video_sink(None);
-            for key in lock(&self.router.routes).keys() {
+            for key in lock(&self.router.routes).keys().chain(self.own.keys()) {
                 engine.set_video_tile(&key.root_id, key.screen, 0);
             }
         }

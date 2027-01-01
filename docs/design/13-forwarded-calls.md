@@ -214,7 +214,9 @@ Built in phase 2, except where it says otherwise.
 - **Per viewer.** A viewer tells its forwarder the width it draws each sender's camera and screen
   at (`TileWidths`, from `Engine::set_video_tile`). For a speaker's stream the forwarder gives it the
   smallest layer at least that wide, and the top layer for a tile wider than every layer. A stream it
-  doesn't draw, and any stream of a sender who is not speaking, gets the base layer. The budget is the smaller of `Sfu::set_listener_budget` and the downlink's
+  doesn't draw, and the camera of a sender who is not speaking, gets the base layer. A screen is read
+  rather than watched, so it gets its tile's layer whoever speaks (January 2027: a silent presenter's
+  screen had gone to every viewer at 180p). The budget is the smaller of `Sfu::set_listener_budget` and the downlink's
   own bandwidth estimate less three speakers' audio. The estimate counts only once it falls below
   the 1000 kbps it starts at: nothing probes a link for headroom, so above that it means nothing
   (phase 1, "Capacity units"). A fallen estimate rises only on what is sent. Reset to 250 kbps on a

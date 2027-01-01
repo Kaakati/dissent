@@ -133,7 +133,10 @@ pub struct Input<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub arrangement: Arrangement,
+    /// Other people's streams, which the hub decodes.
     pub shown: Vec<(StreamKey, u32)>,
+    /// Your own camera and screen, drawn from the engine's previews of your capture, which it makes this wide.
+    pub own: Vec<(StreamKey, u32)>,
 }
 
 /// The sharers, others first, so a viewer's stage shows what someone else shares before their own.
@@ -154,16 +157,16 @@ fn px(logical: f32, scale: f32) -> u32 {
 }
 
 pub fn plan(input: &Input<'_>) -> Plan {
-    let hidden = Plan { arrangement: Arrangement::Hidden, shown: Vec::new() };
+    let hidden = Plan { arrangement: Arrangement::Hidden, shown: Vec::new(), own: Vec::new() };
     let Some(stage) = input.stage.filter(|s| s.width >= 1.0 && s.height >= 1.0) else { return hidden };
     if !input.visible || input.compact || input.people.is_empty() {
         return hidden;
     }
     let scale = if input.scale > 0.0 { input.scale } else { 1.0 };
-    let camera = |p: &Person, width: f32, shown: &mut Vec<(StreamKey, u32)>| {
-        if !p.me {
-            shown.push((StreamKey::camera(&p.root_id), px(width, scale)));
-        }
+    let mut own = Vec::new();
+    let mut camera = |p: &Person, width: f32, shown: &mut Vec<(StreamKey, u32)>| {
+        let to = if p.me { &mut own } else { shown };
+        to.push((StreamKey::camera(&p.root_id), px(width, scale)));
     };
     let main_sharer = main_sharer(input.people, input.picked);
     let spotlight = match input.mode {
@@ -178,7 +181,7 @@ pub fn plan(input: &Input<'_>) -> Plan {
                 camera(p, w, &mut shown);
             }
         }
-        return Plan { arrangement: Arrangement::Grid { cols, tile: Size::new(w, h) }, shown };
+        return Plan { arrangement: Arrangement::Grid { cols, tile: Size::new(w, h) }, shown, own };
     }
 
     let inner = Size::new((stage.width - 2.0 * STAGE_PAD).max(0.0), (stage.height - 2.0 * STAGE_PAD).max(0.0));
@@ -186,9 +189,12 @@ pub fn plan(input: &Input<'_>) -> Plan {
     let main_size = Size::new(inner.width, if strip_h > 0.0 { (inner.height - strip_h - STAGE_PAD).max(0.0) } else { inner.height });
     let strip_tile = Size::new((strip_h * 16.0 / 9.0).floor(), strip_h);
     let mut shown = Vec::new();
+    let mut screens_of_mine = Vec::new();
     let (main, mut strip) = match main_sharer {
         Some(sharer) => {
-            if !sharer.me && input.popped != Some(sharer.root_id.as_str()) {
+            if sharer.me {
+                screens_of_mine.push((StreamKey::screen(&sharer.root_id), px(main_size.width, scale)));
+            } else if input.popped != Some(sharer.root_id.as_str()) {
                 shown.push((StreamKey::screen(&sharer.root_id), px(main_size.width, scale)));
             }
             let others = sharers(input.people).into_iter().filter(|p| p.root_id != sharer.root_id).map(|p| Strip::Screen(p.root_id.clone()));
@@ -210,7 +216,9 @@ pub fn plan(input: &Input<'_>) -> Plan {
             match item {
                 Strip::Screen(root) => {
                     let sharer = input.people.iter().find(|p| p.root_id == *root);
-                    if sharer.is_some_and(|p| !p.me) && input.popped != Some(root.as_str()) {
+                    if sharer.is_some_and(|p| p.me) {
+                        screens_of_mine.push((StreamKey::screen(root), px(strip_tile.width, scale)));
+                    } else if sharer.is_some() && input.popped != Some(root.as_str()) {
                         shown.push((StreamKey::screen(root), px(strip_tile.width, scale)));
                     }
                 }
@@ -224,7 +232,8 @@ pub fn plan(input: &Input<'_>) -> Plan {
     } else {
         strip.clear();
     }
-    Plan { arrangement: Arrangement::Stage { main, main_size, strip, strip_tile }, shown }
+    own.extend(screens_of_mine);
+    Plan { arrangement: Arrangement::Stage { main, main_size, strip, strip_tile }, shown, own }
 }
 
 #[cfg(test)]
@@ -344,6 +353,25 @@ mod tests {
         let plan = plan(&input(&people, &mode));
         assert!(matches!(&plan.arrangement, Arrangement::Stage { main: Main::Screen(r), .. } if r == "me"));
         assert!(plan.shown.iter().all(|(k, _)| k.root_id != "me"));
+    }
+
+    #[test]
+    fn your_own_tiles_report_their_physical_widths_for_the_self_previews() {
+        let people = [person("me", true, true), person("a", false, false)];
+        let mode = Mode::Grid;
+        let mut i = input(&people, &mode);
+        i.scale = 2.0;
+        let plan = plan(&i);
+        let Arrangement::Stage { main_size, strip_tile, .. } = plan.arrangement else { panic!("a stage") };
+        let mut own: Vec<_> = plan.own.iter().map(|(k, w)| (k.root_id.as_str(), k.screen, *w)).collect();
+        own.sort();
+        let (main, strip) = ((main_size.width * 2.0).round() as u32, (strip_tile.width * 2.0).round() as u32);
+        assert_eq!(own, vec![("me", false, strip), ("me", true, main)], "your share on the stage, your camera in the strip");
+
+        let grid = [person("me", true, false), person("a", false, false)];
+        let plan = super::plan(&input(&grid, &mode));
+        let Arrangement::Grid { tile, .. } = plan.arrangement else { panic!("a grid") };
+        assert_eq!(plan.own, vec![(StreamKey::camera("me"), tile.width.round() as u32)]);
     }
 
     #[test]

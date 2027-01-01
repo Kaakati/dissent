@@ -380,7 +380,10 @@ impl<T: PacketTransport> Sfu<T> {
             if *stream >> 1 == viewer {
                 continue;
             }
-            if !aware || layers.len() <= 1 || !self.is_video_speaker(*stream >> 1) {
+            // A shared screen is read, not watched for who talks: a presenter is often silent while others discuss
+            // it, so it gets its tile's layer whoever speaks. Only cameras follow the speakers.
+            let screen = *stream & 1 == 1;
+            if !aware || layers.len() <= 1 || !(screen || self.is_video_speaker(*stream >> 1)) {
                 plan.insert(*stream, 0);
                 continue;
             }
@@ -1069,6 +1072,19 @@ mod layer_tests {
         // Room again: everything comes back.
         sfu.set_listener_budget(9, 10_000);
         assert!(sfu.paused_for(9).is_empty());
+    }
+
+    #[test]
+    fn a_silent_sharers_screen_gets_the_layer_its_tile_needs() {
+        let mut sfu = audio_forwarder(1280);
+        sfu.set_sender_layers(1, true, three());
+        sfu.set_viewer_tile(9, 1, true, 1280);
+        speaks(&mut sfu, 3);
+        // Sender 1 never spoke: its camera stays on the base, but its screen is read at the tile's width.
+        assert_eq!(sfu.planned_layer(9, 1, false), Some(0), "a quiet camera stays on the base");
+        assert_eq!(sfu.planned_layer(9, 1, true), Some(2), "a quiet sharer's screen is not");
+        sfu.set_viewer_tile(9, 1, true, 600);
+        assert_eq!(sfu.planned_layer(9, 1, true), Some(1), "a smaller tile takes a smaller layer");
     }
 
     #[test]
