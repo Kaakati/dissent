@@ -56,7 +56,15 @@ pub async fn import_phrase(services: &Arc<Services>, phrase: &str) -> Result<Eng
     let cert = root.certify(device.id(), now_ms()?);
     let identity = Identity { root: Some(root), device, cert, device_name: String::new() };
     keystore::save(&identity, &services.identity_path(), services.vault())?;
-    services.restart_engine(identity).await
+    brought_in(services.restart_engine(identity).await?)
+}
+
+/// An identity restored from its phrase or linked from another device is not a first run: its person already holds
+/// the recovery phrase. Without this the first-run screen opened again on the restored identity (a fresh device has no
+/// servers or contacts until history syncs), asking to save the phrase they had just typed in.
+fn brought_in(engine: Engine) -> Result<Engine> {
+    engine.complete_first_run()?;
+    Ok(engine)
 }
 
 /// On a new device: starts linking and returns the request link to show or paste on a device that holds the root key.
@@ -78,7 +86,7 @@ pub async fn finish_device_link(services: &Arc<Services>, grant: &str) -> Result
         .ok_or("no device link is in progress")?;
     let identity = request.finish(grant)?;
     keystore::save(&identity, &services.identity_path(), services.vault())?;
-    services.restart_engine(identity).await
+    brought_in(services.restart_engine(identity).await?)
 }
 
 /// The safety number for this identity and `user`: 12 groups of five digits, the same on both sides.

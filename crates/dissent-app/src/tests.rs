@@ -151,6 +151,7 @@ async fn identity_flows_save_before_the_engine_restarts() {
     assert_eq!(after.root_id(), before.root_id(), "the same account");
     assert_ne!(after.device_id(), before.device_id(), "on a fresh device key");
     assert_eq!(engine.me().device_id, after.device_id().to_string());
+    assert!(!engine.me().first_run, "a restored identity already holds its phrase: no first-run screen");
     let saved = keystore::load(&services.identity_path(), &vault).unwrap();
     assert_eq!(saved.device_id(), after.device_id(), "saved under the vault");
     assert_eq!(identity::identity_view(&services).root_id, after.root_id().to_string());

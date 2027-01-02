@@ -152,6 +152,15 @@ async fn onboarding_a_portable_profile_is_created_refuses_a_wrong_passphrase_and
     assert_eq!(restarted.engine.me().root_id, root, "restoring the phrase keeps the identity");
     assert!(restarted.generation > booted.generation, "a new engine");
     assert!(!first.is_open());
+    // The app checks for first run again on the new engine; a restored identity must not reopen the screen.
+    let mut queue = VecDeque::from([first.update(first_run::Msg::Check, &real(&restarted.engine))]);
+    while let Some(task) = queue.pop_front() {
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else { continue };
+        while let Some(RtAction::Output(msg)) = stream.next().await {
+            step(&mut first, msg, &mut outs, &mut queue);
+        }
+    }
+    assert!(!first.is_open(), "the first-run screen stays closed after a restore");
     services.shutdown().await;
 
     let mut g = Gate::unlock(dir.clone());
