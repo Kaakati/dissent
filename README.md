@@ -154,7 +154,7 @@ Everything listed here is in the app today, free, with no paid tier.
 - Calls heal themselves: a dead link is dialled again, a device left without working links rejoins its peers' room, and an unanswered voice-channel join is retried. Quality climbs back after a network dip or a CPU spike.
 - Mute, deafen, camera, screen share and leave respond on the first click.
 - Choose who can call you: everyone, friends only or no one (**Settings › Contacts & privacy**). A refused call doesn't ring; the conversation shows a quiet missed call.
-- An incoming call rings until you answer, decline or it rings out (turn it off in **Settings › Notifications & sounds › Ringtone**).
+- An incoming call plays Dissent's own ringtone until you answer, decline or it rings out (turn it off in **Settings › Notifications & sounds › Ringtone**).
 - A call you're alone in ends after 3 minutes, with a countdown, and a peer whose app crashed is dropped after about 90 seconds.
 - When a call ends, a short summary says why in plain words (you hung up, they declined, no answer, the connection was lost…), how long it lasted and who was there, with **Call back** or **Rejoin**.
 

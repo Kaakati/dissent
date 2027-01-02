@@ -20,7 +20,8 @@ pub enum Sound {
     VoiceJoin,
     /// Someone left it (`voice-leave.mp3`, 0.6).
     VoiceLeave,
-    /// An incoming call (`ringtone.mp3`, 0.7), looped by [`ring`].
+    /// An incoming call (`assets/audio/ringtone.mp3`, Dissent's own ringtone, converted with a 3 ms fade-in so the
+    /// loop never clicks; 0.7), looped by [`ring`].
     Ringtone,
 }
 
@@ -103,8 +104,8 @@ pub fn ring(volume: u8) -> (Task<()>, Ring) {
     (task, ring)
 }
 
-/// How many times the clip repeats at most: a call rings for about a minute, and the clip is about 7 s.
-const RING_LOOPS: usize = 10;
+/// How many times the clip repeats at most: a call rings for about a minute, and the clip is about 5 s.
+const RING_LOOPS: usize = 12;
 
 /// 10 ms at 48 kHz.
 const CHUNK: usize = 480;
