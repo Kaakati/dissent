@@ -12,10 +12,10 @@ use super::tracker::{self, Change, Health, SortKey};
 use super::transfers;
 use super::{saved, Msg, Page, State};
 use crate::ui::atoms::{
-    btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, input_lg, label, lh, muted_compact, overline_compact, progress_transfer,
-    radio as kit_radio, route_tag, surface, tip, ButtonKind, IconButton, LabelScale, Round, Scale, Surface, TileSize, TipPosition, Tone, Typeset, Weight,
+    btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, label, lh, muted_compact, overline_compact, progress_transfer,
+    pill_tall, radio as kit_radio, route_tag, surface, tip, ButtonKind, IconButton, LabelScale, Round, Scale, Surface, TileSize, TipPosition, Tone, Typeset, Weight,
 };
-use crate::ui::molecules::{banner, count_tab, transfer_progress, BannerKind};
+use crate::ui::molecules::{banner, count_tab, search_field, transfer_progress, BannerKind};
 use crate::ui::organisms::header_bar;
 use crate::ui::palette::STORE_SEGMENTS;
 use crate::ui::{self, organisms, templates, tokens, Palette};
@@ -299,7 +299,7 @@ fn tracker_page<'a>(state: &'a State, community: &'a str) -> Element<'a, Msg> {
     let tabs = row(tracker::Tab::ALL.map(|t| header_tab(t.label(), tracker::tab_count(view, t), t == f.tab, Msg::Filter(Change::Tab(t))))).spacing(tokens::S2);
     let body: Element<'a, Msg> = match f.open.as_ref().and_then(|id| view.listings.iter().find(|l| &l.id == id)) {
         Some(l) => file_page(state, view, l, community),
-        None => row![filters(view, f, &state.icons), listings(view, f, &state.icons), standing(view)].height(Length::Fill).into(),
+        None => row![filters(view, f, &state.icons), listings(view, f, &state.icons, community), standing(view)].height(Length::Fill).into(),
     };
     column![page_header("Files", tabs.into()), body].height(Length::Fill).into()
 }
@@ -342,12 +342,13 @@ fn filters<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) 
         col = col.push(row![
             kit_radio(name, h, Some(f.health), |h| Msg::Filter(Change::Health(h))).label_scale(Scale::Ui).width(Length::Fill),
             label(hint, Scale::Meta).tone(Tone::Muted)
-        ]);
+        ]
+        .align_y(Alignment::Center));
     }
     ui::atoms::scroll(col.padding(tokens::S2)).width(220).height(Length::Fill).into()
 }
 
-fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons) -> Element<'a, Msg> {
+fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons, community: &'a str) -> Element<'a, Msg> {
     let rows = f.rows(view);
     let total = rows.len();
     // Add files goes to the category filtered to, or the first that takes files when none is (`target` on the web).
@@ -370,7 +371,7 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     .collect::<Vec<_>>()
     .join(" · ");
     let top = row![
-        input_lg("Search files", &f.query).on_input(|q| Msg::Filter(Change::Query(q))).width(280).padding(8),
+        search_field(icons, "Search files", &f.query, |q| Msg::Filter(Change::Query(q))),
         container(label(format!("{total} {} · {line}", if total == 1 { "file" } else { "files" }), Scale::Sm).tone(Tone::Muted).wrapping(Wrapping::None)).width(Length::Fill).clip(true),
         tip_below(
             btn_icon(icons, ui::Icon::Plus, "Add files", add_files.as_ref().map(|_| Msg::Add(super::adding::Msg::AddFiles)), ButtonKind::Primary),
@@ -383,41 +384,73 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     ]
     .spacing(tokens::S3)
     .align_y(Alignment::Center);
-    let portion = |k: SortKey| match k {
-        SortKey::Name => 30,
-        SortKey::Category | SortKey::Uploader => 12,
-        SortKey::Size | SortKey::Completed => 8,
-        _ => 6,
+    // Numbers and dates get fixed widths that fit their titles; the words share what is left, the name most of it.
+    let width = |k: SortKey| match k {
+        SortKey::Name => Length::FillPortion(3),
+        SortKey::Category | SortKey::Uploader => Length::FillPortion(1),
+        SortKey::Size => Length::Fixed(64.0),
+        SortKey::Seeders | SortKey::Leechers | SortKey::Added => Length::Fixed(60.0),
+        SortKey::Completed => Length::Fixed(56.0),
     };
-    let header = row(SortKey::ALL.map(|k| {
-        let mark = if f.sort == k { if f.desc { " ▼" } else { " ▲" } } else { "" };
-        button_with(label(format!("{}{mark}", k.label().to_uppercase()), Scale::Meta).weight(Weight::Semibold), ButtonKind::Ghost)
-            .on_press(Msg::Filter(Change::Sort(k)))
-            .padding(0)
-            .width(Length::FillPortion(portion(k)))
-            .into()
+    // Short titles for the number columns, so they fit their fixed widths; the summary line keeps the full words.
+    let title = |k: SortKey| match k {
+        SortKey::Seeders => "SEEDS",
+        SortKey::Leechers => "LEECH",
+        SortKey::Completed => "DONE",
+        k => k.label(),
+    };
+    // Between two side rails the table is only about 800 px wide, so the uploader rides in the line under each name
+    // ("by Maya · #tags") instead of taking a column of its own.
+    let keys = [SortKey::Name, SortKey::Category, SortKey::Size, SortKey::Seeders, SortKey::Leechers, SortKey::Completed, SortKey::Added];
+    // Counts and sizes line up on their right edge, as numbers in a table should; words stay on the left.
+    let numeric = |k: SortKey| matches!(k, SortKey::Size | SortKey::Seeders | SortKey::Leechers | SortKey::Completed);
+    let cell = move |k: SortKey, c: Element<'a, Msg>| -> Element<'a, Msg> {
+        let c = container(c).width(width(k)).clip(true);
+        if numeric(k) { c.align_right(width(k)).into() } else { c.into() }
+    };
+    let mut header = row(keys.map(|k| {
+        let on = f.sort == k;
+        let mark = if on { if f.desc { " ▼" } else { " ▲" } } else { "" };
+        let title = label(format!("{}{mark}", title(k).to_uppercase()), Scale::Meta).weight(Weight::Semibold).tone(if on { Tone::Strong } else { Tone::Muted }).wrapping(Wrapping::None);
+        let title = if numeric(k) { container(title).align_right(Length::Fill) } else { container(title).width(Length::Fill) };
+        cell(k, button_with(title, ButtonKind::Ghost).on_press(Msg::Filter(Change::Sort(k))).padding(0).width(Length::Fill).into())
     }))
-    .spacing(tokens::S2);
-    let mut table = column![header].spacing(tokens::S1);
+    .spacing(COL_GAP)
+    .padding([0.0, tokens::S2]);
+    header = header.push(Space::new().width(ACTION_W));
+    let mut table = column![header, ui::atoms::separator()].spacing(tokens::S1);
     for l in &rows[range.clone()] {
-        let cells = [
-            column![label(&l.name, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong), label(l.tags.iter().take(3).map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "), Scale::Meta).tone(Tone::Muted)].into(),
-            label(cats.get(l.category.as_str()).copied().unwrap_or(""), Scale::Ui).tone(Tone::Muted).into(),
+        let health = Health::of(l);
+        let tile = file_type_tile(if l.folder.is_some() { "DIR".to_string() } else { transfers::ext_label(&l.name) }, TileSize::Wide);
+        let tags = std::iter::once(format!("by {}", l.lister_name)).chain(l.tags.iter().take(3).map(|t| format!("#{t}"))).collect::<Vec<_>>().join(" · ");
+        let name = row![
+            tile,
+            column![label(&l.name, Scale::Ui).weight(Weight::Medium).tone(Tone::Strong).wrapping(Wrapping::WordOrGlyph), label(tags, Scale::Meta).tone(Tone::Muted).wrapping(Wrapping::None)].spacing(2)
+        ]
+        .spacing(tokens::S3)
+        .align_y(Alignment::Center);
+        // Health reads at a glance: the seeder count in a green, amber or red pill, the same bands as the filter.
+        let seeders = pill_tall(
+            l.seeders.to_string(),
+            match health {
+                Health::Well => ui::Pill::Success,
+                Health::Needs => ui::Pill::Warn,
+                _ => ui::Pill::Danger,
+            },
+        );
+        let cells: [Element<'a, Msg>; 7] = [
+            container(name).clip(true).into(),
+            label(cats.get(l.category.as_str()).copied().unwrap_or(""), Scale::Ui).tone(Tone::Muted).wrapping(Wrapping::None).into(),
             label(format_bytes(l.size as f64), Scale::Ui).into(),
-            label(l.seeders.to_string(), Scale::Ui).weight(Weight::Semibold).tone(match Health::of(l) {
-                Health::Well => Tone::Success,
-                Health::Needs => Tone::Accent,
-                _ => Tone::Danger,
-            })
-            .into(),
-            label(l.leechers.to_string(), Scale::Ui).into(),
-            label(l.completed.to_string(), Scale::Ui).into(),
+            seeders,
+            label(l.leechers.to_string(), Scale::Ui).tone(if l.leechers > 0 { Tone::Body } else { Tone::Muted }).into(),
+            label(l.completed.to_string(), Scale::Ui).tone(if l.completed > 0 { Tone::Body } else { Tone::Muted }).into(),
             label(date(l.added_ms), Scale::Ui).tone(Tone::Muted).into(),
-            label(&l.lister_name, Scale::Ui).into(),
         ];
-        let cells: Vec<Element<'a, Msg>> = cells.into_iter().zip(SortKey::ALL).map(|(c, k): (Element<'a, Msg>, SortKey)| container(c).width(Length::FillPortion(portion(k))).into()).collect();
+        let mut cells = row(cells.into_iter().zip(keys).map(|(c, k)| cell(k, c))).spacing(COL_GAP).align_y(Alignment::Center);
+        cells = cells.push(container(row_action(l, icons, community)).align_right(ACTION_W));
         table = table.push(
-            button_with(row(cells).spacing(tokens::S2).align_y(Alignment::Center), ButtonKind::Row { selected: false }).on_press(Msg::Filter(Change::Open(Some(l.id.clone())))).padding([tokens::S2, 0.0]),
+            button_with(cells, ButtonKind::Row { selected: false }).on_press(Msg::Filter(Change::Open(Some(l.id.clone())))).padding([tokens::S2, tokens::S2]).width(Length::Fill),
         );
     }
     if rows.is_empty() {
@@ -457,6 +490,29 @@ fn listings<'a>(view: &'a FilesView, f: &'a tracker::Filters, icons: &ui::Icons)
     column![top, ui::atoms::scroll(table).height(Length::Fill), ui::atoms::separator(), pager].spacing(tokens::S3).padding([tokens::S3, tokens::S4]).width(Length::Fill).into()
 }
 
+/// The row's last column: what this device has of the file, or a one-click download, so a file can be fetched
+/// straight from the list without opening its page first.
+fn row_action<'a>(l: &'a ListingView, icons: &ui::Icons, community: &'a str) -> Element<'a, Msg> {
+    match l.local.as_str() {
+        "downloaded" => pill_tall("Downloaded", ui::Pill::Success),
+        "seeding" => pill_tall("Seeding", ui::Pill::Success),
+        "paused" => pill_tall("Paused", ui::Pill::Muted),
+        "downloading" => label(dissent_ui_model::transfer::percent_label(l.progress), Scale::Sm).weight(Weight::Semibold).tone(Tone::Accent).into(),
+        _ => tip_below(
+            IconButton::new(icons, ui::Icon::Download, ButtonKind::Icon)
+                .size(28.0)
+                .on_press(Msg::Download { community: community.to_string(), listing: l.id.clone(), folder: l.folder.is_some(), anyway: false }),
+            format!("Download · {}", format_bytes(l.size as f64)),
+        ),
+    }
+}
+
+/// The gap between the listings' columns: wide enough that the upper-case titles never run together.
+const COL_GAP: f32 = tokens::S3;
+
+/// The width of the listings' last column, which holds [`row_action`].
+const ACTION_W: f32 = 88.0;
+
 fn standing(view: &FilesView) -> Element<'_, Msg> {
     let s = &view.standing;
     let mut col = column![overline_compact("Your standing"), label(tracker::level_label(view), Scale::Head).weight(Weight::Bold).tone(Tone::Strong)].spacing(tokens::S3);
@@ -472,10 +528,18 @@ fn standing(view: &FilesView) -> Element<'_, Msg> {
         ]
         .spacing(tokens::S1));
     }
-    let ratio = s.ratio.map_or("—".to_string(), |r| format!("{r:.2}"));
-    for (k, v) in [("Ratio", ratio), ("Uploaded", format_bytes(s.uploaded as f64)), ("Downloaded", format_bytes(s.downloaded as f64)), ("Served", format!("{} members", s.served_members))] {
-        col = col.push(row![muted_compact(k), Space::new().width(Length::Fill), label(v, Scale::Ui).weight(Weight::Semibold)]);
+    // The four numbers as a card of label-value rows split by hairlines, so they read as one block of stats
+    // rather than loose lines in the rail.
+    let ratio = s.ratio.map_or("No ratio yet".to_string(), |r| format!("{r:.2}"));
+    let mut stats = column![].spacing(tokens::S2);
+    let facts = [("Ratio", ratio), ("Uploaded", format_bytes(s.uploaded as f64)), ("Downloaded", format_bytes(s.downloaded as f64)), ("Served", format!("{} members", s.served_members))];
+    for (i, (k, v)) in facts.into_iter().enumerate() {
+        if i > 0 {
+            stats = stats.push(ui::atoms::separator());
+        }
+        stats = stats.push(row![muted_compact(k), Space::new().width(Length::Fill), label(v, Scale::Ui).weight(Weight::Semibold).tone(Tone::Strong)].align_y(Alignment::Center));
     }
+    col = col.push(surface(stats, Surface::Card).padding(tokens::S3));
     let decay = if view.rules.decay_days > 0 { format!(", and credit fades after {} days without seeding", view.rules.decay_days) } else { String::new() };
     col = col.push(muted_compact(format!("Reputation comes from signed receipts that members send when they finish downloading from you. Each member counts once{decay}.")));
     ui::atoms::scroll(col.padding(tokens::S4)).width(260).height(Length::Fill).into()
