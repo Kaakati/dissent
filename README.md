@@ -93,6 +93,7 @@ Everything listed here is in the app today. There is no paid tier.
 - External links open in your default browser only after a confirmation that shows the full address, with its host in bold and a stronger warning when a link's text names another site. Only `http`, `https` and `mailto` links are opened.
 - Saved messages, reminders, full scroll-back history and per-server notification levels.
 - A message you send shows in grey until it's sent, then in normal text in the same place. The emoji and reaction pickers open over the chat without moving it.
+- Press Up in an empty message box to edit your last message right there; Enter saves it and Esc cancels. Channels with messages you haven't read show their name in bold white, and reaction emoji sit centred in their chips.
 
 ### Direct and group messages
 

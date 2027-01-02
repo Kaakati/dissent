@@ -90,11 +90,13 @@ pub struct Composer {
     pub mention: Option<MentionList>,
     pub reply: Option<Reply>,
     pub staged: Vec<Staged>,
+    /// The id of our message being edited here (Up in an empty composer); Enter saves it instead of sending.
+    pub editing: Option<String>,
 }
 
 impl Default for Composer {
     fn default() -> Self {
-        Self { content: Content::new(), picks: Vec::new(), mention: None, reply: None, staged: Vec::new() }
+        Self { content: Content::new(), picks: Vec::new(), mention: None, reply: None, staged: Vec::new(), editing: None }
     }
 }
 
@@ -158,7 +160,11 @@ impl Composer {
         c
     }
 
+    /// An edit in progress is dropped on leaving, not kept as a draft.
     pub fn to_draft(&self) -> Draft {
+        if self.editing.is_some() {
+            return Draft::default();
+        }
         let s = snapshot(&self.content);
         Draft { text: s.text, caret: s.caret, picks: self.picks.clone(), reply: self.reply.clone(), staged: self.staged.clone() }
     }
@@ -258,13 +264,17 @@ pub enum Key2 {
     Escape,
     /// Ctrl+V: a picture on the clipboard is staged; text pastes as usual.
     PasteFiles,
+    /// Up in an empty composer: edit our last message here.
+    EditLast,
 }
 
 /// The composer's key bindings. `list_open` routes the arrows, Enter, Tab and Esc to the `@` list; `escape_used` says
-/// Esc has something to close (the list, the reply bar, an edit).
+/// Esc has something to close (the list, the reply bar, an edit); `up_edits` makes Up edit our last message (an
+/// empty composer, as in Discord).
 pub fn bindings<M: Clone + 'static>(
     list_open: bool,
     escape_used: bool,
+    up_edits: bool,
     to: impl Fn(Key2) -> M + 'static,
 ) -> impl Fn(KeyPress) -> Option<Binding<M>> + 'static {
     move |press: KeyPress| {
@@ -288,6 +298,7 @@ pub fn bindings<M: Clone + 'static>(
             Key::Named(key::Named::Tab) if list_open => Some(Binding::Custom(to(Key2::MentionPick))),
             Key::Named(key::Named::ArrowUp) if list_open => Some(Binding::Custom(to(Key2::MentionMove(-1)))),
             Key::Named(key::Named::ArrowDown) if list_open => Some(Binding::Custom(to(Key2::MentionMove(1)))),
+            Key::Named(key::Named::ArrowUp) if up_edits && !m.shift() && !m.command() && !m.alt() => Some(Binding::Custom(to(Key2::EditLast))),
             Key::Named(key::Named::Enter) if m.shift() => Some(Binding::Enter),
             Key::Named(key::Named::Enter) => Some(Binding::Custom(to(Key2::Enter))),
             Key::Named(key::Named::Escape) if escape_used => Some(Binding::Custom(to(Key2::Escape))),

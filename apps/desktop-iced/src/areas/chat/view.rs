@@ -487,7 +487,7 @@ fn message<'a>(state: &'a State, target: &Target, faces: Faces<'a>, m: &'a Item,
                 atoms::text_area(&c.content)
                     .id(edit_id())
                     .on_action(Msg::EditAction)
-                    .key_binding(composer::bindings(false, true, Msg::EditKey))
+                    .key_binding(composer::bindings(false, true, false, Msg::EditKey))
                     .padding([10, 12])
                     .size(14)
                     .line_height(LineHeight::default())
@@ -742,7 +742,11 @@ fn extras<'a>(state: &'a State, m: &'a Item, hovered: bool, kit: &'a Kit, images
         let mut r = IRow::new().spacing(4).align_y(Alignment::Center);
         for re in &m.reactions {
             let mine = re.me;
-            let chip = button_with(row![emoji_text(re.emoji.clone(), 15.0), label(re.count.to_string(), Scale::Sm).weight(Weight::Medium)].spacing(6).align_y(Alignment::Center), ButtonKind::Reaction { mine })
+            // The emoji font draws its glyphs above the line's middle; 2 px down lines them up with the count.
+            let glyph = container(emoji_text(re.emoji.clone(), 15.0)).padding(Padding { top: 2.0, ..Padding::ZERO });
+            let face = row![glyph, label(re.count.to_string(), Scale::Sm).weight(Weight::Medium)].spacing(6).align_y(Alignment::Center);
+            // Centred in the 24 px chip, as the add-reaction chip beside it is; the button alone keeps its content at the top.
+            let chip = button_with(container(face).center_y(24), ButtonKind::Reaction { mine })
                 .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 6.0 })
                 .height(24)
                 .on_press(Msg::React(m.id.clone(), re.emoji.clone()));
@@ -777,7 +781,7 @@ fn toolbar<'a>(state: &'a State, place: Option<&'a PlaceInfo>, m: &'a Item, kit:
     // Below the button, flipping above when the window has no room under it; it floats over the rows.
     r = r.push(popover(react, panel, Placement::Side { side: Side::Below, align: Align::End, gap: 4.0 }, Msg::Picker(None)));
     // A poll is not edited: its author ends it instead.
-    if mine && !m.locked && m.poll.is_none() {
+    if mine && state.editable(m) {
         r = r.push(icon_button(&kit.icons, Icon::Pencil, Msg::StartEdit(m.id.clone())));
     }
     if can_delete(place, m, state.open().is_some_and(Target::is_channel)) {
@@ -798,7 +802,7 @@ pub(super) fn menu_entries(state: &State, id: &str) -> Option<Vec<Entry<Msg>>> {
     let id = m.id.clone();
     let mut out: Vec<Entry<Msg>> = Vec::new();
     out.push(MenuItem::new("Add Reaction", Msg::Picker(Some(id.clone()))).icon(Icon::SmilePlus).into());
-    if state.is_mine(m) && !m.locked && m.poll.is_none() {
+    if state.is_mine(m) && state.editable(m) {
         out.push(MenuItem::new("Edit Message", Msg::StartEdit(id.clone())).icon(Icon::Pencil).into());
     }
     out.push(MenuItem::new("Reply", Msg::Reply(id.clone())).icon(Icon::Reply).into());
@@ -878,7 +882,7 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
     let p = kit.palette();
     let look = Look { p, icons: &kit.icons, meters: None };
     let mut stack_col = Column::new();
-    let has_top = c.reply.is_some() || !c.staged.is_empty();
+    let has_top = c.reply.is_some() || c.editing.is_some() || !c.staged.is_empty();
     let top_radius = border::Radius { top_left: 8.0, top_right: 8.0, bottom_right: 0.0, bottom_left: 0.0 };
     if let Some(list) = &c.mention {
         let mut rows = Column::new();
@@ -892,14 +896,18 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         }
         stack_col = stack_col.push(container(surface(rows, Surface::Menu).padding(6)).padding(Padding { bottom: 8.0, ..Padding::ZERO }));
     }
-    if let Some(r) = &c.reply {
-        let spans: Vec<iced::widget::text::Span<'static, (), iced::Font>> =
-            vec![run("Replying to "), run_in(r.author_name.clone(), Weight::Semibold).color(p.text)];
+    let bar = match (&c.editing, &c.reply) {
+        (Some(_), _) => Some((vec![run_in("Editing message", Weight::Semibold).color(p.text), run(" · Enter to save, Esc to cancel")], Msg::Key(composer::Key2::Escape))),
+        (None, Some(r)) => Some((vec![run("Replying to "), run_in(r.author_name.clone(), Weight::Semibold).color(p.text)], Msg::CancelReply)),
+        (None, None) => None,
+    };
+    if let Some((spans, cancel)) = bar {
+        let spans: Vec<iced::widget::text::Span<'static, (), iced::Font>> = spans;
         let line = rich_at(spans, Scale::Sm).color(p.muted).on_link_click(|_: ()| -> Msg { unreachable!("no links") });
         let radius = top_radius;
         stack_col = stack_col.push(
             surface(
-                row![container(line).width(Length::Fill), icon_button(&kit.icons, Icon::X, Msg::CancelReply)].align_y(Alignment::Center),
+                row![container(line).width(Length::Fill), icon_button(&kit.icons, Icon::X, cancel)].align_y(Alignment::Center),
                 Surface::OutlinedCorners(p.input, radius, p.input_border),
             )
             .height(32)
@@ -917,7 +925,7 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         if c.staged.iter().any(|f| f.size.is_some_and(|s| s > dissent_ui_model::format::RELEASED_LIMIT)) {
             staged = staged.push(label(dissent_ui_model::format::OLDER_VERSIONS_NOTE, Scale::Meta).tone(Tone::Faint));
         }
-        let radius = if c.reply.is_some() { border::Radius::from(0.0) } else { top_radius };
+        let radius = if c.reply.is_some() || c.editing.is_some() { border::Radius::from(0.0) } else { top_radius };
         stack_col = stack_col.push(surface(staged, Surface::PatchCorners(p.elevated, radius)).padding([8, 12]).width(Length::Fill));
     }
     let placeholder = match target {
@@ -925,12 +933,13 @@ fn composer_view<'a>(state: &'a State, target: &Target, place: Option<&'a PlaceI
         Target::Dm { .. } => format!("Message @{}", place.map_or("", |p| p.title.as_str())),
         Target::Group { .. } => format!("Message {}", place.map_or("", |p| p.title.as_str())),
     };
-    let escape = c.mention.is_some() || c.reply.is_some();
+    let escape = c.mention.is_some() || c.reply.is_some() || c.editing.is_some();
+    let up_edits = c.editing.is_none() && c.staged.is_empty() && c.content.text().trim().is_empty();
     let editor = atoms::text_area_bare(&c.content)
         .id(composer_id())
         .placeholder(placeholder)
         .on_action(Msg::Edit)
-        .key_binding(composer::bindings(c.mention.is_some(), escape, Msg::Key))
+        .key_binding(composer::bindings(c.mention.is_some(), escape, up_edits, Msg::Key))
         .padding([11, 12])
         .size(16)
         .line_height(LineHeight::Absolute(LH_BODY.into()))

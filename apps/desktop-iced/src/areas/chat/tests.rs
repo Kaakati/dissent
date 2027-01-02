@@ -152,6 +152,19 @@ async fn chat_send_receive_edit_react_reply_and_delete_between_two_engines() {
     act(&mut sa, &a, Msg::EditKey(Key2::Send)).await;
     until(&mut sb, &b, &mut b_rx, "b sees the edit", |s| shown(s, "hello, edited").is_some_and(|m| m.edited)).await;
 
+    // Up in the empty composer edits the last message there; Enter saves it, and the composer is empty again.
+    act(&mut sa, &a, Msg::Key(Key2::EditLast)).await;
+    assert_eq!(sa.composer.editing.as_deref(), Some(id.as_str()));
+    assert_eq!(sa.composer.text(), "hello, edited");
+    composer::set_text(&mut sa.composer.content, "hello, edited again", 19, None);
+    act(&mut sa, &a, Msg::Key(Key2::Enter)).await;
+    assert!(sa.composer.editing.is_none() && sa.composer.text().is_empty());
+    until(&mut sb, &b, &mut b_rx, "b sees the second edit", |s| shown(s, "hello, edited again").is_some()).await;
+    // Esc leaves an edit without saving it.
+    act(&mut sa, &a, Msg::Key(Key2::EditLast)).await;
+    act(&mut sa, &a, Msg::Key(Key2::Escape)).await;
+    assert!(sa.composer.editing.is_none() && sa.composer.text().is_empty());
+
     // Reply: the reply carries a preview of the original.
     act(&mut sb, &b, Msg::Reply(id.clone())).await;
     assert!(sb.composer.reply.is_some());

@@ -132,6 +132,8 @@ pub enum Act {
 pub enum Msg {
     Navigate(Route),
     Snapshot(u64, Arc<Snapshot>),
+    /// Something the snapshot holds changed with no engine event, such as a conversation marked read: read it again.
+    Reread,
     SnapshotFailed(u64, String),
     Image(Loaded),
     Decoration(crate::ui::decorations::Loaded),
@@ -476,6 +478,10 @@ impl State {
                     }
                 }
                 Task::none()
+            }
+            Msg::Reread => {
+                self.snapshot.invalidate();
+                self.flush(cx, around.store, &[], &[])
             }
             Msg::VolumeDone => match (&self.voice, cx.services) {
                 (Some(v), Some(services)) => self.save_voice(services, v.settings.clone()),

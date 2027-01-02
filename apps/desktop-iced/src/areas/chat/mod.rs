@@ -730,6 +730,17 @@ impl State {
         self.place().is_some_and(|p| p.me == item.author)
     }
 
+    /// Whether a message can be edited, once it is ours: sent, readable, not deleted, and not a poll (its author
+    /// ends a poll instead).
+    fn editable(&self, item: &Item) -> bool {
+        !item.locked && !item.deleted && !item.pending && item.local.is_none() && item.poll.is_none()
+    }
+
+    /// Our newest editable message in the open conversation.
+    fn last_editable(&self) -> Option<&Item> {
+        self.timeline()?.items.iter().rev().find(|m| self.is_mine(m) && self.editable(m))
+    }
+
     /// The quick row: the four reactions used most, then the defaults.
     pub fn quick_reactions(&self) -> Vec<String> {
         let mut used = self.quick.clone();
@@ -1106,13 +1117,28 @@ impl State {
                 if let Some(p) = self.place.value().cloned() {
                     self.composer.refresh_mentions(&p.members, p.everyone && self.open.as_ref().is_some_and(Target::is_channel), Some(&p.me));
                 }
+                // Editing a sent message is not typing a new one.
+                if self.composer.editing.is_some() {
+                    return Task::none();
+                }
                 let Some(key) = self.open.as_ref().map(Target::key) else { return Task::none() };
                 let signal = self.throttle.typed(&key, &self.composer.text(), now_ms());
                 self.signal(engine, signal)
             }
             Msg::Key(k) => match k {
                 Key2::Enter if markdown::open_fence(&self.composer.text()) => self.update(Msg::Edit(text_editor::Action::Edit(text_editor::Edit::Enter)), cx),
+                Key2::Send | Key2::Enter if self.composer.editing.is_some() => {
+                    let id = self.composer.editing.take().unwrap_or_default();
+                    let raw = std::mem::take(&mut self.composer).text();
+                    self.save_text(cx, id, raw)
+                }
                 Key2::Send | Key2::Enter => self.send(cx),
+                Key2::EditLast => {
+                    let Some((id, text)) = self.last_editable().map(|m| (m.id.clone(), m.text.clone())) else { return Task::none() };
+                    self.composer = Composer { editing: Some(id), ..Composer::default() };
+                    composer::set_text(&mut self.composer.content, &text, text.len(), None);
+                    operation::focus(composer_id())
+                }
                 Key2::Wrap(marker) => {
                     self.composer.wrap(marker);
                     Task::none()
@@ -1128,6 +1154,8 @@ impl State {
                 Key2::Escape => {
                     if self.composer.mention.is_some() {
                         self.composer.mention = None;
+                    } else if self.composer.editing.is_some() {
+                        self.composer = Composer::default();
                     } else {
                         self.composer.reply = None;
                     }
@@ -1494,8 +1522,13 @@ impl State {
     }
 
     fn save_edit(&mut self, cx: &Cx) -> Task<Msg> {
-        let (Some(target), Some((id, c))) = (self.open.clone(), self.editing.take()) else { return Task::none() };
-        let raw = c.text();
+        let Some((id, c)) = self.editing.take() else { return Task::none() };
+        self.save_text(cx, id, c.text())
+    }
+
+    /// Saves `raw` as the new text of our message `id`, unless it is empty or unchanged.
+    fn save_text(&mut self, cx: &Cx, id: String, raw: String) -> Task<Msg> {
+        let Some(target) = self.open.clone() else { return Task::none() };
         let text = if self.convert_emoticons { dissent_ui_model::emoticons::convert_emoticons(&raw, false) } else { raw };
         let text = dissent_ui_model::text::js_trim(&text).to_string();
         if text.is_empty() || self.find(&id).is_some_and(|m| m.text == text) {

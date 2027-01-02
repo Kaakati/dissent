@@ -444,7 +444,7 @@ fn channel_row<'a>(
     };
     let strong = selected || unread;
     let name = label(ch.name.as_str(), Scale::Ui)
-        .weight(if unread { Weight::Semibold } else { Weight::Medium })
+        .weight(if unread { Weight::Bold } else { Weight::Medium })
         .wrapping(Wrapping::None)
         .tone(if strong { Tone::Strong } else { Tone::Muted })
         .width(Length::Fill);

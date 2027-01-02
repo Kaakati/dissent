@@ -10,6 +10,7 @@ use crate::desktop::{Ask, OsMsg};
 use crate::store::Route;
 use crate::ui::organisms::toast::ToastKind;
 use crate::ui::Mode;
+use crate::views::shell;
 
 /// Dialog toasts that confirm something; the rest are failures.
 fn dialog_toast_kind(text: &str) -> ToastKind {
@@ -23,7 +24,11 @@ fn dialog_toast_kind(text: &str) -> ToastKind {
 impl App {
     pub(super) fn chat_out(&mut self, out: chat::Out) -> Task<Message> {
         match out {
-            chat::Out::CountsChanged => self.store.counts_changed().map(Message::Store),
+            // A channel read clears its unread mark in the server sidebar too: marking read sends no engine event.
+            chat::Out::CountsChanged => {
+                let counts = self.store.counts_changed().map(Message::Store);
+                Task::batch([counts, self.update(Message::Shell(shell::Msg::Reread))])
+            }
             chat::Out::Toast(text) => self.toast(ToastKind::Info, text),
             chat::Out::Jump { target, message } => self.jump(dissent_ui_model::links::MessageLink { place: target.place(), message_id: message }),
             // Already safe_href-checked (and, for masked links, wrong-site-confirmed): the external-link confirm.
