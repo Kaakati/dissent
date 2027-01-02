@@ -12,7 +12,7 @@ use super::tracker::{self, Change, Health, SortKey};
 use super::transfers;
 use super::{saved, Msg, Page, State};
 use crate::ui::atoms::{
-    btn_choice, btn_icon, btn_lg, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, label, lh, muted_compact, overline_compact, progress_transfer,
+    btn_choice, btn_icon, btn_sm, button_with, checkbox as kit_checkbox, column_title, file_type_tile, label, lh, muted_compact, overline_compact, progress_transfer,
     pill_tall, radio as kit_radio, route_tag, surface, tip, ButtonKind, IconButton, LabelScale, Round, Scale, Surface, TileSize, TipPosition, Tone, Typeset, Weight,
 };
 use crate::ui::molecules::{banner, count_tab, search_field, transfer_progress, BannerKind};
@@ -26,10 +26,6 @@ fn small<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg>
 
 fn ghost<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
     btn_sm(label, msg, ButtonKind::Ghost).into()
-}
-
-fn primary<'a>(label: impl IntoFragment<'a>, msg: Option<Msg>) -> Element<'a, Msg> {
-    btn_lg(label, msg, ButtonKind::Primary).into()
 }
 
 /// A tooltip under `content`.
@@ -546,27 +542,31 @@ fn standing(view: &FilesView) -> Element<'_, Msg> {
 }
 
 fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, community: &'a str) -> Element<'a, Msg> {
+    let icons = &state.icons;
     let category = view.categories.iter().find(|c| c.id == l.category);
     let own = state.transfers().iter().find(|t| t.message_id == format!("files:{community}:{}", l.id));
     let crumb = row![ghost("← Files", Some(Msg::Filter(Change::Open(None)))), muted_compact("›"), muted_compact(category.map_or("", |c| c.name.as_str()))].spacing(tokens::S2).align_y(Alignment::Center);
+
+    // The header card: what the file is on the left, what you can do with it on the right, in one place.
+    let tile = file_type_tile(if l.folder.is_some() { "DIR".to_string() } else { transfers::ext_label(&l.name) }, TileSize::Tall);
     let tags = row(l.tags.iter().map(|t| ui::atoms::pill(format!("#{t}"), ui::Pill::Neutral))).spacing(tokens::S1);
     let info = column![
         label(&l.name, Scale::Title).weight(Weight::Bold).tone(Tone::Strong),
-        muted_compact(format!("{} · {} · Added {} by {}", l.kind, format_bytes(l.size as f64), date(l.added_ms), l.lister_name)),
+        muted_compact(format!("{} · {} · Added {} by {}", if l.folder.is_some() { "Folder" } else { l.kind.as_str() }, format_bytes(l.size as f64), date(l.added_ms), l.lister_name)),
         tags,
     ]
     .spacing(tokens::S1)
     .width(Length::Fill);
-    let mut side = column![].spacing(tokens::S1).align_x(Alignment::End);
-    side = side.push(match l.local.as_str() {
+    let mut side = column![].spacing(tokens::S2).align_x(Alignment::End);
+    let status: Element<'a, Msg> = match l.local.as_str() {
         "downloaded" | "seeding" | "paused" => {
-            let status = match l.local.as_str() {
-                "downloaded" => "Downloaded",
-                "paused" => "Seeding paused",
-                _ if l.folder.is_some() => "You seed this folder",
-                _ => "You seed this file",
+            let (pill, note) = match l.local.as_str() {
+                "downloaded" => (pill_tall("Downloaded", ui::Pill::Success), "On this device"),
+                "paused" => (pill_tall("Seeding paused", ui::Pill::Muted), "Others can't fetch it from you"),
+                _ if l.folder.is_some() => (pill_tall("Seeding", ui::Pill::Success), "You seed this folder"),
+                _ => (pill_tall("Seeding", ui::Pill::Success), "You seed this file"),
             };
-            label(status, Scale::Sm).weight(Weight::Semibold).tone(Tone::Success).into()
+            column![pill, muted_compact(note)].spacing(tokens::S1).align_x(Alignment::End).into()
         }
         "downloading" => {
             // The same bar and line as the Transfers page, with that page's actions beside it.
@@ -574,7 +574,7 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
                 Some(t) => {
                     let p = state.progress_of(t);
                     let (line, bar) = transfers::line_of(t, p, state.live_of(t));
-                    let actions = row(transfers::actions(t).into_iter().map(|a| round_action(&state.icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
+                    let actions = row(transfers::actions(t).into_iter().map(|a| round_action(icons, a, Msg::Transfer(t.id.clone(), a)))).spacing(6);
                     row![container(transfer_progress(bar.then_some(p as f32), line.tone.into(), &line.percent, &line.detail)).width(Length::Fill), actions]
                         .spacing(tokens::S3)
                         .align_y(Alignment::Center)
@@ -584,12 +584,16 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
             };
             container(body).width(320).into()
         }
-        _ => primary(
+        _ => btn_icon(
+            icons,
+            ui::Icon::Download,
             format!("Download · {}", format_bytes(l.size as f64)),
             Some(Msg::Download { community: community.to_string(), listing: l.id.clone(), folder: l.folder.is_some(), anyway: false }),
-        ),
-    });
-    side = side.push(muted_compact(format!("From {} {}", l.seeders, if l.seeders == 1 { "seeder" } else { "seeders" })));
+            ButtonKind::Primary,
+        )
+        .into(),
+    };
+    side = side.push(status);
     if let Some(over) = &l.over_limit {
         side = side.push(label(over, Scale::Meta).tone(Tone::Accent));
     }
@@ -599,59 +603,94 @@ fn file_page<'a>(state: &'a State, view: &'a FilesView, l: &'a ListingView, comm
     if l.can_edit {
         side = side.push(ghost("Remove listing", Some(Msg::AskRemoveListing { community: community.to_string(), listing: l.id.clone() })));
     }
-    let mut page = column![crumb, row![info, side].spacing(tokens::S4)].spacing(tokens::S4).padding(tokens::S6);
+    let head = surface(row![tile, info, side].spacing(tokens::S4).align_y(Alignment::Start), Surface::Card).padding(tokens::S5);
+
+    // The numbers a downloader weighs, as a strip of tiles: how big, how healthy, how proven.
+    let health = match Health::of(l) {
+        Health::Well => ("Seeded well", ui::Pill::Success),
+        Health::Needs => ("Needs seeders", ui::Pill::Warn),
+        _ => ("No seeders", ui::Pill::Danger),
+    };
+    let stat = |caption: &'a str, value: String, under: Element<'a, Msg>| -> Element<'a, Msg> {
+        surface(column![muted_compact(caption), label(value, Scale::Head).weight(Weight::Bold).tone(Tone::Strong), under].spacing(tokens::S1), Surface::Card)
+            .padding(tokens::S4)
+            .width(Length::Fill)
+            .into()
+    };
+    let parts = match &l.folder {
+        Some(folder) => ("Files", folder.files.to_string(), Element::from(muted_compact("in this folder"))),
+        None => ("Pieces", l.pieces.to_string(), Element::from(muted_compact("of 64 KiB each"))),
+    };
+    let stats = row![
+        stat("Size", format_bytes(l.size as f64), muted_compact(format!("{} bytes", l.size)).into()),
+        stat("Seeders", l.seeders.to_string(), pill_tall(health.0, health.1)),
+        stat("Downloaded", l.completed.to_string(), muted_compact(if l.completed == 1 { "complete copy" } else { "complete copies" }).into()),
+        stat(parts.0, parts.1, parts.2),
+    ]
+    .spacing(tokens::S3);
+
+    let mut page = column![crumb, head, stats].spacing(tokens::S4);
     if let Some(d) = l.danger {
-        page = page.push(label(danger_text(d), Scale::Sm).tone(Tone::Danger));
+        page = page.push(surface(label(danger_text(d), Scale::Sm).tone(Tone::Danger), Surface::DangerNote).padding(tokens::S3).width(Length::Fill));
     }
     if !l.description.is_empty() {
         page = page.push(label(&l.description, Scale::Body));
     }
+
     let fp = &l.fingerprint;
     let short_fp = if fp.len() > 12 { format!("b3:{}…{}", &fp[..6], &fp[fp.len() - 6..]) } else { format!("b3:{fp}") };
     let mut facts = vec![
         (if l.folder.is_some() { "Contents fingerprint" } else { "Fingerprint" }, short_fp),
-        ("Size", format!("{} · {} bytes", format_bytes(l.size as f64), l.size)),
-        match &l.folder {
-            Some(folder) => ("Files", folder.files.to_string()),
-            None => ("Pieces", format!("{} × 64 KiB", l.pieces)),
-        },
         ("Category", category.map_or(String::new(), |c| c.name.clone())),
         ("Encryption", "AES-256-GCM, server key".into()),
+        ("First listed", format!("{} · {}", l.lister_name, date(l.added_ms))),
     ];
     if let Some(folder) = category.and_then(|c| c.folder.clone()) {
-        facts.insert(4, ("Linked folder", folder));
+        facts.insert(2, ("Linked folder", folder));
     }
-    for (k, v) in facts {
-        page = page.push(row![container(muted_compact(k)).width(160), label(v, Scale::Ui).tone(Tone::Strong)]);
-    }
-    page = page.push(column![
-        label(format!("Downloaded completely {} {}", l.completed, if l.completed == 1 { "time" } else { "times" }), Scale::Sm),
-        label(format!("First listed by {} · {}", l.lister_name, date(l.added_ms)), Scale::Sm),
-    ]);
     if !l.also_listed_by.is_empty() {
-        page = page.push(muted_compact(format!("Also listed by {} (same file, merged)", l.also_listed_by.join(", "))));
+        facts.push(("Also listed by", format!("{} (same file, merged)", l.also_listed_by.join(", "))));
     }
+    let mut details = column![overline_compact("Details")].spacing(tokens::S2);
+    for (i, (k, v)) in facts.into_iter().enumerate() {
+        if i > 0 {
+            details = details.push(ui::atoms::separator());
+        }
+        details = details.push(row![container(muted_compact(k)).width(160), label(v, Scale::Ui).tone(Tone::Strong)].align_y(Alignment::Center));
+    }
+    page = page.push(surface(details, Surface::Card).padding(tokens::S4).width(Length::Fill));
+
     if let Some(path) = &l.local_path {
         let p = std::path::PathBuf::from(path);
-        let mut local = row![muted_compact(path.as_str())].spacing(tokens::S2).align_y(Alignment::Center);
+        let mut local = row![column![overline_compact("On this device"), muted_compact(path.as_str())].spacing(tokens::S1).width(Length::Fill)].spacing(tokens::S2).align_y(Alignment::Center);
         // A file that can run code is never opened from the app; Show in folder still works.
         if l.danger.is_none() && l.folder.is_none() {
             local = local.push(small("Open", Some(Msg::OpenFile(p.clone()))));
         }
         local = local.push(small("Show in folder", Some(Msg::RevealFile(p))));
-        page = page.push(local);
+        page = page.push(surface(local, Surface::Card).padding(tokens::S4).width(Length::Fill));
     }
+
     page = page.push(
         surface(
-            column![
-            label("Every piece is checked against the file’s fingerprint as it arrives, so a bad seeder can’t slip in wrong bytes.", Scale::Sm),
-            label("Nothing is opened until the whole file is in and verified.", Scale::Sm),
-            ],
-            Surface::Card,
+            row![
+                icons.themed(ui::Icon::ShieldCheck, tokens::ICON, |p| p.success),
+                column![
+                    label("Verified piece by piece", Scale::Sm).weight(Weight::Semibold).tone(Tone::Strong),
+                    label("Every piece is checked against the file’s fingerprint as it arrives, so a bad seeder can’t slip in wrong bytes. Nothing is opened until the whole file is in and verified.", Scale::Sm).tone(Tone::Muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+            ]
+            .spacing(tokens::S3)
+            .align_y(Alignment::Center),
+            Surface::Sunken,
         )
-        .padding(tokens::S4),
+        .padding(tokens::S4)
+        .width(Length::Fill),
     );
-    ui::atoms::scroll(page).height(Length::Fill).into()
+    // One readable column, not a page-wide spread: the actions stay next to what they act on.
+    ui::atoms::scroll(container(page.max_width(880)).center_x(Length::Fill).padding(tokens::S6)).height(Length::Fill).into()
 }
 
 fn danger_text(d: dissent_core::Danger) -> String {

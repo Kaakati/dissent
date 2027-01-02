@@ -104,6 +104,11 @@ async fn transfers_and_the_file_tracker() {
     shoot(&app, "iced-addfiles");
     send(&mut app, Message::Files(Msg::Add(Add::Submit))).await;
     shoot(&app, "iced-files-listed");
+    // A listing's own page, opened from the table.
+    let id = app.files.catalog().expect("catalog").listings[0].id.clone();
+    send(&mut app, Message::Files(Msg::Filter(super::tracker::Change::Open(Some(id))))).await;
+    shoot(&app, "iced-file-page");
+    send(&mut app, Message::Files(Msg::Filter(super::tracker::Change::Open(None)))).await;
 
     send(&mut app, Message::Files(Msg::Show(Some(Page::Saved)))).await;
     shoot(&app, "iced-saved");
