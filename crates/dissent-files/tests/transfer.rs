@@ -1438,11 +1438,12 @@ async fn peer_sending_more_than_declared_is_aborted() {
     assert!(!bob.downloads().exists() || fs::read_dir(bob.downloads()).unwrap().next().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_providers_each_deliver_part_of_the_file() {
     // Carol holds a full copy and drops off at the first report of bytes reaching bob. Alice finishes the file.
-    // Both deliver bytes, the counts add up to the ciphertext, and the pieces add up too. Reports come at most every
-    // 100 ms, so the file is large enough that carol is still sending at the first one.
+    // Both deliver bytes, the counts add up to the ciphertext, and the pieces add up too. The download reads no more
+    // until its progress callback returns, so the callback waits there until carol is gone: over loopback she could
+    // otherwise send the whole file while her endpoint closes.
     let bob = Peer::build(
         None,
         Some(Duration::from_millis(100)),
@@ -1482,6 +1483,7 @@ async fn two_providers_each_deliver_part_of_the_file() {
 
     let (half_tx, half_rx) = tokio::sync::oneshot::channel::<()>();
     let mut half_tx = Some(half_tx);
+    let (gone_tx, gone_rx) = std::sync::mpsc::channel::<()>();
     let mut last: Vec<dissent_files::SourceCount> = Vec::new();
     let providers = [carol.addr(), alice.addr()];
     let downloads = bob.downloads();
@@ -1494,17 +1496,21 @@ async fn two_providers_each_deliver_part_of_the_file() {
             if done > 0 && done < total {
                 if let Some(tx) = half_tx.take() {
                     let _ = tx.send(());
+                    let _ = gone_rx.recv_timeout(Duration::from_secs(10));
                 }
             }
         },
         |counts| last = counts.to_vec(),
     );
     let carol_endpoint = carol.endpoint.clone();
-    let drop_carol = async {
+    // Its own task: the download's task waits in the callback until carol is closed.
+    let drop_carol = tokio::spawn(async move {
         let _ = half_rx.await;
         carol_endpoint.close().await;
-    };
-    let (outcome, ()) = tokio::join!(attempt, drop_carol);
+        let _ = gone_tx.send(());
+    });
+    let outcome = attempt.await;
+    drop_carol.await.unwrap();
     let out = outcome.expect("the second provider finishes the file");
     assert_eq!(fs::read(out).unwrap(), plain);
 
