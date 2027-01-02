@@ -19,6 +19,7 @@ macro_rules! with_cx {
     };
 }
 
+mod background;
 mod engine;
 mod outs;
 mod route;
@@ -89,6 +90,8 @@ pub struct App {
     pub members_open: bool,
     /// The window's title bar: the history Back and Forward walk, whether the window is maximized, the network line.
     pub titlebar: titlebar::State,
+    /// Auto-idle input and the background update checks.
+    background: background::Background,
 }
 
 #[derive(Clone, Debug)]
@@ -119,6 +122,12 @@ pub enum Message {
     /// The voice settings with a new push-to-talk key were saved, or why not.
     PushToTalkSaved(VoiceSettings, Result<PttChange, String>),
     UpdateChecked(Result<Option<UpdateInfo>, String>),
+    /// A key press, click or scroll: ends auto-idle (throttled).
+    Activity,
+    /// Asks whether a background update check is due.
+    UpdateTick,
+    /// A background task finished with nothing to show.
+    Idle,
     /// A decoded video frame is waiting: the message alone redraws.
     VideoFrame(FrameReady),
     WindowClosed(window::Id),
@@ -198,6 +207,7 @@ impl App {
             pending_links: Vec::new(),
             members_open: true,
             titlebar: titlebar::State::default(),
+            background: background::Background::default(),
         }
     }
 
@@ -362,7 +372,9 @@ impl App {
             }
             Message::PushToTalkSaved(saved, result) => self.push_to_talk_saved(saved, result),
             Message::UpdateChecked(r) => self.update(Message::Settings(settings::Msg::UpdateChecked(r))),
-            Message::VideoFrame(_) => Task::none(),
+            Message::Activity => self.activity(),
+            Message::UpdateTick => self.update_tick(),
+            Message::VideoFrame(_) | Message::Idle => Task::none(),
             Message::WindowClosed(id) => self.update(Message::Calls(calls::Msg::WindowClosed(id))),
             Message::Titlebar(titlebar::Msg::Out(out)) => self.titlebar_out(out),
             Message::Titlebar(msg) => {
@@ -405,6 +417,7 @@ impl App {
         ];
         if let Phase::Running(b) = &self.phase {
             subs.push(bridge::events(&b.engine, b.generation).map(Message::Bridge));
+            subs.push(background::subscription());
             if let Some(h) = &self.video {
                 subs.push(h.subscription().map(Message::VideoFrame));
             }

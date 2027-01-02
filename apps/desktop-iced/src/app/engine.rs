@@ -63,6 +63,7 @@ impl App {
         self.video = Some(VideoHub::new(&booted.engine, booted.generation));
         let services = booted.services.clone();
         self.phase = Phase::Running(booted);
+        self.background.started(std::time::Instant::now());
         self.dirty = super::Dirty::default();
         let mut tasks = vec![self.store.invalidate_all().map(Message::Store), self.resync_areas()];
         let emoticons = services.as_ref().is_none_or(|s| !s.shell().get().emoticons_as_text);
