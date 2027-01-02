@@ -437,6 +437,25 @@ impl State {
             hero("You are your key, not an account."),
             container(lead("No sign-up, email or phone number. Your identity was just created on this device, and no company keeps a list of users."))
                 .max_width(440),
+            // Someone who already has an identity is here to bring it back, not to read 24 new words: the way back sits
+            // up front, beside the story, instead of in small links under the phrase.
+            surface(
+                column![
+                    label("Already have an identity?", Scale::Body).weight(Weight::Semibold).tone(Tone::Strong),
+                    label("Bring it to this computer instead of using the new one.", Scale::Ui).line_height(lh(20.0)).tone(Tone::Muted),
+                    row![
+                        atoms::btn_icon(icons, Icon::KeyRound, "Restore from phrase", Some(Msg::OpenRestore), B::Outline).padding([11.0, tokens::S4]),
+                        atoms::btn_icon(icons, Icon::Link, "Link to another device", Some(Msg::OpenLink), B::Outline).padding([11.0, tokens::S4]),
+                    ]
+                    .spacing(tokens::S2)
+                    .wrap()
+                    .vertical_spacing(tokens::S2),
+                ]
+                .spacing(tokens::S2),
+                Surface::Card,
+            )
+            .padding(tokens::S5)
+            .max_width(480),
             Space::new().height(Length::Fill),
             column![
                 step("1", "Pick a display name", Step::Done),
@@ -470,8 +489,8 @@ impl State {
         );
         let help = label("Names can repeat. The tag after the dot comes from your key, so people can tell you apart.", Scale::Ui).line_height(lh(20.0)).tone(Tone::Muted);
         // Where the help beside it would leave the name under `NAME_MIN`, the help moves under the name.
-        let left_w = (width - PAGE_GAPS - RIGHT_MIN).clamp(0.0, LEFT_W);
-        let card_inner = (width - PAGE_GAPS - left_w).min(RIGHT_MAX) - 2.0 * tokens::S5;
+        let left_w = (width - PAGE_GAPS - RIGHT_MIN - 2.0 * RIGHT_SIDE).clamp(0.0, LEFT_W);
+        let card_inner = (width - PAGE_GAPS - left_w - 2.0 * RIGHT_SIDE).min(RIGHT_MAX) - 2.0 * tokens::S5;
         let one_row = card_inner - AVATAR_W - 2.0 * tokens::S4 - HELP_MAX >= NAME_MIN;
         let card: Element<'a, Msg> = if one_row {
             row![avatar, name, container(help).max_width(HELP_MAX)].spacing(tokens::S4).align_y(Alignment::Center).into()
@@ -540,25 +559,10 @@ impl State {
         if let Some(e) = &self.error {
             right = right.push(label(e, Scale::Ui).tone(Tone::Danger));
         }
-        let body = |t: &'a str| label(t, Scale::Body).line_height(lh(22.0));
-        // `text-accent-text hover:underline`.
-        let link = |t: &'a str, m: Msg| {
-            button_with(body(t), ButtonKind::TextAccent).on_press(m).padding(0)
-        };
-        right = right.push(
-            row![
-                body("Already have an identity?").tone(Tone::Muted),
-                link("Restore from a recovery phrase", Msg::OpenRestore),
-                body("or").tone(Tone::Muted),
-                link("link this computer to it", Msg::OpenLink),
-            ]
-            .spacing(tokens::S1)
-            .wrap(),
-        );
         // The right side (`items-center gap-s-6 py-[60px] bg-chat`): the profile card and the phrase column, each at most
         // 960 px wide, centred.
         let right = column![profile, right].spacing(tokens::S6).max_width(RIGHT_MAX);
-        let right = surface(scroll(container(right).center_x(Length::Fill).padding([60.0, 0.0])), Surface::Section(|p| p.chat)).width(Length::Fill).height(Length::Fill);
+        let right = surface(scroll(container(right).center_x(Length::Fill).padding([60.0, RIGHT_SIDE])), Surface::Section(|p| p.chat)).width(Length::Fill).height(Length::Fill);
         // `grid-cols-[640px_minmax(0,1fr)] gap-s-2 bg-rail p-s-2`.
         let left = surface(left, Surface::Section(|p| p.sidebar)).width(left_w).height(Length::Fill);
         surface(row![left, right].spacing(tokens::S2), Surface::Patch(|p| p.rail, 0.0)).padding(tokens::S2).width(Length::Fill).height(Length::Fill).into()
@@ -581,10 +585,23 @@ impl State {
                     .push(
                         text_area(phrase).placeholder("24 recovery words, separated by spaces").on_action(Msg::RestoreEdit),
                     );
+                // A live count, so a missing or extra word shows while pasting rather than as an error after Restore.
+                let n = phrase.text().split_whitespace().count();
+                let (count, tone) = match n {
+                    0 => ("Paste or type all 24 words, in order.".to_string(), Tone::Muted),
+                    PHRASE_WORDS => ("24 of 24 words".to_string(), Tone::Success),
+                    n if n > PHRASE_WORDS => (format!("{n} words: a recovery phrase has 24"), Tone::Danger),
+                    n => (format!("{n} of 24 words"), Tone::Muted),
+                };
+                d = d.push(label(count, Scale::Sm).tone(tone));
+                if *busy {
+                    d = d.push(label("Restoring your identity…", Scale::Sm).tone(Tone::Muted));
+                }
                 if let Some(e) = error {
                     d = d.push(label(e, Scale::Sm).tone(Tone::Danger));
                 }
-                let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Restore", (!busy).then_some(Msg::Restore), B::Primary));
+                let ready = !busy && n == PHRASE_WORDS;
+                let d = d.action(atoms::btn("Cancel", Some(Msg::CloseDialog), B::Outline)).action(atoms::btn("Restore", ready.then_some(Msg::Restore), B::Primary));
                 vec![organisms::Layer::new(d, (!busy).then_some(Msg::CloseDialog))]
             }
             Dialog::Link { code, grant, busy, error } => {
@@ -609,6 +626,12 @@ impl State {
         templates::host(page, layers)
     }
 }
+
+/// The right side's padding left and right, so its content never runs into the window's edge.
+const RIGHT_SIDE: f32 = tokens::S8;
+
+/// How many words a recovery phrase has (32 bytes of entropy; `mnemonic::import` takes only this length).
+const PHRASE_WORDS: usize = 24;
 
 /// The story column's width (`grid-cols-[640px_minmax(0,1fr)]`), the most the right side's content takes, and the
 /// page's padding and gap (`p-s-2 gap-s-2`).
