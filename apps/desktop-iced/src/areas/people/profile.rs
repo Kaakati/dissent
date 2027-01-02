@@ -231,13 +231,11 @@ fn card_action<'a>(kit: &'a Kit, ink: Ink, icon: Icon, caption: &'a str, msg: Ms
     };
     button_with(
         container(row![kit.icons.view(icon, tokens::ICON_SM, fg), label(caption, Scale::Sm).weight(Weight::Medium).wrapping(Wrapping::None)].spacing(6).align_y(Alignment::Center))
-            .center_x(Length::Fill)
             .center_y(tokens::HIT),
         kind,
     )
     .padding([0.0, tokens::S3])
     .height(tokens::HIT)
-    .width(Length::Fill)
     .on_press(msg)
     .into()
 }
@@ -314,16 +312,14 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
     body = body.push(gap(social.into()));
 
     if !is_me {
+        // One wrapping row at each button's natural width: the card is narrow, and a fixed row of equal buttons
+        // clipped "Verify safety number" and ran the moderation buttons over each other and past the card's edge.
         let mut actions = Row::new().spacing(tokens::S2);
         actions = actions.push(card_action(kit, ink, Icon::MessageSquare, "Message", Msg::Act(Act::Message(user.to_string())), true, false));
         actions = actions.push(card_action(kit, ink, Icon::ShieldCheck, "Verify safety number", Msg::Act(Act::Verify(user.to_string())), false, false));
-        body = body.push(container(actions).padding(iced::Padding { top: tokens::S3, ..iced::Padding::ZERO }));
         if let (Some(c), Some(m)) = (open, member) {
-            let mut more = Row::new().spacing(tokens::S2);
-            let mut any = false;
             for a in moderation::actions(&c.my_role, &m.role, m.banned, is_me) {
-                any = true;
-                more = more.push(card_action(
+                actions = actions.push(card_action(
                     kit,
                     ink,
                     if a.danger() { Icon::Ban } else { Icon::Shield },
@@ -333,10 +329,8 @@ pub fn profile_card<'a>(state: &'a State, look: Look<'a>, user: &'a str, communi
                     a.danger(),
                 ));
             }
-            if any {
-                body = body.push(container(more).padding(iced::Padding { top: tokens::S2, ..iced::Padding::ZERO }));
-            }
         }
+        body = body.push(container(actions.wrap().vertical_spacing(tokens::S2)).padding(iced::Padding { top: tokens::S3, ..iced::Padding::ZERO }));
     }
     // `-mt-10` on the 88 px picture and its 6 px ring: it overlaps the banner by 40 px, the name 8 px below it.
     let top = iced::widget::stack![
