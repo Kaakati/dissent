@@ -448,6 +448,35 @@ fn a_send_turns_into_its_listed_message_in_place() {
     at_newest(&mut frames, &state, "the send was sent");
 }
 
+/// Sending while the "New messages" divider shows (issue #1): the divider goes and the send's row comes in the same
+/// frame. 0.1.43's keyed list lined the divider's stateless tree up with a message row here and aborted on macOS.
+#[test]
+fn a_send_under_the_unread_divider_renders_every_frame() {
+    let total = 1000 + MSG_LIMIT;
+    let mut state = opened(page(1000..total));
+    state.timeline_mut().expect("open").new_from = Some(format!("m{:06}", total - 3));
+    let mut frames = Frames::new();
+    frames.frame(&state, &[]);
+    assert!(shows(&mut frames, &state, "New messages"), "the unread divider shows");
+
+    let last = state.timeline().expect("open").items.last().cloned().expect("a message");
+    let tl = state.timeline_mut().expect("open");
+    tl.new_from = None;
+    tl.push_sending(1, &last.author, "hi".into(), last.ms + 1_000, None);
+    frames.frame(&state, &[]);
+    assert!(!shows(&mut frames, &state, "New messages"), "the divider went with the send");
+    at_newest(&mut frames, &state, "the send shows");
+
+    let mut listed = Item::sending(0, &last.author, "hi".into(), last.ms + 1_005, None);
+    listed.id = format!("m{total:06}");
+    listed.local = None;
+    let mut p = page(1001..total);
+    p.push(listed);
+    land_newest(&mut state, p);
+    frames.frame(&state, &[]);
+    at_newest(&mut frames, &state, "the send was listed");
+}
+
 /// Whether `text` is drawn anywhere, overlays included.
 fn shows(frames: &mut Frames, state: &State, text: &str) -> bool {
     use iced::advanced::widget::{Id, Operation};
